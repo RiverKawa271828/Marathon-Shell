@@ -1,0 +1,126 @@
+# DRAFT: rename to devices/meizu/meizu20/device.toml once the overlay
+# (packaging/packages/device-meizu-meizu20-marathon), the build wrapper and
+# the flash script exist. Not read by tools/devices/devices.py while the
+# name ends in .proposed.
+#
+# The phone is the Meizu 20, board codename m2381. The postmarketOS device
+# name (and so the manifest id) is meizu-meizu20; keep the two distinct.
+schema = 1
+vendor = "meizu"
+codename = "meizu20"
+id = "meizu-meizu20"
+name = "Meizu 20"
+manufacturer = "Meizu"
+soc = "sm8550"
+status = "bring-up"
+package = "device-meizu-meizu20-marathon"
+
+# A wrapper assembles the ESP and the root image outside mkosi; till then
+# the nura scripts do the same job by hand. Bootloader "none" means mkosi
+# builds the root alone.
+[build]
+target = "meizu-meizu20"
+wrapper = "scripts/build-meizu20-image.sh"
+flash = "scripts/flash/flash-meizu20.sh"
+bootloader = "none"
+
+# Mu-Silicium is the platform firmware in boot_b. It loads
+# \EFI\BOOT\BOOTAA64.EFI from the 100 MiB ESP in recovery_a, passes no
+# command line and no initramfs, and supplies the device tree from its own
+# FV. The first image keeps that contract: the root is /dev/sda22 and the
+# ESP holds an EFI-stub kernel, not systemd-boot/UKI.
+[boot]
+method = "uefi"
+partition_table = "gpt"
+loader = "Mu-Silicium m2381Pkg (boot_b)"
+
+# nura's mainline fork; its built-in command line names root=/dev/sda22.
+[kernel]
+package = "linux-meizu-meizu20"
+version = "7.3.0_rc6"
+
+[display]
+panel = "BOE B5011A05 AMOLED, 1080x2400, 4-lane DSI, DSC, 60/90/120/144 Hz"
+interface = "dsi"
+width = 1080
+height = 2400
+diagonal_in = 6.55
+# The panel is 10 bpc; the driver sends DSC before enabling it.
+depth_bits = 10
+# Measured 403.4 x 401.1 dpi; 402 is the shell's physical scale (2.5125x).
+# Stock Android uses density 450 and the Jolla phone uses 336 on a similar
+# panel, so this is a UI-policy choice, not a measurement.
+scale_dpi = 402
+quirks = [
+  "DSC command mode: the driver replays the stock PPS and compression tables; do not replace it with a generic DSI panel driver",
+  "backlight is DCS brightness, max 3515, driver floor 15; /sys/class/backlight is the interface",
+  "native portrait 1080x2400: panel_orientation is none and touch reports in the same frame",
+  "stock DisplayCutout bounding rect is (540,0)-(602,116) on the 1080x2400 screen; stock also rounds the corners at radius 101",
+  "since nura r95 the default is a real panel sleep (bloff_default=false); boe_meizu20.bloff_default=1 is the old keep-DDIC-awake escape hatch",
+]
+
+[input]
+touch = "Goodix GT9916 on i2c4 0x5d, 1080x2400 native, IRQ GPIO25, reset GPIO24"
+keyboard = "none"
+quirks = [
+  "i2c_qcom_geni must be loaded with drivers_autoprobe=0 and bound only to a90000 (touch), 98c000 (camera hub) and 988000 (pm8008i); binding 880000.i2c hard-resets the phone",
+  "the shell reads touchscreens with Qt evdevtouch; 71-marathon-touch.rules makes libinput ignore them, as the shell expects",
+]
+
+[hardware]
+ram_mb = 12288
+modem = "Qualcomm SM8550 integrated 5G (MPSS) over QRTR/QMI"
+gps = "ModemManager AFW-gated LOC engine plus XTRA"
+wifi = "Qualcomm WCN7850 (ath12k), 2.4/5 GHz"
+bluetooth = "Qualcomm WCN7850 (hci_uart, btqca)"
+battery = "pm8550 charger and qcom-battmgr; UPower"
+nfc = "NCI controller on i2c0 0x28 (SN100/NCI family); userspace masked by default"
+cameras = "S5K3P9 wide, S5KGN5 main, S5KGD2 front, S5K5E9 depth; CAMSS + libcamera, GUI partial"
+fingerprint = "Qualcomm QFS4008 under-display ultrasonic; no mainline driver"
+sensors = [
+  "SSC on the ADSP through hexagonrpcd/libssc: accelerometer, gyroscope, magnetometer (raw) and rotation vector",
+  "the accelerometer is mounted 180 degrees from the screen axes; ACCEL_MOUNT_MATRIX=-1,0,0;0,-1,0;0,0,1",
+  "no ambient light and no proximity: the dual ToF (VL53L1 + Adaps ai11ba) has no mainline driver",
+]
+quirks = [
+  "ADSP firmware can take about 75 s to appear; the sensor PD, audio card and modem all depend on it",
+  "the modem needs the modem_pr mcfg tree over tqftpserv and the IPA IMEM identity mapping in the DTS",
+  "ath12k must keep the WoWLAN magic-packet configuration; a resume without it can hang for seconds or kill the link, and runtime rmmod/insmod can panic",
+  "s2idle only: deep suspend hard-resets (no MPM/AOSS), no_console_suspend is required, and udevd/logind watchdog timeouts must be disabled",
+  "the ABL retry counter must be marked successful by qbootctl, or the phone falls through to fastboot after repeated boots",
+]
+
+[[firmware]]
+package = "firmware-meizu-meizu20"
+version = "1-r5"
+
+[profile]
+# The shell's scale is DPI/160. 402 is physical; try 450 for stock Android
+# density or 336 for a Jolla-phone-like UI, then keep display.scale_dpi in
+# sync with this value.
+force_dpi = 402
+panel_dpi = 402
+ui_scale = 1.0
+gpu_stack = "mesa-freedreno"
+gles_level = "3.2"
+# Neither measured under Marathon yet; leave both off until Phase 3 of the
+# bring-up checklist.
+gpu_msaa = 0
+live_blur = false
+gpu_rgba16f = false
+render_node = "/dev/dri/renderD128"
+cpu_governor = "schedutil"
+panel_depth = 10
+panel_dither = false
+display_technology = "oled"
+display_cutout = "540,0,62,116"
+panel_orientation = "none"
+# Driver floor is 15/3515; measure the comfortable floor in a dark room.
+brightness_floor = 0.01
+# Real panel sleep. If wake corruption returns, 0 falls back to backlight-only.
+doze_dpms = true
+wifi_powersave = true
+screen_timeout_ms = 300000
+touch_filter = false
+navigation_keys = false
+runner_pool = 2

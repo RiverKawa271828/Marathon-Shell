@@ -94,6 +94,23 @@ or on VNC `127.0.0.1:5905`; SSH on port 2233. The default panel is 720x1440
 fragment, but the overlay has not changed since the 2026-09 merge and recent
 images are untested.
 
+### Meizu 20 (m2381) — planning notes
+
+No manifest, overlay or image exists yet; this is a port in preparation, not
+a supported device. The phone already runs a mainline 7.3 kernel through
+Mu-Silicium UEFI, with a working msm/BOE panel driver, Goodix touch,
+freedreno, CS35L45 audio, ModemManager cellular, WCN7850 Wi-Fi/Bluetooth,
+GNSS and SSC sensors. Mu passes neither a command line nor an initramfs and
+keeps the device tree in its own firmware, so the first image keeps the
+existing ESP + `/dev/sda22` root contract instead of systemd-boot/UKI.
+See [`devices/meizu/meizu20/BRINGUP.md`](../devices/meizu/meizu20/BRINGUP.md),
+the porting notes in
+[`NURA-NOTES.md`](../devices/meizu/meizu20/NURA-NOTES.md), the boot-chain
+comparison in
+[`BOOT-CHAINS.md`](../devices/meizu/meizu20/BOOT-CHAINS.md), and the next
+session's execution card in
+[`NEXT-SESSION-UEFI.md`](../devices/meizu/meizu20/NEXT-SESSION-UEFI.md).
+
 ## Adding a device
 
 Follow the checklist in
