@@ -1,0 +1,114 @@
+# Meizu 20 (m2381, SM8550 / kalama) mainline kernel.
+#
+# Source is the nura project's fork tarball: RiverKawa271828/linux-mobile-ports
+# branch meizu20-t4b (base silime master 587858367581, 7.3.0-rc merge window,
+# the DTS/panel/ath12k delta already in-tree as commits). The pinned tarball is
+# a GitHub release asset, regenerated per round with:
+#   git -C <fork> archive --format=tar.gz \
+#     --prefix=linux-meizu-meizu20-fork-v$pkgver/ meizu20-t4b
+# The config is byte-identical to nura's linux-meizu-meizu20 r181 so the first
+# Marathon image boots with exactly the inputs the daily nura rootfs boots
+# with. Re-validate on device for every rebuild.
+#
+# Boot chain (see devices/meizu/meizu20/BOOT-CHAINS.md): Mu-Silicium in boot_b
+# reads \nura\boot.conf from the ESP (recovery_a), hands the kernel its command
+# line as LoadOptions and the initramfs via EFI_LOAD_FILE2. CONFIG_CMDLINE
+# below is the rescue fallback for boot paths that pass no LoadOptions; it
+# keeps root=/dev/sda22 (userdata, ext4). Neither CMDLINE_FORCE nor
+# CMDLINE_FROM_BOOTLOADER is set, so LoadOptions win whenever they exist.
+# The DTB comes from Mu's firmware FV, not from /boot/dtbs; Mu's FdtBlob is
+# built from this same kernel tree, so DTS changes mean reflashing boot_b.
+#
+# The image wrapper (scripts/build-meizu20-image.sh) enforces the two-legs
+# rule: the ESP kernel (boot/vmlinuz-efi) and the rootfs /usr/lib/modules must
+# come from this same apk build.
+#
+# Known config gaps vs docs/KERNEL_CONFIG.md, left untouched on purpose for
+# the first image: CONFIG_UCLAMP_TASK(_GROUP) (absent from the file; revisit
+# after first light), CONFIG_SECURITY_LANDLOCK, CONFIG_F2FS_FS (the layout is
+# ext4-only), CONFIG_UDMABUF (check Deckard first). BFQ is on via the older
+# IOSCHED_BFQ symbol; zram (=m) has CRYPTO_LZO=y (this tree builds lzo-rle
+# inside it) and CRYPTO_LZ4=y, so both Marathon's lz4 and nura's lzo-rle work.
+pkgname=linux-meizu-meizu20
+pkgver=7.3.0_rc6
+pkgrel=0
+_flavor="meizu-meizu20"
+pkgdesc="Mainline kernel for Meizu 20 (SM8550)"
+arch="aarch64"
+_carch="arm64"
+url="https://github.com/RiverKawa271828/linux-mobile-ports"
+license="GPL-2.0-only"
+options="!strip !check !tracedeps"
+makedepends="
+	bison
+	clang
+	findutils
+	flex
+	kmod
+	lld
+	llvm
+	openssl-dev
+	perl
+	python3
+	zstd
+	"
+source="linux-meizu-meizu20-fork-v$pkgver.tar.gz::https://github.com/RiverKawa271828/linux-mobile-ports/releases/download/v7.3.0_rc6-r181/linux-meizu-meizu20-fork-v$pkgver.tar.gz
+	config-$_flavor.$arch
+	"
+builddir="$srcdir/linux-meizu-meizu20-fork-v$pkgver"
+
+prepare() {
+	default_prepare
+	cp "$srcdir/config-$_flavor.$arch" .config
+}
+
+build() {
+	unset LDFLAGS
+	make ARCH="$_carch" LLVM=1 \
+		KBUILD_BUILD_VERSION="$((pkgrel + 1 ))-$_flavor"
+}
+
+package() {
+	# plain `install` (not zinstall): the Mu chain needs the raw
+	# uncompressed Image, not Image.gz
+	make modules_install dtbs_install install \
+		ARCH="$_carch" \
+		LLVM=1 \
+		INSTALL_PATH="$pkgdir"/boot \
+		INSTALL_MOD_PATH="$pkgdir"/usr \
+		INSTALL_MOD_STRIP=1 \
+		INSTALL_DTBS_PATH="$pkgdir"/boot/dtbs-tmp
+
+	mkdir -p "$pkgdir"/boot/dtbs/qcom
+	cp -r "$pkgdir"/boot/dtbs-tmp/qcom/sm8550-meizu-20.dtb \
+		"$pkgdir"/boot/dtbs/qcom/
+	rm -rf "$pkgdir"/boot/dtbs-tmp
+
+	# boot/vmlinuz = the raw arm64 Image
+	# (arm64 install.sh names it vmlinux-$ver)
+	for f in "$pkgdir"/boot/vmlinux-*; do
+		[ -e "$f" ] || continue
+		cp "$f" "$pkgdir"/boot/vmlinuz
+	done
+
+	# ESP/EFI-stub delivery: the zboot PE (CONFIG_EFI_ZBOOT=y),
+	# self-decompressing BOOTAA64.EFI for the Mu UEFI chain
+	if [ -f "$builddir"/arch/arm64/boot/vmlinuz.efi ]; then
+		cp "$builddir"/arch/arm64/boot/vmlinuz.efi \
+			"$pkgdir"/boot/vmlinuz-efi
+	fi
+
+	rm -f "$pkgdir"/lib/modules/*/build "$pkgdir"/lib/modules/*/source
+
+	install -D "$builddir"/include/config/kernel.release \
+		"$pkgdir"/usr/share/kernel/$_flavor/kernel.release
+	# the pack-time MZSF stamp (boot_b) sources the
+	# sysfb_primary_display offset from here, never a baked constant
+	install -Dm644 "$builddir"/System.map \
+		"$pkgdir"/usr/share/kernel/$_flavor/System.map
+}
+
+sha512sums="
+f5b0433b4576914666b0d505bfa77bb4d17eb4f88ba53c7120caeeaed7b26a23a49b1e882d7c7e4c154a035ace226ae9025bf8bbecd42cf0830ee5ff359b52f4  linux-meizu-meizu20-fork-v7.3.0_rc6.tar.gz
+832299668c7c6f274dbe730b82618bff4ce1fd26c7c46d69802c0d0722c082ee98399108f0508c6752d9b69b0a10ab8117f02c5be39ff2b31f73543cc1c1fdb6  config-meizu-meizu20.aarch64
+"
