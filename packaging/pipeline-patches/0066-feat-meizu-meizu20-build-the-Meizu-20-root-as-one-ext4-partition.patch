@@ -1,0 +1,109 @@
+From 1a1aaecaf2fd0226214a47061de848d585187092 Mon Sep 17 00:00:00 2001
+From: Marathon Bootstrap <marathon-bootstrap@localhost>
+Date: Mon, 7 Dec 2026 03:49:04 +0800
+Subject: [PATCH] feat(meizu-meizu20): build the Meizu 20 root as one ext4
+ partition
+
+The Meizu 20 boots through nura's Mu-UEFI chain: the firmware reads
+\nura\boot.conf from the ESP in recovery_a and jumps the EFI-stub
+kernel with a command line and initramfs; the root is the whole userdata
+partition (sda22, ext4). MARATHON_IMAGE_LAYOUT=root-only selects the
+root-only repart layout for it, the same shape the carrier devices
+build: not bootable, /etc is the root's own, and the root carries its
+mkinitfs initramfs. scripts/build-meizu20-image.sh assembles the ESP
+from the root's /boot plus the device kernel apk. Deckard rides along
+with the Q25's image overlays.
+---
+ mkosi.finalize             | 16 ++++++++++++++--
+ scripts/mkosi-configure.py | 18 +++++++++++++++---
+ 2 files changed, 29 insertions(+), 5 deletions(-)
+
+diff --git a/mkosi.finalize b/mkosi.finalize
+index 338d0aa..af3d7e6 100755
+--- a/mkosi.finalize
++++ b/mkosi.finalize
+@@ -154,8 +154,17 @@ esac
+ CARRIER_ROOT=""
+ [ -f "$BUILDROOT/usr/share/marathon/carrier.conf" ] && CARRIER_ROOT=1
+ 
++# A whole-root device (MARATHON_IMAGE_LAYOUT=root-only, the Meizu 20):
++# the image is the root ext4 alone, flashed onto the phone's userdata
++# partition; its ESP/kernel/initramfs are assembled by the build wrapper
++# from this root's /boot. Same posture as a carrier root: /etc is the
++# root's own, and the root carries its mkinitfs initramfs.
++ROOT_ONLY_BOOT=""
++[ "${MARATHON_IMAGE_LAYOUT:-single}" = root-only ] && ROOT_ONLY_BOOT=1
++
+ NEED_ETC_STASH=""
+ [ -n "$CARRIER_ROOT" ] && NEED_ETC_STASH=1
++[ -n "$ROOT_ONLY_BOOT" ] && NEED_ETC_STASH=1
+ [ -n "$PI_BASE_FIRMWARE_BOOT" ] && NEED_ETC_STASH=1
+ [ -n "$UBOOT_SCRIPT_BOOT" ] && NEED_ETC_STASH=1
+ 
+@@ -990,7 +999,10 @@ fi
+ # Userdata carrier: scripts/carrier/carrier-userdata-image.sh copies
+ # /boot/initramfs to the phone's ESP with the kernel; make it here, as for
+ # the Pi and the Librem 5. /etc is the root's own (NEED_ETC_STASH).
+-if [ -n "$CARRIER_ROOT" ]; then
++# Whole-root devices (MARATHON_IMAGE_LAYOUT=root-only) are the same
++# posture: the build wrapper assembles the phone's ESP from this root's
++# /boot (initramfs) and the device kernel apk (vmlinuz-efi).
++if [ -n "$CARRIER_ROOT" ] || [ -n "$ROOT_ONLY_BOOT" ]; then
+     rm -f "$BUILDROOT/in-pmbootstrap"
+     for d in proc sys dev; do
+         mkdir -p "$BUILDROOT/$d"
+@@ -1001,7 +1013,7 @@ if [ -n "$CARRIER_ROOT" ]; then
+         umount "$BUILDROOT/$d" 2>/dev/null || true
+     done
+     if [ ! -s "$BUILDROOT/boot/initramfs" ]; then
+-        echo "error: mkinitfs made no /boot/initramfs for $PMOS_DEVICE's carrier root" >&2
++        echo "error: mkinitfs made no /boot/initramfs for $PMOS_DEVICE's root" >&2
+         exit 1
+     fi
+ fi
+diff --git a/scripts/mkosi-configure.py b/scripts/mkosi-configure.py
+index 8d25333..309f5be 100755
+--- a/scripts/mkosi-configure.py
++++ b/scripts/mkosi-configure.py
+@@ -115,7 +115,19 @@ def main() -> int:
+                 return 1
+             config["RepartDirectories"] = [os.path.join(os.path.dirname(repart[0]), "mkosi.repart.root-only")]
+         layout = os.environ.get("MARATHON_IMAGE_LAYOUT") or "single"
+-        if layout == "ab":
++        if layout == "root-only":
++            # Whole-root device (the Meizu 20): the build wrapper flashes
++            # the root ext4 alone onto the phone's userdata partition;
++            # the ESP, kernel and initramfs come from the device kernel
++            # apk and this root's /boot, not from a bootable image. The
++            # root grows to fill the partition on the phone.
++            config["Bootable"] = "disabled"
++            repart = config.get("RepartDirectories") or []
++            if len(repart) != 1:
++                print(f"Error: expected one repart directory, got {repart}", file=sys.stderr)
++                return 1
++            config["RepartDirectories"] = [os.path.join(os.path.dirname(repart[0]), "mkosi.repart.root-only")]
++        elif layout == "ab":
+             if device not in AB_DEVICES:
+                 print(f"Error: {device} has no A/B boot path yet ({', '.join(AB_DEVICES)} do)",
+                       file=sys.stderr)
+@@ -126,7 +138,7 @@ def main() -> int:
+                 return 1
+             config["RepartDirectories"] = [os.path.join(os.path.dirname(repart[0]), AB_DEVICES[device])]
+         elif layout != "single":
+-            print(f"Error: MARATHON_IMAGE_LAYOUT={layout}; expected single or ab", file=sys.stderr)
++            print(f"Error: MARATHON_IMAGE_LAYOUT={layout}; expected single, ab or root-only", file=sys.stderr)
+             return 1
+     elif image == "base":
+         # base gets device+UI packages resolved from pmaports
+@@ -176,7 +188,7 @@ def main() -> int:
+                 extra_overlays.append(hbp)
+                 # Deckard: Android apps in Marathon, and Android's images.
+                 extra_overlays.extend(["deckard", "deckard-images"])
+-        if device == "zinwa-q25":
++        if device in ("zinwa-q25", "meizu-meizu20"):
+             extra_overlays.extend(["deckard", "deckard-images"])
+         config["Packages"] = list(dict.fromkeys(existing + dynamic + extra_overlays))
+     elif image == "default-initrd":
+-- 
+2.43.0
+

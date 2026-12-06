@@ -1,0 +1,133 @@
+#!/usr/bin/env bash
+# Build the Meizu 20 (m2381) image (devices/meizu/meizu20/BRINGUP.md, Path B).
+#
+# The Marathon rootfs is one ext4 image for the phone's whole userdata
+# partition (sda22; it grows to fill on first boot). The ESP and kernel
+# go through nura's Mu-UEFI chain, which is NOT touched here (boot_b is
+# never flashed by anything in this repo):
+#
+#   ESP (recovery_a, 100 MiB FAT32 - nura's v4d/v6 recipe)
+#     \EFI\BOOT\BOOTAA64.EFI   the kernel apk's boot/vmlinuz-efi (zboot PE;
+#                              MsBootPolicy only tries the standard path)
+#     \nura\boot.conf          main entry: the kernel's CONFIG_CMDLINE with
+#                              root=UUID=<this root>, plus the initramfs;
+#                              rescue entry: no initrd, no command line
+#                              (the kernel's built-in root=/dev/sda22 wins)
+#     \nura\initramfs.img      the root image's /boot/initramfs (mkinitfs)
+#
+# Output, in $MEIZU20_IMAGE_OUT (default $MARATHON_BUILD_DIR/meizu20):
+#   meizu20-duranium-<date>-<rev>.esp.img       flash to recovery_a
+#   meizu20-duranium-<date>-<rev>.root.ext4     flash to userdata
+#   meizu20-duranium-<date>-<rev>.root.ext4.zst
+#   meizu20-duranium-<date>-<rev>.SHA256SUMS
+# scripts/flash/flash-meizu20.sh flashes them (manual fastboot; red lines:
+# never touch xbl/abl/tz/modem/dtbo_b/super/modemst*/persist/boot_b).
+#
+# The two-legs rule (BRINGUP.md): the ESP kernel and the root's
+# /usr/lib/modules must come from the same kernel apk build - enforced
+# below by comparing kernel.release between the apk and the root image.
+#
+# Arguments go to scripts/build-image.sh.
+#
+# Env:
+#   MARATHON_BUILD_DIR        as for scripts/build-image.sh
+#   MEIZU20_IMAGE_OUT         output directory
+#   MEIZU20_NO_SPACE_CHECK    skip the free-space check
+set -euo pipefail
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO="$(dirname "$SCRIPT_DIR")"
+
+DEST="${MEIZU20_IMAGE_OUT:-${MARATHON_BUILD_DIR:-$HOME/.cache/marathon-build}/meizu20}"
+
+if [ -z "${MEIZU20_NO_SPACE_CHECK:-}" ]; then
+    # GiB the parts need, summed per filesystem (root 8G, its zst ~4G, the
+    # ESP ~0, mkosi's workspace/output on top).
+    for dir in "$DEST" "${MARATHON_BUILD_DIR:-$HOME/.cache/marathon-build}/duranium/mkosi.output"; do
+        mkdir -p "$dir"
+        avail=$(df --output=avail -BG "$dir" | tail -1 | tr -dc 0-9)
+        [ "$avail" -ge 12 ] || {
+            echo "error: $dir has ${avail} GiB free; the build needs ~12 GiB there" >&2
+            exit 1
+        }
+    done
+fi
+
+# The root-only layout: the image is the root ext4 alone (not bootable);
+# the ESP is assembled here from the kernel apk + the root's /boot.
+export MARATHON_IMAGE_LAYOUT=root-only
+bash "$SCRIPT_DIR/build-image.sh" meizu-meizu20 "$@"
+
+DURANIUM_DIR="${MARATHON_BUILD_DIR:-$HOME/.cache/marathon-build}/duranium"
+OUT_DIR="$DURANIUM_DIR/mkosi.output/meizu-meizu20_marathon_edge"
+VERSION="$(cat "$DURANIUM_DIR/mkosi.version")"
+set -- "$OUT_DIR/meizu-meizu20_marathon_edge_$VERSION".root-*.raw
+ROOT_RAW="$1"
+KERNEL_APK=$(ls -t "$DURANIUM_DIR"/mkosi.packages/linux-meizu-meizu20-*.apk 2>/dev/null | head -1) || true
+[ -n "$KERNEL_APK" ] || { echo "error: no linux-meizu-meizu20 apk in $DURANIUM_DIR/mkosi.packages" >&2; exit 1; }
+NAME="meizu20-duranium-$(date +%Y%m%d)-$(git -C "$REPO" rev-parse --short HEAD)"
+mkdir -p "$DEST"
+
+WORK="$(mktemp -d)"
+trap 'rm -rf "$WORK"' EXIT
+
+echo "==> two-legs check: kernel apk vs root image"
+APK_REL="$(tar -xOzf "$KERNEL_APK" usr/share/kernel/meizu-meizu20/kernel.release)"
+IMG_REL="$(debugfs -R 'cat /usr/share/kernel/meizu-meizu20/kernel.release' "$ROOT_RAW" 2>/dev/null | tail -1)"
+if [ "$APK_REL" != "$IMG_REL" ]; then
+    echo "error: the root image carries kernel '$IMG_REL' but the ESP apk builds '$APK_REL'" >&2
+    echo "       (the ESP kernel and /usr/lib/modules must be the same apk build)" >&2
+    exit 1
+fi
+echo "    kernel.release = $APK_REL"
+
+echo "==> extracting kernel + initramfs"
+tar -xOzf "$KERNEL_APK" boot/vmlinuz-efi > "$WORK/vmlinuz-efi"
+debugfs -R 'cat /boot/initramfs' "$ROOT_RAW" 2>/dev/null > "$WORK/initramfs.img"
+[ -s "$WORK/initramfs.img" ] || { echo "error: the root image has no /boot/initramfs" >&2; exit 1; }
+tar -xOzf "$KERNEL_APK" boot/config > "$WORK/kernel-config" 2>/dev/null || true
+
+echo "==> writing boot.conf (root=UUID)"
+ROOT_UUID="$(blkid -s UUID -o value "$ROOT_RAW")"
+[ -n "$ROOT_UUID" ] || { echo "error: no UUID on $ROOT_RAW" >&2; exit 1; }
+CMDLINE="$(sed -n 's/^CONFIG_CMDLINE="\(.*\)"$/\1/p' "$WORK/kernel-config" | head -1)"
+[ -n "$CMDLINE" ] || { echo "error: kernel apk's boot/config has no CONFIG_CMDLINE" >&2; exit 1; }
+CMDLINE="$(printf '%s\n' "$CMDLINE" | sed -E "s#(^| )root=[^ ]+#\1root=UUID=$ROOT_UUID#")"
+# pmos.debug-shell with an initramfs stops in a debug shell instead of
+# mounting root (gone from the config since r181; keep the guard).
+CMDLINE="$(printf '%s\n' "$CMDLINE" | sed -E 's/ ?pmos\.debug-shell//g')"
+{
+    printf '# generated by scripts/build-meizu20-image.sh — cmdline mirrors kernel CONFIG_CMDLINE\n'
+    printf 'default=0\n'
+    printf '[0]\n'
+    printf 'title=Marathon (meizu-meizu20)\n'
+    printf 'kernel=\\EFI\\BOOT\\BOOTAA64.EFI\n'
+    printf 'initrd=\\nura\\initramfs.img\n'
+    printf 'cmdline=%s marathon.boot=1 marathon.entry=0\n' "$CMDLINE"
+    printf '\n'
+    printf '[1]\n'
+    printf 'title=Marathon rescue (no initramfs, built-in cmdline)\n'
+    printf 'kernel=\\EFI\\BOOT\\BOOTAA64.EFI\n'
+    printf 'cmdline=\n'
+} > "$WORK/boot.conf"
+
+echo "==> assembling ESP (100 MiB FAT32, nura v4d/v6 geometry)"
+RAW_ESP="$WORK/meizu20.esp.img"
+truncate -s 100M "$RAW_ESP"
+mformat -i "$RAW_ESP" -C -T 204800 -h 16 -s 63 -F ::
+mmd -i "$RAW_ESP" ::/EFI ::/EFI/BOOT ::/nura
+mcopy -i "$RAW_ESP" "$WORK/vmlinuz-efi" ::/EFI/BOOT/BOOTAA64.EFI
+mcopy -i "$RAW_ESP" "$WORK/boot.conf" ::/nura/boot.conf
+mcopy -i "$RAW_ESP" "$WORK/initramfs.img" ::/nura/initramfs.img
+mdir -s -i "$RAW_ESP" ::/ | sed 's/^/    /'
+mkdir -p "$DEST"
+mv "$RAW_ESP" "$DEST/$NAME.esp.img"
+
+mv "$ROOT_RAW" "$DEST/$NAME.root.ext4"
+# The disk image only wraps the same partition in a GPT, if mkosi made one.
+rm -f "$OUT_DIR"/meizu-meizu20_marathon_edge_"$VERSION".raw 2>/dev/null || true
+e2fsck -fn "$DEST/$NAME.root.ext4"
+zstd -T0 -10 -f "$DEST/$NAME.root.ext4" -o "$DEST/$NAME.root.ext4.zst"
+(cd "$DEST" && sha256sum "$NAME.esp.img" "$NAME.root.ext4" "$NAME.root.ext4.zst" > "$NAME.SHA256SUMS")
+echo "==> $DEST/$NAME.esp.img  (flash to recovery_a)"
+echo "==> $DEST/$NAME.root.ext4  (flash to userdata)"
+cat "$DEST/$NAME.SHA256SUMS"
