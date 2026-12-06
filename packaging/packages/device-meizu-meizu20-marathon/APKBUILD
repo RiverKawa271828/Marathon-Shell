@@ -197,9 +197,12 @@ package() {
 		"$pkgdir/usr/lib/NetworkManager/conf.d/00-meizu20-net-unmanaged.conf"
 	install -Dm644 "$srcdir/meizu20-resolved-fallback.conf" \
 		"$pkgdir/usr/lib/systemd/resolved.conf.d/meizu20-fallback-dns.conf"
+	# The gsm profiles live in the distro keyfile dir, not /etc: NM
+	# autoconnects them all the same, and a release image must not bake
+	# connections into /etc (check-release-image.sh gate).
 	for nmprof in meizu-mobile-data-cbnet meizu-mobile-data-cmnet; do
 		install -Dm600 "$srcdir/$nmprof.nmconnection" \
-			"$pkgdir/etc/NetworkManager/system-connections/$nmprof.nmconnection"
+			"$pkgdir/usr/lib/NetworkManager/system-connections/$nmprof.nmconnection"
 	done
 
 	# GNSS: XTRA ephemeris priming (compiled here; Linux has no upstream
@@ -217,13 +220,19 @@ package() {
 	install -Dm644 "$srcdir/50-device-meizu-meizu20-marathon.preset" \
 		"$pkgdir/usr/lib/systemd/system-preset/50-device-meizu-meizu20-marathon.preset"
 	for u in qbootctl-meizu meizu-touch meizu-amps meizu-retimer meizu-noswr \
-		meizu-quiet meizu-memsleep meizu-wowlan meizu-grow-rootfs \
+		meizu-quiet meizu-grow-rootfs \
 		meizu-dsp-mount devshell meizu-sensorspd meizu-sensors-ready \
 		meizu-sensors-barrier meizu-bind-nfc-haptics meizu-sndcard-bind \
 		meizu-audio-route cell-keeper mm-dial cell-mm-rescue \
 		meizu-gnss-qrtr-wait meizu-gnss-xtra; do
 		install -Dm644 "$srcdir/$u.service" "$pkgdir/usr/lib/systemd/system/$u.service"
 	done
+	# The two power-win units, installed explicitly (the power-regression
+	# guard asserts both by name).
+	install -Dm644 "$srcdir/meizu-wowlan.service" \
+		"$pkgdir/usr/lib/systemd/system/meizu-wowlan.service"
+	install -Dm644 "$srcdir/meizu-memsleep.service" \
+		"$pkgdir/usr/lib/systemd/system/meizu-memsleep.service"
 	install -Dm644 "$srcdir/meizu-gnss-xtra.timer" "$pkgdir/usr/lib/systemd/system/meizu-gnss-xtra.timer"
 }
 

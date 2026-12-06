@@ -15,9 +15,22 @@ ROOT = Path(sys.argv[1] if len(sys.argv) > 1 else Path(__file__).resolve().paren
 PKG = "packaging/packages/"
 Q25_CONFIG = PKG + "linux-zinwa-q25/config-zinwa-q25.aarch64"
 JOLLA_CONFIG = PKG + "linux-mt6858/marathon.config"
+MEIZU20_CONFIG = PKG + "linux-meizu-meizu20/config-meizu-meizu20.aarch64"
 
 # config file: [(option line it must have, why)]
 CONFIG = {
+    # The Meizu 20's kernel is nura's, byte-identical config: its baseline
+    # (~0.45-0.58 W asleep, s2idle) was measured on exactly these options.
+    # UCLAMP_TASK stays out on purpose - the baseline predates it and
+    # enabling it is untested on this SoC (docs/KERNEL_CONFIG.md gap).
+    MEIZU20_CONFIG: [
+        ("CONFIG_NO_HZ_IDLE=y", "the tick stops in idle"),
+        ("CONFIG_CPU_FREQ_GOV_SCHEDUTIL=y", "the daily governor; ondemand ramps too late"),
+        ("CONFIG_ARM_PSCI_CPUIDLE_DOMAIN=y", "the cluster and SoC idle states"),
+        ("CONFIG_ENERGY_MODEL=y", "schedutil's efficiency path"),
+        ("CONFIG_DRM_PANEL_BOE_MEIZU20=y", "the panel does a real sleep (doze)"),
+        ("CONFIG_ATH12K=m", "the WCN7850 driver; sleep goes through WoWLAN"),
+    ],
     Q25_CONFIG: [
         ("CONFIG_NO_HZ_IDLE=y", "the tick stops in idle"),
         ("CONFIG_ARM_PSCI_CPUIDLE_DOMAIN=y", "the cluster and SoC idle states, bus26m among them"),
@@ -37,6 +50,7 @@ CONFIG = {
 FORBIDDEN_CONFIG = {
     Q25_CONFIG: ["CONFIG_CPU_FREQ_DEFAULT_GOV_PERFORMANCE=y"],
     JOLLA_CONFIG: ["CONFIG_CPU_FREQ_DEFAULT_GOV_PERFORMANCE=y"],
+    MEIZU20_CONFIG: ["CONFIG_CPU_FREQ_DEFAULT_GOV_PERFORMANCE=y"],
 }
 
 # kernel package: [(patch file name without its number, why)]
@@ -61,6 +75,14 @@ DEVICE_FILES = {
         ("jp2601-power.sysctl",
          r"^kernel\.sched_util_clamp_min_rt_default\s*=\s*0\s*$",
          "RT tasks run a cluster at fmax again (#279)"),
+    ],
+    PKG + "device-meizu-meizu20-marathon": [
+        ("meizu-wowlan.service",
+         r"wowlan enable magic-packet",
+         "ath12k resume without WoWLAN hangs for seconds or kills the link (nura r55)"),
+        ("meizu-memsleep.service",
+         r"echo s2idle > /sys/power/mem_sleep",
+         "deep suspend hard-resets (no MPM/AOSS); s2idle is the only sleep state"),
     ],
 }
 

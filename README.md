@@ -172,6 +172,7 @@ Flatpaks from Flathub through `marathon-store-handler`.
 | HackberryPi CM5 | `scripts/build-hackberry-cm5-image.sh` | Raspberry Pi CM5 with a 720x720 panel and a physical keyboard. The test device for Android apps and the scrolling work. Layers `device-hackberrypi-cm5-marathon` on the Pi 5 base. Flash with `scripts/flash/flash-hackberry-cm5.sh`. |
 | Raspberry Pi 5 / CM5 | `scripts/build-image.sh raspberry-pi5` | Base port without the HackberryPi enclosure. |
 | QEMU aarch64 | `scripts/build-qemu-image.sh` | Developer simulator with GL (virgl). |
+| Meizu 20 (m2381) | `scripts/build-meizu20-image.sh` | Bring-up: Snapdragon 8 Gen 2 through nura's Mu-UEFI chain (ESP to `recovery_a`, root to `userdata`, `boot_b` untouched). Reuses nura's mainline kernel and firmware; see [docs/install/MEIZU20.md](docs/install/MEIZU20.md). |
 | OnePlus 6 (enchilada) | `scripts/build-oneplus6-image.sh` | Dormant: the overlay is kept but not maintained or tested. |
 
 Device overlays live in `packaging/packages/device-*-marathon`. See
