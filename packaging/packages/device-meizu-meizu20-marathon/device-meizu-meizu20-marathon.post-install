@@ -1,0 +1,10 @@
+#!/bin/sh
+# Reload the units/rules this overlay lays down. Best-effort: the image
+# build chroot has no running systemd.
+if [ -x /bin/systemctl ]; then
+	systemctl daemon-reload || true
+fi
+if [ -x /bin/udevadm ]; then
+	udevadm control --reload-rules || true
+fi
+exit 0

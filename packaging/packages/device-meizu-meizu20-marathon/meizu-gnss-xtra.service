@@ -1,0 +1,19 @@
+[Unit]
+Description=Inject Qualcomm XTRA predicted orbits into the GNSS engine
+# Needs the modem's qrtr services; MM does not have to be up, but the node does.
+After=ModemManager.service NetworkManager-wait-online.service
+Wants=NetworkManager-wait-online.service
+StartLimitIntervalSec=600
+StartLimitBurst=5
+
+[Service]
+Type=oneshot
+Restart=on-failure
+RestartSec=30
+StateDirectory=meizu-gnss
+# Download first (retry while DNS/NM settle), then inject; a fresh database
+# only takes effect on the next LOC session start, so restart MM's client view
+# by re-enabling location through geoclue (handled by MM automatically on next
+# request) - nothing to restart here.
+ExecStart=/bin/sh -c 'n=0; while [ $n -lt 12 ]; do curl -fsS --max-time 90 -o /var/lib/meizu-gnss/xtra3grc.bin.new http://xtra1.gpsonextra.net/xtra3grc.bin && mv /var/lib/meizu-gnss/xtra3grc.bin.new /var/lib/meizu-gnss/xtra3grc.bin && exit 0; n=$((n+1)); sleep 10; done; exit 0'
+ExecStart=/usr/libexec/meizu20/meizu-gnss-xtra

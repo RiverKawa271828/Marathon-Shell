@@ -1,0 +1,54 @@
+# Meizu 20 (m2381, SM8550 / kalama) base device package: the deviceinfo
+# the duranium/mkosi pipeline consumes, plus the lethal-i2c blacklist any
+# UI needs. The Marathon session/profile/hardware services live in
+# device-meizu-meizu20-marathon.
+#
+# Boot chain (2026-12-05 state): XBL -> ABL -> Mu-Silicium (payload in
+# boot_b, standard UEFI); the NuraBoot BDS reads \nura\boot.conf from the
+# ESP (recovery_a) and boots the entry - kernel command line as
+# LoadOptions, initramfs via EFI_LOAD_FILE2, default entry auto-boots,
+# volume-up = UEFI boot menu. root = the userdata partition (sda22,
+# ext4), written by scripts/build-meizu20-image.sh. flash_method stays
+# "none": flashing is scripts/flash/flash-meizu20.sh (manual fastboot),
+# and pmOS's mkbootimg layout does not match Mu's contract.
+#
+# The kernel's built-in CONFIG_CMDLINE (root=/dev/sda22, baked into
+# linux-meizu-meizu20) serves only the no-options "rescue" boot.conf
+# entry; the main entry mounts root by UUID from boot.conf.
+pkgname=device-meizu-meizu20
+pkgver=1
+pkgrel=0
+pkgdesc="Meizu 20 (meizu_20_CN, SM8550 / kalama)"
+url="https://github.com/RiverKawa271828/Marathon-Shell"
+license="MIT"
+arch="aarch64"
+options="!check !archcheck"
+depends="
+	linux-meizu-meizu20
+	postmarketos-base
+	"
+makedepends="devicepkg-dev"
+source="
+	deviceinfo
+	modprobe.conf
+	"
+
+build() {
+	devicepkg_build $startdir $pkgname
+}
+
+package() {
+	devicepkg_package $startdir $pkgname
+	# 880000.i2c hard-resets the phone when its serial engine binds:
+	# i2c_qcom_geni must never be cold-plugged by udev. (qcom_hv_haptics
+	# rides along per the nura live-safety list.) meizu-touch.service in
+	# the Marathon overlay loads the driver with drivers_autoprobe=0 and
+	# binds the safe engines selectively.
+	install -Dm644 "$srcdir/modprobe.conf" \
+		"$pkgdir"/etc/modprobe.d/50-meizu20-blacklist.conf
+}
+
+sha512sums="
+baf030d563372c7ea2872d76e9dbaaec1bc0807bbe758187e63c3b70b9cc1ecdfae67c9e0356d3ba4656ab7ea2a95eb7825c5c6cfbe04681913f1e847f38a412  deviceinfo
+2ca3f09a3820c49ea70922c5c52dd14a76ef399deff5858331aa0f628772243bb32103f9d5c3da1ea0d7e92fef5304bce642120e625a360e29da17c25a90b249  modprobe.conf
+"

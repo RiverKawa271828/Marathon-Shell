@@ -1,0 +1,20 @@
+[Unit]
+Description=Wait for the modem QRTR location service before ModemManager
+# The modem firmware takes a while to expose QMI services over QRTR. If
+# ModemManager probes before the LOC service shows up, it never allocates its
+# LOC client and reports no GPS capability for the whole boot (observed on
+# cold boot; restarting MM later "fixes" it). Hold MM back until the location
+# service is registered so the client setup sees it.
+Before=ModemManager.service
+DefaultDependencies=no
+After=systemd-udev-settle.service
+Wants=systemd-udev-settle.service
+
+[Service]
+Type=oneshot
+ExecStart=/bin/sh -c 'for i in $(seq 1 90); do qrtr-lookup 2>/dev/null | grep -qE "^[[:space:]]*16[[:space:]]" && exit 0; sleep 1; done; exit 0'
+RemainAfterExit=yes
+TimeoutStartSec=100
+
+[Install]
+WantedBy=ModemManager.service

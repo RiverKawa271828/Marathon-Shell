@@ -1,0 +1,13 @@
+# Meizu 20: the device session for BOTH first login and subsequent
+# logins. Always autologin (single-seat phone); greetd's initial-session
+# marker handling is in the service drop-in.
+[terminal]
+vt = 1
+
+[default_session]
+command = "/usr/libexec/marathon/meizu20-shell-session"
+user = "user"
+
+[initial_session]
+command = "/usr/libexec/marathon/meizu20-shell-session"
+user = "user"

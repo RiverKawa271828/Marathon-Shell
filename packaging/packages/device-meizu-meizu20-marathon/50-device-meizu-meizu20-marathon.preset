@@ -1,0 +1,42 @@
+# Meizu 20 Marathon overlay preset: enable the hardware services a fresh
+# image needs at boot. Ordering/rationale comments carried from nura's
+# device-meizu-meizu20 preset (the bring-up history lives there).
+enable qbootctl-meizu.service
+enable meizu-touch.service
+enable meizu-amps.service
+# audio: the SWR chain unit nura started manually (meizu-audio.service)
+# is NOT shipped here - amps/sndcard-bind/audio-route carry the card side;
+# the PipeWire/WirePlumber policy is BRINGUP.md Phase 4.
+enable meizu-retimer.service
+enable meizu-quiet.service
+enable meizu-memsleep.service
+# WoWLAN: sleep keeps the Wi-Fi link (without it sleep deauths; ath12k
+# cold reinit on resume hangs or kills the link).
+enable meizu-wowlan.service
+enable meizu-noswr.service
+enable meizu-grow-rootfs.service
+# read-only dsp mount feeding the audiopd file service.
+enable meizu-dsp-mount.service
+enable devshell.service
+# sensors readiness gate + accel-ready barrier (greetd holds for it).
+enable meizu-sensors-ready.service
+enable meizu-sensors-barrier.service
+# bind the boot-orphan SEs (a80000 NFC + 994000 haptics) every boot.
+enable meizu-bind-nfc-haptics.service
+# sound card attach floor (verify-retry until /proc/asound/MEIZU20) and
+# the T4c playback operating point. Pure userspace, opens no PCM.
+enable meizu-sndcard-bind.service
+enable meizu-audio-route.service
+# cellular: registration self-heal guard + boot MM failed-state rescue.
+# Data plane = NetworkManager standard form (NM autoconnect profiles);
+# mm-dial ships for manual rescue only.
+enable cell-keeper.service
+enable cell-mm-rescue.service
+disable mm-dial.service
+# GNSS: the SM8550 LOC engine is AFW-gated and NMEA-less;
+# modemmanager-meizu20 carries the AFW/position-report patch, geoclue
+# reads it through modem-gps, XTRA primes the ephemeris.
+enable meizu-gnss-qrtr-wait.service
+enable meizu-gnss-xtra.timer
+disable modem-gnss.service
+disable gnss-share.service

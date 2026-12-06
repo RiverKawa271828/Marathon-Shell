@@ -1,0 +1,21 @@
+#!/bin/sh
+# Meizu 20 (m2381) Marathon session: eglfs KMS on the BOE panel.
+#
+# The BOE DSI panel is the only output of /dev/dri/card0, named DSI-1;
+# mode "current" keeps whatever mode the firmware handoff left (the
+# driver replays the stock DSC/PPS tables - never modeset blindly).
+# hwcursor stays off: cursor-plane behaviour on this DSC command-mode
+# panel is unmeasured.
+# QT_QPA_EGLFS_KMS_ATOMIC is deliberately not set yet - add it only if
+# the legacy modeset misbehaves with DSC (BRINGUP.md Phase 2).
+# If the DRM device or the panel driver is missing, fall back to
+# linuxfb so the phone still shows a debuggable UI.
+set -eu
+if [ -e /dev/dri/card0 ] && [ ! -e /etc/marathon/meizu20-nokms ]; then
+    export QT_QPA_EGLFS_KMS_CONFIG=/usr/share/marathon/meizu20-eglfs-kms.json
+    export QT_QPA_PLATFORM=eglfs
+else
+    echo "meizu20-session: no /dev/dri/card0 (or meizu20-nokms set); linuxfb fallback" >&2
+    export QT_QPA_PLATFORM=linuxfb
+fi
+exec /usr/bin/marathon-shell-session "$@"
