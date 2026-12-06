@@ -1,0 +1,87 @@
+# ModemManager fork for the Meizu 20 (m2381): carries the shared-qmi
+# AFW-gated NMEA-less GNSS patch (Fairphone 6 / SM7635 lineage, adapted
+# by nura to this libqmi) that the SM8550 LOC engine needs - the stock
+# daemon cannot drive this modem's GPS at all. Same shape as
+# modemmanager-mtk-ccci: it provides modemmanager and replaces Alpine's
+# daemon, systemd and udev packages; libmm-glib stays Alpine's (the
+# libmm-glib this build produces is deleted), and nothing else pulls the
+# fork in except a device overlay that depends on it.
+# Source = upstream 1.25.95 release tarball (the git archive URL on
+# gitlab.freedesktop.org is not anonymously fetchable from our build
+# host). libqmi floor: the AFW patch calls set_client_string_id /
+# set_client_type, symbols absent from older snapshots (first libqmi
+# carrying them = _git20261115); without the floor MM refuses to start
+# or dies with QMI(46).
+pkgname=modemmanager-meizu20
+pkgver=1.25.95_git20261130
+pkgrel=0
+pkgdesc="ModemManager with AFW-gated NMEA-less Snapdragon GNSS (Meizu 20)"
+url="https://www.freedesktop.org/wiki/Software/ModemManager"
+arch="aarch64"
+options="!check"
+license="GPL-2.0-or-later AND LGPL-2.1-or-later"
+depends="
+	dbus
+	libmm-glib
+	libqmi>1.38.0_git20261114
+	mobile-broadband-provider-info
+	polkit
+	"
+makedepends="
+	dbus-dev
+	elogind-dev
+	gobject-introspection-dev
+	libgudev-dev
+	libmbim-dev
+	libqmi-dev
+	linux-headers
+	meson
+	polkit-dev
+	vala
+	"
+provides="modemmanager=$pkgver-r$pkgrel"
+replaces="modemmanager modemmanager-systemd modemmanager-udev"
+source="https://deb.debian.org/debian/pool/main/m/modemmanager/modemmanager_1.25.95.orig.tar.xz
+	modemmanager.rules
+	modemmanager.initd
+	0002-shared-qmi-mmsupport-afw-gated-nmea-less-gnss.patch
+	"
+builddir="$srcdir"/modemmanager-1.25.95
+
+build() {
+	# gtkdoc generation disabled (helper-script error,
+	# ModemManager#902); builtin_plugins keeps the AFW plugin in the
+	# daemon.
+	abuild-meson \
+		-Db_lto=true \
+		-Dbuiltin_plugins=true \
+		-Dsystemdsystemunitdir=/usr/lib/systemd/system \
+		-Ddbus_policy_dir=/usr/share/dbus-1/system.d \
+		-Dgtk_doc=false \
+		-Dpolkit=permissive \
+		-Dsystemd_journal=false \
+		-Dsystemd_suspend_resume=true \
+		. output
+	meson compile -C output
+}
+
+package() {
+	DESTDIR="$pkgdir" meson install --no-rebuild -C output
+	install -m644 -D "$srcdir/modemmanager.rules" \
+		"$pkgdir/usr/share/polkit-1/rules.d/01-org.freedesktop.ModemManager.rules"
+	install -m755 -D "$srcdir/modemmanager.initd" \
+		"$pkgdir/etc/init.d/modemmanager"
+	# Alpine's libmm-glib, -dev, -doc and -lang packages keep providing
+	# these.
+	rm -rf "$pkgdir"/usr/lib/libmm-glib.so* "$pkgdir"/usr/lib/pkgconfig \
+		"$pkgdir"/usr/include "$pkgdir"/usr/share/man "$pkgdir"/usr/share/locale \
+		"$pkgdir"/usr/share/doc "$pkgdir"/usr/share/bash-completion \
+		"$pkgdir"/usr/share/vala
+}
+
+sha512sums="
+85e9127ed8485b176740513bc0811c4ed0c0a84966b3ef711ef002b582f733af038e57980fccd1c597d86e7b29debea1b43b200fa94209777600bc530b07aee3  modemmanager_1.25.95.orig.tar.xz
+6fab86c27502b29be0c6610d835a3249a4a81993eb986cff2c3ea9393fadd3f693ba4bb0532ae0e50a83d359559511859dd05f7ea2f0cb52839f535a7e49f8a0  modemmanager.rules
+6e234cebcdec6d1afbca164ee5c13c96f7132ef31231d5c043cc5750ebe99e362a384d0463874b3c1c30799b433e0d3286add03af13c97fa406b4b5d2b78880c  modemmanager.initd
+d77da7db9523165ba0e8e3faf2895904f7af1c40d7da72034dcd3800baa2dfd587933ef92bf4d66882b6ea5e6e49111244cca4f63257bbefc2366ca840e480e7  0002-shared-qmi-mmsupport-afw-gated-nmea-less-gnss.patch
+"

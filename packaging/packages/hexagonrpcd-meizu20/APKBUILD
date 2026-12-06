@@ -1,0 +1,95 @@
+# Forked from Alpine community (0.4.0-r3) for the Meizu 20 SPF audio
+# front (A2a): hexagonrpcd gains a -P option that creates a named static
+# PD (INIT_CREATE_STATIC, audiopd, 3MB remote heap) and serves that
+# user-PD session, replicating Android's audioadsprpcd. Adds the vendor
+# DSP file tree aliases (/vendor/dsp, /data/vendor/audio_dsp -> <root>/dsp)
+# and the hexagonrpcd-adsp-audiopd.service unit (NOT enabled - start
+# manually, see the unit for the crash-history rationale).
+# r45 (pkgrel 5): -m / HEXAGONRPCD_MEMLEN heap-size knob for the 12MB
+# single-variable audiopd test (0002 patch).
+# r5b (pkgrel 6): official audiopd session shape (0003 patch): keep
+# adsp_default_listener open + method-1 pump thread (geteventfd has no
+# mainline substrate), apps_std ENOENT whitelist for oemconfig.so /
+# librpcversion_skel.so.
+# r7 (sensors front 2026-10-03): 0004 = SSC registry version sibling
+# mapping (ROM parent-traverses registry/../sns_reg_version); 0005 =
+# narrow sns_registry property shim (method 0, two pinned property
+# names, empty values) ported from the liuqin sm8475 sensors stack to
+# the 0.4 interp2 dispatch. Serves the hexagonrpcd -s (INIT_ATTACH_SNS)
+# sensors session on /dev/fastrpc-adsp (Meizu 20: sensor PD lives on
+# ADSP, no SLPI remoteproc on kalama).
+# Upstream candidate: linux-msm/hexagonrpc; local tree = meizu20/
+# hexagonrpc-upstream (branch meizu20-audiopd).
+# Rollback on device: apk add hexagonrpcd==0.4.0-r3 (Alpine repos).
+# Device-scoped fork: provides hexagonrpcd and replaces Alpine's daemon
+# and its systemd/udev splits, but only the Meizu 20 overlay depends on
+# it, so no other device's image can pick it up.
+maintainer="ri <ri@example.com>"
+pkgname=hexagonrpcd-meizu20
+pkgver=0.4.0
+pkgrel=0
+pkgdesc="Qualcomm HexagonFS daemon with the Meizu 20 audiopd/SSC patches"
+url="https://github.com/linux-msm/hexagonrpc"
+# s390x: fails on 1 test. Hexagonrpcd is specific to Qualcomm ARM SoCs, so let's ignore it for now.
+arch="aarch64"
+license="GPL-3.0-or-later"
+makedepends="linux-headers meson"
+provides="hexagonrpcd=$pkgver-r$pkgrel"
+replaces="hexagonrpcd hexagonrpcd-systemd hexagonrpcd-udev"
+install="hexagonrpcd-meizu20.pre-install"
+subpackages="$pkgname-doc $pkgname-openrc $pkgname-systemd $pkgname-udev"
+
+	source="hexagonrpcd-0.4.0.tar.gz::https://github.com/linux-msm/hexagonrpc/archive/refs/tags/v$pkgver.tar.gz
+	10-fastrpc.rules
+	hexagonrpcd-adsp-rootpd.initd
+	hexagonrpcd-adsp-sensorspd.initd
+	hexagonrpcd-sdsp.initd
+	hexagonrpcd-adsp-audiopd.service
+	systemd-services.patch
+	0001-hexagonrpcd-add-P-option-to-create-and-serve-a-named.patch
+	0002-hexagonrpcd-make-the-P-static-PD-heap-size-tunable-m.patch
+	0003-hexagonrpcd-serve-static-PD-sessions-in-the-official.patch
+	0004-hexagonrpcd-expose-the-SSC-registry-version-sibling.patch
+	0005-hexagonrpcd-add-a-narrow-sns_registry-property-shim.patch
+	"
+builddir="$srcdir/hexagonrpc-$pkgver"
+
+build() {
+	abuild-meson -Db_lto=true . output
+	meson compile -C output
+}
+
+check() {
+	meson test -C output
+}
+
+package() {
+	DESTDIR="$pkgdir" meson install --no-rebuild -C output
+
+	# Allow access for FastRPC node for FastRPC user/group
+	install -Dm644 "$srcdir"/10-fastrpc.rules -t "$pkgdir"/usr/lib/udev/rules.d/
+
+	install -Dm755 "$srcdir"/hexagonrpcd-adsp-rootpd.initd "$pkgdir"/etc/init.d/hexagonrpcd-adsp-rootpd
+	install -Dm755 "$srcdir"/hexagonrpcd-adsp-sensorspd.initd "$pkgdir"/etc/init.d/hexagonrpcd-adsp-sensorspd
+	install -Dm755 "$srcdir"/hexagonrpcd-sdsp.initd "$pkgdir"/etc/init.d/hexagonrpcd-sdsp
+
+	# audiopd session holder (Meizu 20): shipped disabled - the preset
+	# files stay untouched, so nothing pulls it in at boot.
+	install -Dm644 "$srcdir"/$pkgname-adsp-audiopd.service -t "$pkgdir"/usr/lib/systemd/system/
+}
+
+
+sha512sums="
+18ebe4beeed97018243bec5043b8395c07c76f1174085e41a32648fd481485076fefffa091700ca1f72163687405456e5537aa538bc4f08fecacb3f83e3a82d8  hexagonrpcd-0.4.0.tar.gz
+f931cf5f901a7c17ffb0eb194b5de2c532fd238692898bf264c484b13b93119c9727bd8f8daf6a7d1668cc9108a9a0662231d300c6f1376e3e4edd3ce41d235d  10-fastrpc.rules
+934fda348f8b8896d15fa892e81e6dea022144c9bfcb557c0938898ac452ee3ab6a39f7ceaa54ede2ea78711f3516375c01746f8c55d1acec5ec1f1d9c9f816b  hexagonrpcd-adsp-rootpd.initd
+429f4f76e527b4289f95628603e4cee8b8d048d9a2a594ee367e5765b7554f494848c1f1aa0a7da84c193a698cd885e9325323fb6239293f1718775015cd3df0  hexagonrpcd-adsp-sensorspd.initd
+c88d3a813aa92298c3585c33111389c7175c67240497f2aeeb413228ccd8b991ed2e5edd2ffd4603389cfc9c8af6dfc5cd4c94c9979919e3efdd5bd5f547c9bd  hexagonrpcd-sdsp.initd
+4cab471d5bcd3b947a0959a9d5be89432da04c0451d1b9bb85c935bb2fdf8ad0135e8801b2c368434b5c616e08e7282e587a7727acf30d3ada171d2e77e9dfde  hexagonrpcd-adsp-audiopd.service
+2ebd6709180f2c60e355770d091c61d95e012727c94101d5e3e451c91af43f4334ef02ebd85c8ad1f99d3adc7fcb27ff5db1afaeec71cddc638db95b626128ad  systemd-services.patch
+e1311270af2109f8124f7f32040aae0bb509785b168c516dbbeaac5b6875c597768ab2c08e62ec541ff61d94818aa83b39e43959615d5b04449e7ba09efec29e  0001-hexagonrpcd-add-P-option-to-create-and-serve-a-named.patch
+6fb70d62b5c7122d33506b953acdce4e04392b3a25f61c3148ded1fbb7f3009e3d6ae8d68cca3f24d7ca085bf265a3085cb5d7e88a0de1be34e92f6366a53e59  0002-hexagonrpcd-make-the-P-static-PD-heap-size-tunable-m.patch
+9bc37ec20fd9c970b108ea3e9b9e108e247f4b54b6a676069c70884ada462785c4d495198629471ee8eeb32fff9eaa7d33fe1928260cfcca2e0e7fb7f4f01310  0003-hexagonrpcd-serve-static-PD-sessions-in-the-official.patch
+3ef33c96ff18c39b6f5d2828484f10d447b2d92d8c4334e05fb4249b0d5221c1cf7883b4b4dfb5d42eabd07856a614ec9b0ccbc4cdddb48bcb90e4602eaf8a9d  0004-hexagonrpcd-expose-the-SSC-registry-version-sibling.patch
+e059b492400e4f9b7306574372c6239dbbb4c8f15777bfb99b536411f19a0744d56938dbf75309146625ae07e3b9d2aae6e561bc331a33b96020f487cd3b443b  0005-hexagonrpcd-add-a-narrow-sns_registry-property-shim.patch
+"

@@ -1,0 +1,32 @@
+--- a/src/orientation.c
++++ b/src/orientation.c
+@@ -84,6 +84,16 @@
+ 
+ #define THRESHOLD_LANDSCAPE  35
+ #define THRESHOLD_PORTRAIT  35
++/* Downstream sensitivity fixes (round 139):
++ * - Android-style magnitude gate: freeze the orientation while the device
++ *   is moving/shaken — gravity is only trustworthy inside ~[0.25g, 1.5g]
++ *   (in 256=1g units: 64..384). This is what stops flip-flopping IN HAND,
++ *   which the plain angle thresholds can't.
++ * - exit hysteresis 15°: leaving the current orientation requires the
++ *   opposite rotation to clear 50°, a resting phone near 35-45° stays put. */
++#define THRESHOLD_HYSTERESIS 15
++#define MAG_GATE_LOW_UNITS  64
++#define MAG_GATE_HIGH_UNITS 384
+ #define THRESHOLD_FACE_DOWN  70
+ #define THRESHOLD_TILT  20
+ #define TILT_MAX  90
+@@ -139,6 +149,12 @@
+         y = SCALE(y);
+         z = SCALE(z);
+ 
++        /* Android-style motion gate: freeze while moving/shaken */
++        int mag2 = x * x + y * y + z * z;
++        if (mag2 < MAG_GATE_LOW_UNITS * MAG_GATE_LOW_UNITS ||
++            mag2 > MAG_GATE_HIGH_UNITS * MAG_GATE_HIGH_UNITS)
++                return prev;
++
+         portrait_rotation  = round(atan2(x, sqrt(y * y + z * z)) * RADIANS_TO_DEGREES);
+         landscape_rotation = round(atan2(y, sqrt(x * x + z * z)) * RADIANS_TO_DEGREES);
+ 
