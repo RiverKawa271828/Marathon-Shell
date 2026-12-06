@@ -1,0 +1,71 @@
+# Firmware for Meizu 20 (m2381, SM8550 / kalama). Mirrors nura's
+# linux-meizu-meizu20 firmware r5 byte-for-byte (same tarball, same CSPL
+# parameter files) so both OSes run the same known-good blob set. Flash a
+# Marathon image and every loadable blob is on disk - no manual
+# /lib/firmware top-ups.
+#
+# Tarball layout (lib/firmware/...), assembled from the verified nura
+# sources (md5-checked on device):
+#   qcom/   <- vendor-fw-harvest mainline tree: GPU a740 sqe/zap + gmu,
+#              adsp/cdsp/modem split fw (qcom/sm8550/meizu/*), ipa, vpu.
+#              vpu30_4v.mbn IS the stock firmware; the iris driver gets the
+#              "vpu30_p4.mbn" name via board-DTS firmware-name - never
+#              rename files here.
+#   ath12k/ <- WCN7850 hw2.0 amss/board-2/m3 + ncm865 (the set the 5G
+#              verified days ran).
+#   qca/    <- hmtbtfw20.tlv + hmtnv20.* NVRAM family (WCN7850 BT side).
+#   cirrus/ <- cs35l45-dsp1-spk-prot wmfw/bin plus the per-amp pairs
+#              cs35l45-{spk,rcv}-dsp1-spk-prot.* harvested from this
+#              device's stock vendor image; the kernel fork folds
+#              sound-name-prefix into the wm_adsp part string, so @31 (SPK)
+#              requests cs35l45-spk-* and @30 (RCV) cs35l45-rcv-*; the
+#              generic pair stays for the no-prefix fallback. cali/diag
+#              bins not shipped: the mainline fw=9 spk-prot flow never
+#              requests them.
+#              WARNING: the Meizu 20 PRO (M2391) dump firmware set has
+#              different prot bins - never mix it in here.
+#   qcom/sm8550/meizu/modem_pr/ = the modem_a mcfg tree (mcfg_hw/mcfg_sw +
+#              so/*.mbn default RF calibration), served to the modem by
+#              tqftpserv over qrtr-TFTP at absolute paths
+#              /readonly/firmware/image/* -> the device package MUST create
+#              the symlink /readonly/firmware/image ->
+#              /lib/firmware/qcom/sm8550/meizu (the MEIZU dir, not
+#              modem_pr; requests carry a modem_pr/ component) plus a plain
+#              /readwrite dir (tmpfs). Without this root the modem cannot
+#              fetch mcfg/RF files and RF bring-up stalls. Provisioned by
+#              device-meizu-meizu20-marathon tmpfiles.
+# Userspace DSP files (hexagonfs, /usr/share/qcom) deliberately NOT
+# shipped - never verified on this device; revisit with the SPF audio
+# front. regulatory.db comes from wireless-regdb (base image has it).
+#
+# spk-music.txt / rcv-music.txt = Meizu HAL fast-use-case CSPL parameter
+# blobs; the mainline cs35l45 fork sends CSPL UPDATE_PARAM with them after
+# DSP boot / stream resume. Without them protection/tuning runs on the .bin
+# defaults.
+pkgname=firmware-meizu-meizu20
+pkgver=1
+pkgrel=5
+pkgdesc="Firmware for Meizu 20 (meizu_20_CN, SM8550 / kalama)"
+url="https://github.com/RiverKawa271828/pmaports"
+arch="aarch64"
+license="proprietary"
+options="!check !strip !archcheck !tracedeps"
+
+source="
+	firmware-meizu-meizu20.tar.gz
+	spk-music.txt
+	rcv-music.txt
+"
+
+package() {
+	mkdir -p "$pkgdir"
+	cp -a "$srcdir"/lib "$pkgdir"/
+	install -Dm644 "$srcdir"/spk-music.txt "$pkgdir"/lib/firmware/spk-music.txt
+	install -Dm644 "$srcdir"/rcv-music.txt "$pkgdir"/lib/firmware/rcv-music.txt
+}
+
+sha512sums="
+507b6119b3c3f66b7afe3c3de03696daec567df56c487f7300abdea02b4847e43b2f53eb479e6054a50401fa76acae8febd4e339c6fce8f5e047502330f1ebbd  firmware-meizu-meizu20.tar.gz
+a4a599264ddecdac08506c3e2e180f62a556964367965fa8f6095ec9bf4c067dd1361de3b9488e55c5cf0ecdb11e3fa80d095dcd9f65f107fd7f4e6afa2ea640  spk-music.txt
+499797571a7108bf5b3c496aa09a2c1fcd267323bb8c945b9120c5c55308b70eed793aec04ee05dbc8689e8cb3a02e82edaf1676c0b13684a96f6c38366b7bbe  rcv-music.txt
+"
