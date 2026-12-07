@@ -33,6 +33,10 @@ makedepends="
 	elogind-dev
 	gobject-introspection-dev
 	libgudev-dev
+	# abuild -d (pmbootstrap) does not install depends= into the buildroot,
+	# and the soname trace of the daemon needs libmm-glib.so.0 on disk (we
+	# delete our own copy from pkgdir; Alpine's package provides it)
+	libmm-glib
 	libmbim-dev
 	libqmi-dev
 	linux-headers

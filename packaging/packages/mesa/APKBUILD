@@ -4,9 +4,11 @@
 # DMA, no IOMMU) bounced every client buffer through swiotlb. pkgrel stays
 # above Alpine's builds of 26.2.8 so apk takes this one.
 # rust in makedepends is unconditional: mesa 26.x runs meson
-# add_languages('rust') before the rusticl branch. Keep comments away from
-# the makedepends= line: indented comments directly above it make
-# pmbootstrap's APKBUILD parser read the list as empty.
+# add_languages('rust') before the rusticl branch, and rust-bindgen is
+# wanted by the same configure step. Keep comments away from the
+# makedepends= line: indented comments directly above it make pmbootstrap's
+# APKBUILD parser read the list as empty, and hash-prefixed lines INSIDE
+# the quoted list become literal dependencies for abuild.
 # Contributor: David Heidelberg <david@ixit.cz>
 maintainer="Patrick Quinn <patrick@jquinn.com>"
 pkgname=mesa
@@ -64,6 +66,7 @@ makedepends="
 	py3-yaml
 	python3
 	rust
+	rust-bindgen
 	vulkan-loader-dev
 	wayland-dev
 	wayland-protocols

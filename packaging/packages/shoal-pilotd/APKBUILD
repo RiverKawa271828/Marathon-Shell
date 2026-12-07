@@ -35,6 +35,9 @@ build() {
 	export TARGET_CC=gcc TARGET_CXX=g++
 	export CC=gcc CXX=g++
 	export CC_aarch64_alpine_linux_musl=gcc CXX_aarch64_alpine_linux_musl=g++
+	# the crossdirect gcc shim died silently with exit 1 under the cargo
+	# build script; rule out sccache interception of the shim
+	export CCACHE_DISABLE=1
 	cargo build --manifest-path crates/Cargo.toml --profile release-unwind --locked -p pilotd
 	# the shim also passes an explicit --target, so the binary can land under
 	# target/<triple>/ instead of target/; normalize for package()
