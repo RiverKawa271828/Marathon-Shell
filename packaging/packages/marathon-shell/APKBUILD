@@ -160,6 +160,24 @@ build() {
 	export CC=gcc CXX=g++
 	rm -rf build build-apps build-dmabuf
 
+	# crossdirect runs cargo build scripts as x86_64 (rustc.sh's native
+	# branch), but bindgen-based ones dlopen libclang from /usr — the
+	# buildroot, i.e. aarch64 — and die relocating (unsupported
+	# relocation type 1026). cargo's [env] table is the only safe
+	# injection point: cargo itself runs aarch64 under qemu, so a global
+	# LD_LIBRARY_PATH=/native would kill every aarch64 binary in the
+	# chroot; [env] applies only to the processes cargo spawns, and the
+	# scripts are the x86_64 ones. Probe-verified: bindgen generates
+	# bindings against /native/usr/lib/llvm23/lib.
+	if [ -d /native/usr/lib/llvm23/lib ]; then
+		mkdir -p crates/.cargo
+		cat > crates/.cargo/config.toml <<-EOF
+		[env]
+		LIBCLANG_PATH = "/native/usr/lib/llvm23/lib"
+		LD_LIBRARY_PATH = "/native/lib:/native/usr/lib:/native/usr/lib/llvm23/lib"
+		EOF
+	fi
+
 	# Disable QML cache to reduce memory usage during build
 	export QML_DISABLE_DISK_CACHE=1
 	export QT_DISABLE_QML_CACHE=1
