@@ -23,6 +23,8 @@ pkgrel=0
 pkgdesc="IIO sensors to D-Bus proxy with the Meizu 20 SSC fixes"
 url="https://gitlab.freedesktop.org/hadess/iio-sensor-proxy"
 arch="all"
+# the gitlab -/archive/ tarball unpacks to iio-sensor-proxy-<pkgver>/
+builddir="$srcdir/iio-sensor-proxy-$pkgver"
 provides="iio-sensor-proxy=$pkgver-r$pkgrel"
 replaces="iio-sensor-proxy iio-sensor-proxy-systemd iio-sensor-proxy-udev"
 triggers="iio-sensor-proxy-meizu20.trigger=/usr/libexec"

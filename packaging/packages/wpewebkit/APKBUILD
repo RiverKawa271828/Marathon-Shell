@@ -4,6 +4,12 @@
 # and feature set Pacific's engine uses (shoal/pacific/engine/build/
 # atlantic-wpe-features.cmake), with its patches: Atlantic's stack and
 # Pacific's own (shoal/pacific/engine/build/patches, as pacific-*.patch).
+# OptionsWPE.cmake's BubblewrapSandboxChecks needs the xdg-dbus-proxy
+# executable at build time, which abuild only installs when it also
+# installs depends= (the podman pipeline's abuild -r does, pmbootstrap
+# does not). This note lives here because indented comment lines directly
+# above makedepends= confuse pmbootstrap's APKBUILD parser (it then reads
+# makedepends as empty) — keep that line clean.
 pkgname=wpewebkit
 pkgver=2.54.4
 pkgrel=0
@@ -12,13 +18,8 @@ pkgdesc="WebKit port optimized for embedded devices"
 url="https://wpewebkit.org/"
 arch="aarch64 x86_64"
 license="LGPL-2.0-or-later AND BSD-2-Clause"
-	depends="bubblewrap xdg-dbus-proxy"
-	# build-time: OptionsWPE.cmake's BubblewrapSandboxChecks needs the
-	# xdg-dbus-proxy executable, which abuild only installs when it also
-	# installs depends= (the podman pipeline's abuild -r does, pmbootstrap
-	# does not). The note lives outside makedepends= because abuild sees
-	# a "# ..." line inside the quoted list as a literal dependency.
-	makedepends="
+depends="bubblewrap xdg-dbus-proxy"
+makedepends="
 	clang
 	cmake
 	enchant2-dev

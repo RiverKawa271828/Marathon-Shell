@@ -17,7 +17,7 @@ license="Apache-2.0 AND LGPL-2.1-or-later AND MPL-2.0"
 depends="
 	bubblewrap
 	keel-silica
-	marathon-shell>=1.0.0-r530
+	marathon-shell
 	qt6-qtdeclarative
 	qt6-qtpositioning
 	wpewebkit>=2.54.0-r1

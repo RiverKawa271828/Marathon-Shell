@@ -21,7 +21,7 @@ license="GPL-3.0-or-later AND GPL-3.0-only AND custom"
 # marathon-shell-bin --rename-app-ids.
 # deckard-overlay-sync links libxkbcommon (the keyboard's Android keymap).
 # deckard-camera links GStreamer; a camera device's package brings libcamerasrc.
-depends="lxc dnsmasq iptables kmod iproute2 util-linux-misc libgcc libxkbcommon gstreamer gst-plugins-base marathon-shell>=1.0.0-r492"
+depends="lxc dnsmasq iptables kmod iproute2 util-linux-misc libgcc libxkbcommon gstreamer gst-plugins-base marathon-shell"
 # The overlay carries Android ELF files (the patched composer HAL) that link
 # Android's libc++, so the Rust binaries' libgcc_s is listed above instead.
 # Cargo strips the binaries; abuild's strip would rewrite them after package()

@@ -29,8 +29,12 @@ options="!check net"
 build() {
 	# crossdirect exposes the compilers as plain gcc/g++ shims; cc-rs (ring)
 	# would otherwise look for the triplet-named aarch64-alpine-linux-musl-gcc
-	# and die inside the ccache wrapper.
+	# and die inside the ccache wrapper. abuild exports CC=cc, which cc-rs
+	# ranks BELOW the target-specific vars but still above its own default,
+	# so set every spelling cc-rs may consult.
 	export TARGET_CC=gcc TARGET_CXX=g++
+	export CC=gcc CXX=g++
+	export CC_aarch64_alpine_linux_musl=gcc CXX_aarch64_alpine_linux_musl=g++
 	cargo build --manifest-path crates/Cargo.toml --profile release-unwind --locked -p pilotd
 	# the shim also passes an explicit --target, so the binary can land under
 	# target/<triple>/ instead of target/; normalize for package()

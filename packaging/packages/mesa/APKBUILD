@@ -3,6 +3,10 @@
 # KMS handle is asked for, which on the Zinwa Q25's mediatek-drm (32-bit
 # DMA, no IOMMU) bounced every client buffer through swiotlb. pkgrel stays
 # above Alpine's builds of 26.2.8 so apk takes this one.
+# rust in makedepends is unconditional: mesa 26.x runs meson
+# add_languages('rust') before the rusticl branch. Keep comments away from
+# the makedepends= line: indented comments directly above it make
+# pmbootstrap's APKBUILD parser read the list as empty.
 # Contributor: David Heidelberg <david@ixit.cz>
 maintainer="Patrick Quinn <patrick@jquinn.com>"
 pkgname=mesa
@@ -31,11 +35,7 @@ depends_dev="
 	libxdamage-dev
 	libxshmfence-dev
 	"
-	# mesa 26.x requires rustc unconditionally (meson add_languages runs
-	# before the rusticl branch); without it configure dies on
-	# Unknown compiler rustc. Note stays outside the quoted list: a
-	# hash-prefixed line inside makedepends is parsed as a dependency.
-	makedepends="
+makedepends="
 		$depends_dev
 	binutils
 	bison
