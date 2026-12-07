@@ -196,9 +196,10 @@ marathon-shell also landed (repo-only, never copied). Remaining 7,
 root-caused with fixes committed, none verified by a green build yet:
 **mesa marathon-shell pacific deckard marathon-shipwright-apps
 device-meizu-meizu20-marathon postmarketos-ui-marathon**. Queue7 was
-stopped 30 s into mesa attempt 1 at the owner's request; rerun with the
-same recipe as /tmp/pmb-queue14.sh (also read below for the speed
-levers).
+stopped 30 s into mesa attempt 1 at the owner's request; rerun with
+/tmp/pmb-queue15.sh (same as queue14 plus `--lax`: buildroot and the
+native chroot with its 719-pkg mega-install payload stay warm; caches
+are hot; mesa ordered first as the longest cold compile).
 
 Commits this round: `15ee02e52` (hash-comment in quoted list, mesa
 rust) → `494a8ffb5` (lib64 pins, cargo target-dir normalize,
