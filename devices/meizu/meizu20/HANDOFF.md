@@ -278,3 +278,127 @@ mesa for one more configure ring), verify mkosi.packages completeness
 vs the manifest, then the untested mkosi bake on x86_64 (fallback:
 arm64 CI image.yml workflow_dispatch device=meizu-meizu20), two-legs
 check + SHA256SUMS, then BRINGUP.md Phase 0 (owner flashes personally).
+
+## Local build rounds 9-12 (2026-12-08 overnight, sess 1a01…)
+
+Rounds 9-12 = queue16/17/18/19+20 relaunches. Net result:
+**mesa GREEN — 21 apks in `mkosi.packages/` (75 total, zero x86_64
+poison), including mesa-rusticl and mesa-vulkan-nouveau**, i.e. the
+whole meson+rust cross chain finally compiles aarch64. Trap 12 is
+closed: the full configure pass succeeded. marathon-shell reached the
+VERY LAST packaging install (whole cargo workspace + all cmake phases
+green, bindgen passed for real) and died only on the touchctl path
+(trap 17, fix committed). The other 5 packages died in minutes on a
+poisoned buildroot (see infra traps below), not on their own aports.
+All fixes are committed; **what remains is ONE clean v4 rerun of 6
+packages on the fresh buildroot** (worktree had to be re-staged, see
+below).
+
+Commits this round: `0a7bf557e` (queue script exec bit) → `b9ea18f5c`
+(mesa cross-file rust — SUPERSEDED, does not work, see trap 13) →
+`2f1029812` (mesa rustc PATH wrapper) → `463421516` (queue v2
+classify) → `6c5b00447` (linker rewrite + queue v3) → `e5353bafc`
+(cargo [env] libclang) → `0a1eb9341` (rustc.sh order in chroot, drop
+LD_LIBRARY_PATH) → `36e9fb89f` (proc-macro subtree whitelist) →
+`6ab88cdad` (exact-token anchoring + queue v4) → `3a42a6575`
+(touchctl arch-tolerant path). Commit count ≠ progress here; several
+were dead ends kept for the record — do NOT re-derive from the diffs
+alone, read the trap list.
+
+New traps (each cost hours; 13-17 are rust/crossdirect, then infra):
+
+13. **crossdirect presents the aarch64 buildroot to abuild as a NATIVE
+    aarch64 build** — no CBUILD, no machine file, meson runs with a
+    purely native worldview while compilers are shimmed out. Machine
+    files/cross files are structurally unavailable here (commit
+    b9ea18f5c is the dead end).
+14. **meson invokes rustc directly (never cargo)** — crossdirect's
+    rustc.sh contract ("no --target ⇒ compile for the NATIVE arch")
+    then silently builds the whole rust subtree as x86_64; it explodes
+    far away, at the C++ link (`Relocations in generic ELF (EM: 62)`).
+    Fix: PATH wrapper around rustc in build() (mesa): everything gets
+    `--target` EXCEPT the proc-macro subtree, which must stay native
+    because the x86_64 rustc that executes macros has to load them:
+    `--crate-type proc-macro` AND (by exact `" --crate-name X "`
+    token!) syn/quote/proc_macro2/unicode_ident/paste/compiler_proc/
+    nak_ir_proc. Unanchored patterns false-positive on `--extern X=`
+    refs elsewhere in the same command line (bit nil/staticlib).
+    Replays of dispatch rules MUST use real captured command lines
+    from log.txt, not invented shapes.
+15. **crossdirect rustc.sh ORDER patch (chroot-local, session state)**:
+    the target branch put its `-Clinker=rust-qemu-linker` BEFORE
+    `"$@"`, so meson's later `-C linker=cc` won and cc died under qemu
+    relocating /native libs (mesa "Unknown compiler", liblzma spam).
+    Reordered to `--sysroot=/usr "$@" -Clinker=...` in chroot_native.
+    Re-apply after any chroot_native recreation: `sudo -n bash
+    scripts/meizu20-chroot-patches.sh` (also covers 16).
+16. **bindgen build scripts dlopen libclang from the wrong arch**: the
+    script binary is x86_64 (native branch), libclang resolves from
+    the buildroot (aarch64) → `unsupported relocation type 1026`.
+    Two-part fix: (a) marathon-shell/pacific build() write a
+    `.cargo/config.toml` `[env] LIBCLANG_PATH=/native/usr/lib/llvm23/lib`
+    — cargo [env] is the ONLY safe scope; NEVER LD_LIBRARY_PATH there
+    (it also reaches aarch64 binaries under qemu → liblzma reloc
+    spam). (b) libclang RUNPATH in chroot_native patched from absolute
+    `/usr/lib/llvm23/lib` (resolves aarch64 libLLVM in buildroot view)
+    to `$ORIGIN:/native/usr/lib:/usr/lib` — re-apply via the same
+    script. Probes must replicate the REAL execution shape: a
+    bindgen-CLI probe passed while the cargo-build-script shape failed
+    (false positive cost a full round).
+17. **crossdirect cargo shim appends `--target=$CHOST` to bare cargo
+    calls** and its flatten-to-target/release tail runs AFTER an
+    `exec` — dead code. Artifacts land in
+    `crates/target/$CHOST/release/`; package() must fall back to that
+    path (marathon-shell touchctl did exactly this and died 1 install
+    before the apk).
+
+Infra traps (cost the overnight):
+
+- **systemd `StandardOutput=file:` does NOT truncate on unit restart —
+  it reopens WITHOUT truncation**, so new output overwrites the head of
+  the old log in place: stale tails remain, line order scrambles, and
+  every line-number or count baseline built on that file goes blind
+  (three silent watchers). Queue v4 writes its markers to an
+  append-only `~/.cache/marathon-build/queue-markers.log`; watch that.
+- **zsh watcher bug**: `$(grep -ac pat f || echo 0)` yields TWO lines
+  when there are no matches (grep prints 0, exits 1, echo fires) —
+  zsh `[` rejects `"0\n0"` as an integer and the loop spins forever,
+  deaf. Use `$(grep -ac pat f 2>/dev/null || true)` and validate the
+  expression in the foreground before arming.
+- **Stopping a queue unit mid-apk-install leaves root-owned orphan
+  apk processes holding the buildroot db lock** (`Unable to lock
+  database: Resource temporarily unavailable`, exit 99). `sudo pkill`
+  the orphans before relaunch. Worse, the killed transaction can leave
+  the buildroot half-upgraded (Qt6 6.11 lib + 6.12 scanner →
+  `QtPrivate_6_12_0 symbol not found` at the qml import scan) and apk
+  will NOT self-heal — the deterministic fix is to delete
+  `chroot_buildroot_aarch64` entirely (umount its binds first —
+  `mount | grep chroot_buildroot | sort -r` — else rm hits
+  `Device or resource busy`) and let the next run bootstrap fresh.
+- The watcher never fires if you forget it watches for markers the
+  script only prints on state changes; check `queue-markers.log`
+  directly when in doubt.
+
+State after this round: worktree re-staged (30 aports under
+device/downstream/, verified byte-identical for marathon-shell/mesa/
+pacific incl. today's fixes), buildroot deleted (next checksum
+bootstraps it fresh, ~10-15 min), chroot_native INTACT with both
+patches (rustc.sh order + libclang RUNPATH) — verify with
+`scripts/meizu20-chroot-patches.sh` if unsure, it is idempotent.
+mkosi.packages: 75 apks, aarch64-clean. Remaining: marathon-shell
+(touchctl fix unvalidated), pacific, deckard, marathon-shipwright-apps,
+device-meizu-meizu20-marathon, postmarketos-ui-marathon — all fast
+failures last round (1-2 min each) purely from the poisoned chroot.
+
+Next session plan: `sudo -n bash scripts/meizu20-chroot-patches.sh`
+(idempotent sanity check) → launch
+`scripts/meizu20-pmb-queue4.sh marathon-shell pacific deckard
+marathon-shipwright-apps device-meizu-meizu20-marathon
+postmarketos-ui-marathon` via systemd --user unit (watch
+queue-markers.log) → expect marathon-shell ~50 min (touchctl = last
+validation point) → verify mkosi.packages vs manifest → then the
+untested mkosi bake on x86_64 (fallback: arm64 CI image.yml
+workflow_dispatch device=meizu-meizu20), two-legs check + SHA256SUMS,
+then BRINGUP.md Phase 0 (owner flashes personally). Queue contract
+(v4): ONE attempt per package, failure = move on; rerun the whole
+list — a green package re-run costs nothing (abuild skips existing).
