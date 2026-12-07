@@ -92,7 +92,6 @@ makedepends="
 	qt6-qtspeech-dev
 	hunspell-dev
 	pipewire-dev
-	clang-dev
 	wayland-dev
 	wayland-protocols
 	mesa-dev

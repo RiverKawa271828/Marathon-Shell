@@ -5,7 +5,8 @@
 # above Alpine's builds of 26.2.8 so apk takes this one.
 # rust in makedepends is unconditional: mesa 26.x runs meson
 # add_languages('rust') before the rusticl branch, and rust-bindgen is
-# wanted by the same configure step. Keep comments away from the
+# wanted by the same configure step. clang-dev is needed too: the clc
+# component links clang-cpp/clangBasic. Keep comments away from the
 # makedepends= line: indented comments directly above it make pmbootstrap's
 # APKBUILD parser read the list as empty, and hash-prefixed lines INSIDE
 # the quoted list become literal dependencies for abuild.
@@ -49,6 +50,7 @@ makedepends="
 	flex
 	gettext
 	glslang-dev
+	clang-dev
 	libclc-dev
 	libdisplay-info-dev
 	libtool
