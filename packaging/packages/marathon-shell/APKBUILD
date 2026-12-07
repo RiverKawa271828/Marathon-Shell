@@ -156,6 +156,9 @@ prepare() {
 
 build() {
 	cd "$builddir"
+	# cmake's default compiler probe picks cc, whose crossdirect shim dies
+	# inside ccache's triplet resolution; the gcc shim is the proven path
+	export CC=gcc CXX=g++
 	rm -rf build build-apps build-dmabuf
 
 	# Disable QML cache to reduce memory usage during build

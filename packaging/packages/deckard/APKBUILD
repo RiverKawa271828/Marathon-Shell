@@ -67,6 +67,8 @@ prepare() {
 
 build() {
 	export CARGO_TARGET_DIR="$builddir/target"
+	# cc shim dies in ccache triplet resolution; gcc shim is the proven path
+	export CC=gcc CXX=g++
 	export RUSTFLAGS="-C target-feature=-crt-static"
 	cargo build --release --locked -p deckard-host-tools \
 		-p deckard-fonts-sync -p deckard-overlay-sync \

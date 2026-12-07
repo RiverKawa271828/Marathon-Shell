@@ -47,6 +47,8 @@ builddir="$srcdir/Marathon-Shell-main"
 options="!check net"
 
 build() {
+	# cc shim dies in ccache triplet resolution; gcc shim is the proven path
+	export CC=gcc CXX=g++
 	local p=apps/pacific
 	cmake -S $p/webview -B build-webview -G Ninja \
 		-DCMAKE_BUILD_TYPE=Release \

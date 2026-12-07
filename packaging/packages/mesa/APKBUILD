@@ -68,6 +68,7 @@ makedepends="
 	python3
 	rust
 	rust-bindgen
+	spirv-llvm-translator-dev
 	vulkan-loader-dev
 	wayland-dev
 	wayland-protocols

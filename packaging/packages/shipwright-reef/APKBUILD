@@ -33,6 +33,12 @@ build() {
 	export QMAKE=/usr/lib/qt6/bin/qmake
 	export KEEL_SAILFISHAPP_INCLUDEDIR=/usr/include/keel/sailfishapp
 	export KEEL_SAILFISHAPP_LIBDIR=/usr/lib
+	# pin the target dir: cargo would otherwise walk up to the workspace
+	# root and package() would miss the cdylib (keel-mcp's normalize trick
+	# pinned; an explicit dir is simpler for a single-crate build)
+	export CARGO_TARGET_DIR="$builddir/apps/reef/target"
+	# cc shim dies in ccache triplet resolution; gcc shim is the proven path
+	export CC=gcc CXX=g++
 	cargo build --release --locked --manifest-path apps/reef/Cargo.toml
 }
 
