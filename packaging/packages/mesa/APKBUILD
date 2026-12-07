@@ -246,21 +246,32 @@ build() {
 		;;
 	esac
 
-	# meson invokes rustc directly (no cargo), so crossdirect's rustc.sh
-	# sees no --target and compiles the whole Rust subtree for the NATIVE
-	# arch: libnak_rs.a came out x86_64 and the aarch64 ld refused it
-	# (EM: 62, "file in wrong format"). Machine files support rust since
-	# meson 1.3: route host-machine rustc calls through --target so they
-	# land in crossdirect's target branch (native-speed rustc, aarch64
-	# objects). Proc-macro crates stay on the untargeted PATH rustc shim,
-	# which is the x86_64 rustc that ends up loading them.
-	_mesa_cross_args=""
-	if [ "$CBUILD" != "$CHOST" ]; then
-		cat > "$srcdir"/mesa-rust-cross.ini <<-EOF
-		[binaries]
-		rust = ['rustc', '--target', '$CHOST']
+	# The build looks NATIVE to abuild here (aarch64 buildroot, compilers
+	# shimmed out by crossdirect), so no cross file exists that could
+	# teach meson about rust targets. meson invokes rustc directly, never
+	# cargo, so crossdirect's rustc.sh sees no --target and per its
+	# contract compiles the whole rust subtree for the NATIVE arch:
+	# libnak_rs.a came out x86_64 (EM: 62) and the aarch64 ld refused it
+	# at the libvulkan_nouveau.so link. Wrap rustc in PATH instead,
+	# preserving crossdirect's own contract: proc-macros stay untargeted
+	# (they must be loadable by the x86_64 rustc that actually runs),
+	# everything else gets --target and lands in rustc.sh's target
+	# branch (native-speed rustc, --sysroot=/usr for the aarch64 std).
+	if [ -x /native/usr/lib/crossdirect/aarch64/rustc ]; then
+		_rustwrap="$srcdir/rustc-target-wrap"
+		mkdir -p "$_rustwrap"
+		cat > "$_rustwrap/rustc" <<-EOF
+		#!/bin/sh
+		case " \$* " in
+		*" --crate-type proc-macro "*|*" --crate-type=proc-macro "*)
+			exec /native/usr/lib/crossdirect/aarch64/rustc "\$@" ;;
+		*)
+			exec /native/usr/lib/crossdirect/aarch64/rustc --target $CHOST "\$@" ;;
+		esac
 		EOF
-		_mesa_cross_args="--cross-file=$srcdir/mesa-rust-cross.ini"
+		chmod +x "$_rustwrap/rustc"
+		PATH="$_rustwrap:$PATH"
+		export PATH
 	fi
 
 	PATH="$PATH:/usr/lib/llvm$_llvmver/bin" \
@@ -297,7 +308,6 @@ build() {
 		-Dgallium-va=enabled \
 		-Drust_std=2021 \
 		-Dvideo-codecs=all \
-		$_mesa_cross_args \
 		. output
 
 	# Print config
