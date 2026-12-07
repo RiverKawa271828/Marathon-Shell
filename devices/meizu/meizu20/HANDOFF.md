@@ -390,15 +390,84 @@ mkosi.packages: 75 apks, aarch64-clean. Remaining: marathon-shell
 device-meizu-meizu20-marathon, postmarketos-ui-marathon — all fast
 failures last round (1-2 min each) purely from the poisoned chroot.
 
-Next session plan: `sudo -n bash scripts/meizu20-chroot-patches.sh`
-(idempotent sanity check) → launch
-`scripts/meizu20-pmb-queue4.sh marathon-shell pacific deckard
-marathon-shipwright-apps device-meizu-meizu20-marathon
-postmarketos-ui-marathon` via systemd --user unit (watch
-queue-markers.log) → expect marathon-shell ~50 min (touchctl = last
-validation point) → verify mkosi.packages vs manifest → then the
-untested mkosi bake on x86_64 (fallback: arm64 CI image.yml
-workflow_dispatch device=meizu-meizu20), two-legs check + SHA256SUMS,
-then BRINGUP.md Phase 0 (owner flashes personally). Queue contract
-(v4): ONE attempt per package, failure = move on; rerun the whole
-list — a green package re-run costs nothing (abuild skips existing).
+Next session plan: superseded — see "Local build round 21" below.
+
+## Local build round 21 (2026-12-08 morning)
+
+Rounds-9-12's plan was executed and the environment audits bit back.
+Net: **worktree/chroot repaired, queue4 hardened, queue22 running
+(marathon-shell since 07:06)**. The 04:07 six-package checksum wipe was
+NOT poison recurrence — checksum raced the 04:09 worktree re-staging
+(`pmaports.cfg` absent mid-copy). But auditing around it surfaced five
+real problems, all fixed:
+
+1. **"chroot_native INTACT" (rounds 9-12) was stale** — the chroot was
+   a husk (no /usr; mtime 04:06, before the handoff was written).
+   Rebuilt via an init unit: `pmbootstrap chroot --add
+   "clang,crossdirect,clang23-libclang" -- true` then
+   `meizu20-chroot-patches.sh` — both patches re-applied on the fresh
+   chroot (traps 15/16 re-validated from zero).
+2. **Fresh-chroot gaps**: libclang.so lives in a SEPARATE package now
+   (`clang23-libclang`, not `clang23`); host patchelf doesn't exist
+   (rpm) and `sudo` secure_path hides `~/.local/bin` — installed to
+   `/usr/local/bin` (x86_64 copy from the container; survives reboot
+   unlike the previous /tmp copy).
+3. **pmbootstrap 3.11 pmaports rules**: aport dir name MUST equal
+   pkgname (the tqftpserv-meizu20 fork sat in `tqftpserv/` — repo
+   renamed `1f142b699`), and dirs must be globally unique — the 04:09
+   re-staging restored stock `temp/libcamera` + `temp/tqftpserv`
+   alongside the overlays; pmbootstrap reports only the FIRST duplicate
+   per run, so fix-and-rerun until the parse is clean (both deleted;
+   `git checkout -- temp/<pkg>` restores if ever needed).
+4. **Fork-as-stock staging is load-bearing and was LOST**: marathon-
+   shell / postmarketos-ui-marathon depend on GENERIC `modemmanager` /
+   `iio-sensor-proxy`; pmbootstrap resolves deps by exact pkgname and
+   the stock temp/ aports carry the same pkgver, so the unpatched stock
+   aport builds and the meizu forks never do (device-meizu-meizu20-
+   marathon depends on the four fork NAMES, so both must exist).
+   `queue4` now re-stages idempotently EVERY run
+   (`stage_fork_as_stock`): fork content into the stock dir, pkgname
+   =stock, pkgrel above stock's (modemmanager 3 > 2,
+   iio-sensor-proxy 9 > 8), provides/replaces lines dropped.
+5. **Tree-sourced renames keep biting**: keel-mcp is a THIRD
+   `$pkgname-$pkgver.tar.gz` rename of the Marathon-Shell main archive
+   (pacific's is `pacific-0.1.0.tar.gz` — 0.1.0, not 1.0.0). queue4 now
+   seeds from EVERY overlay APKBUILD referencing the archive.
+
+Also fixed: device-meizu-meizu20-marathon's APKBUILD listed
+`device-profile.conf` which NEVER existed in git (checksum died:
+"sha512sum: can't open"). Added with BRINGUP.md values —
+`GPU_STACK=mesa-freedreno`, `GLES_LEVEL=3.2`, MSAA 0 until measured.
+`device-zinwa-q25-marathon` and `device-hackberrypi-cm5-marathon` have
+the same missing-file bug (not in this queue; fix before building them).
+
+New traps (18-22):
+
+18. pmbootstrap 3.11: dir name == pkgname enforced; duplicate dir
+    names error one-per-run.
+19. `pmbootstrap chroot --add` takes ONE comma-separated string —
+    `--add a b` runs `b` as the in-chroot command (exit 127 mystery).
+20. libclang split out of `clang23` into `clang23-libclang`; a fresh
+    native chroot needs it explicitly before the trap-16 RUNPATH patch.
+21. Host /tmp evaporates on reboot (seed tarball, patchelf copy);
+    durable homes: `$HOME/.cache/marathon-build/` + `/usr/local/bin`.
+22. DNS-outage windows kill fetches wholesale ("bad address" en
+    masse); TUN proxy remains user-managed — github/f-droid (deckard's
+    pinned sources + microg/f-droid apks) stay unreachable without it,
+    dl-cdn/NJU/deb.debian.org recover on their own.
+
+Commits: `1f142b699` (tqftpserv dir rename) → `a1c199caa` (seed all
+three names) → `100c5a37a` (fork-as-stock staging + universal seed +
+meizu device profile).
+
+queue21 verdict (07:06 context): marathon-shell/pacific/deckard/
+device-marathon died on the DNS window or the staging/seed gaps above;
+shipwright on x86_64 qt6-qtbase fetch (same window); postmarketos-ui on
+keel-mcp fetch (same window, keel-mcp being tree-sourced — now seeded).
+queue22 relaunched 07:06 with fixes; contract unchanged (one attempt
+per package, rerun whole list on flakes). deckard is expected to stay
+red until the TUN proxy is back (github/f-droid fetches). Next: on
+QUEUE DONE → verify mkosi.packages vs manifest → mkosi bake on x86_64
+(never run; fallback arm64 CI image.yml workflow_dispatch
+device=meizu-meizu20) → two-legs check + SHA256SUMS → BRINGUP.md
+Phase 0 (owner flashes personally).
