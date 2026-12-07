@@ -116,7 +116,17 @@ if [ "$BOOT_ONLY" = 0 ]; then
 fi
 
 echo "==> stage 1: host prerequisites"
-bash "$LIB/check-host.sh"
+# The QEMU-only tools (qemu-system-aarch64, sshpass, aarch64 EFI
+# firmware) gate the QEMU boot/verify harness. --packages-only and
+# real-device bakes never boot an emulator — the image is flashed from
+# files — so they check only the build tools. (Device wrappers add
+# their own checks for tools they uniquely need, e.g. the meizu20 ESP
+# assembly's mtools.)
+if [ "$PACKAGES_ONLY" -eq 1 ] || [ "$DEVICE" != "qemu-aarch64" ]; then
+    bash "$LIB/check-host.sh" packages
+else
+    bash "$LIB/check-host.sh" qemu
+fi
 
 echo "==> stage 2: dependency trees"
 # shellcheck source=qemu/lib/setup-trees.sh

@@ -42,9 +42,17 @@ DEST="${MEIZU20_IMAGE_OUT:-${MARATHON_BUILD_DIR:-$HOME/.cache/marathon-build}/me
 if [ -z "${MEIZU20_NO_SPACE_CHECK:-}" ]; then
     # GiB the parts need, summed per filesystem (root 8G, its zst ~4G, the
     # ESP ~0, mkosi's workspace/output on top).
+    #
+    # Probe the nearest existing ancestor instead of mkdir -p: duranium/
+    # must not exist before stage 2's bootstrap.sh runs, and its
+    # unbootstrapped-tree guard rejects any pre-created skeleton with
+    # "exists but has no Marathon patches applied" (that empty dir was
+    # this check's own leftover, recreated on every run). df on the
+    # ancestor reports the same filesystem the child will land on.
     for dir in "$DEST" "${MARATHON_BUILD_DIR:-$HOME/.cache/marathon-build}/duranium/mkosi.output"; do
-        mkdir -p "$dir"
-        avail=$(df --output=avail -BG "$dir" | tail -1 | tr -dc 0-9)
+        probe="$dir"
+        while [ ! -d "$probe" ]; do probe="$(dirname "$probe")"; done
+        avail=$(df --output=avail -BG "$probe" | tail -1 | tr -dc 0-9)
         [ "$avail" -ge 12 ] || {
             echo "error: $dir has ${avail} GiB free; the build needs ~12 GiB there" >&2
             exit 1
@@ -54,7 +62,33 @@ fi
 
 # The root-only layout: the image is the root ext4 alone (not bootable);
 # the ESP is assembled here from the kernel apk + the root's /boot.
+# That assembly needs mtools + e2fsprogs + zstd — check before the
+# hour-long kernel build, not after it. --packages-only stops before
+# assembly and skips this.
+for a in "$@"; do [ "$a" = "--packages-only" ] && PACKAGES_ONLY=1; done
+if [ "${PACKAGES_ONLY:-0}" -eq 0 ]; then
+    for t in mformat mmd mcopy mdir zstd debugfs e2fsck blkid truncate; do
+        command -v "$t" >/dev/null 2>&1 || {
+            echo "error: ESP assembly needs '$t' (dnf install mtools e2fsprogs zstd util-linux / apt install mtools e2fsprogs zstd util-linux)" >&2
+            exit 1
+        }
+    done
+fi
 export MARATHON_IMAGE_LAYOUT=root-only
+
+# Foreign-arch apks: the target is aarch64. On an arm64 host the native
+# container platform already matches and nothing is needed (CI). On an
+# x86_64 host the nura recipe applies — qemu-user binfmt runs arm64
+# containers — with one twist: the registered binfmt entry lacks the F
+# flag, so the static interpreter must be bind-mounted into each
+# container (pmbootstrap does the same for its buildroot_aarch64
+# chroot). Builders expand ${MARATHON_PODMAN_ARCH_ARGS:-}; empty on
+# arm64, where this stays a no-op.
+if [ "$(uname -m)" != "aarch64" ]; then
+    export MARATHON_PODMAN_ARCH_ARGS="--platform linux/arm64 -v /usr/bin/qemu-aarch64-static:/usr/bin/qemu-aarch64-static:ro"
+    echo "==> foreign-arch apk builds: arm64 containers under qemu-user binfmt (emulated; expect slow first builds, ccache warms them)"
+fi
+
 bash "$SCRIPT_DIR/build-image.sh" meizu-meizu20 "$@"
 
 DURANIUM_DIR="${MARATHON_BUILD_DIR:-$HOME/.cache/marathon-build}/duranium"
@@ -89,7 +123,16 @@ tar -xOzf "$KERNEL_APK" boot/config > "$WORK/kernel-config" 2>/dev/null || true
 echo "==> writing boot.conf (root=UUID)"
 ROOT_UUID="$(blkid -s UUID -o value "$ROOT_RAW")"
 [ -n "$ROOT_UUID" ] || { echo "error: no UUID on $ROOT_RAW" >&2; exit 1; }
-CMDLINE="$(sed -n 's/^CONFIG_CMDLINE="\(.*\)"$/\1/p' "$WORK/kernel-config" | head -1)"
+# CONFIG_CMDLINE ground truth = the aport's config file (prepare() copies
+# it verbatim into .config). The first r0 apk shipped no boot/config for
+# the wrapper to read (fixed in the APKBUILD since), so fall back to the
+# apk's copy for apks built before that fix.
+KERNEL_APK_CONFIG="$REPO/packaging/packages/linux-meizu-meizu20/config-meizu-meizu20.aarch64"
+CMDLINE="$(sed -n 's/^CONFIG_CMDLINE="\(.*\)"$/\1/p' "$KERNEL_APK_CONFIG" 2>/dev/null | head -1)"
+if [ -z "$CMDLINE" ]; then
+    tar -xOzf "$KERNEL_APK" boot/config > "$WORK/kernel-config" 2>/dev/null || true
+    CMDLINE="$(sed -n 's/^CONFIG_CMDLINE="\(.*\)"$/\1/p' "$WORK/kernel-config" | head -1)"
+fi
 [ -n "$CMDLINE" ] || { echo "error: kernel apk's boot/config has no CONFIG_CMDLINE" >&2; exit 1; }
 CMDLINE="$(printf '%s\n' "$CMDLINE" | sed -E "s#(^| )root=[^ ]+#\1root=UUID=$ROOT_UUID#")"
 # pmos.debug-shell with an initramfs stops in a debug shell instead of
