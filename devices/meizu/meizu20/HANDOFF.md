@@ -186,3 +186,92 @@ re-derived:
   yet verified. If the bake fights back, the arm64 CI (image.yml,
   workflow_dispatch, device=meizu-meizu20) is the designed fast path.
   (3) Full bake + two-legs check + SHA256SUMS, then BRINGUP.md Phase 0.
+
+## Local build rounds 3-8 (2026-12-07 afternoon, sess 56a7…)
+
+Seven supplemental queues after the first full one. Net result:
+**19/26 packages in `mkosi.packages/` (54 apks, aarch64-clean, zero
+x86_64 poison)**; the x86_64 support builds of keel-silica and
+marathon-shell also landed (repo-only, never copied). Remaining 7,
+root-caused with fixes committed, none verified by a green build yet:
+**mesa marathon-shell pacific deckard marathon-shipwright-apps
+device-meizu-meizu20-marathon postmarketos-ui-marathon**. Queue7 was
+stopped 30 s into mesa attempt 1 at the owner's request; rerun with the
+same recipe as /tmp/pmb-queue14.sh (also read below for the speed
+levers).
+
+Commits this round: `15ee02e52` (hash-comment in quoted list, mesa
+rust) → `494a8ffb5` (lib64 pins, cargo target-dir normalize,
+bash-completion-dev… wait, bash-completion-dev is round 5; this one:
+lib64 + normalize + names) → `e0552d99f` (parser-safe APKBUILD
+structure, version-pin relaxation) → `43bdfe75f` (x86_64 mega-install
+resolvability: keel-silica arch=all, marathon-shell aarch64 x86_64) →
+`19e47778b` (drop dead clang entries — see trap 3) → `f1903b5e8`
+(CC=gcc exports, reef CARGO_TARGET_DIR, mesa spirv) → `5aa2b1189`
+(mesa clang-dev, marathon-shell dead clang-dev removal).
+
+The pmbootstrap-trap catalog (each cost hours; do not re-derive):
+1. **Comments in quoted dep lists** — a `#` line inside
+   `makedepends="…"` becomes a literal dependency (`dependency not
+   found: #`). Bites abuild. bit us FOUR times, incl. twice by the
+   agent.
+2. **Indented comments directly above `makedepends="`** — pmbootstrap's
+   APKBUILD parser then reads the list as EMPTY (abuild runs with only
+   build-base; `cmake: not found`). Keep `makedepends=` column-0 and
+   notes in the file header. Verify with `pmbootstrap apkbuild_parse`.
+3. **clang/clang-dev in makedepends selects the clang toolchain
+   branch** — `init_compiler`'s if/elif then never installs
+   gcc-aarch64/g++-aarch64, and the gcc/cc crossdirect shims (ccache
+   layer resolves the triplet-named compiler) die. Nothing in our tree
+   actually invokes clang. `gcc`/`clang` in makedepends must be dead
+   weight unless the package truly links clang libs — mesa 26's clc
+   genuinely does (clang-cpp/clangBasic).
+4. **Local pmbootstrap patch (UNCOMMITTED, in
+   /home/ri/work/pmos_linux/pmos/pmbootstrap)** — pmb/build/init.py
+   clang branch now also installs gcc-<arch>/g++-<arch> so clang-lib
+   packages keep working gcc shims. Disclose upstream / decide whether
+   to keep when pmbootstrap updates. git diff in that checkout shows it.
+5. **Versioned deps on tree-local aports crash the build-order walker**
+   (`keel-silica>=0.1.0-r21` reaches get_apkbuild unstripped →
+   RuntimeError). All relaxed to bare names; version coupling is
+   enforced by one tree snapshot → one mkosi.packages set.
+6. **cargo/rust in makedepends → init_compiler installs ALL build deps
+   into the NATIVE chroot too** (Rust build-script macros). Aarch64-only
+   forks must exist as x86_64 apks or every cargo-using dependent's env
+   prep dies (apk exit 2). Hence keel-silica arch=all,
+   marathon-shell aarch64 x86_64, both pre-built for x86_64.
+7. **sccache installs into the buildchroot only on FIRST init** — the
+   native chroot is never fresh, so x86_64 (native) cargo builds get a
+   dangling RUSTC wrapper. Run those with `--no-ccache`.
+8. **Cross cmake/cc-rs pick `cc`, whose shim dies in ccache triplet
+   resolution**; the gcc shim execs the real compiler directly and
+   works. `export CC=gcc CXX=g++` in build() for cmake/cargo packages
+   (marathon-shell, pacific, deckard, shipwright-reef, shoal-pilotd).
+9. **Cargo walks up to the workspace root** — pin `CARGO_TARGET_DIR` in
+   build() or the binaries land outside package()'s path
+   (keel-mcp normalizes; pacific/deckard/reef pin explicitly).
+10. **abuild -d (pmbootstrap) doesn't install depends= into the
+    buildroot** — soname tracing of deliberately-deleted libs (our
+    modemmanager libmm-glib) needs the provider in makedepends.
+11. **Alpine's iio-sensor-proxy trigger fails intermittently** inside
+    the x86_64 mega-install (`1 error` after 719 pkgs) — flaky, retries
+    pass. 3 attempts per package.
+12. **mesa 26.2.8 configure chain, in order**: rustc (unconditional!)
+    → bindgen → libclc → LLVMSPIRVLib (spirv-llvm-translator-dev) →
+    clangBasic/clang-cpp (clang-dev) → …? Each fixed one revealed the
+    next; a full configure pass has NOT succeeded yet — expect one more
+    round.
+
+Speed vs nura (owner's question): compile throughput is comparable
+(qt6-qtbase 34 min, wpewebkit 44 min crossdirect — same recipe), the
+wall-clock blowup was failure retries × strict-zap buildroot rebuilds ×
+cold ccache × the 4.5-min/719-pkg native mega-install tax paid before
+every marathon-shell attempt. Next session levers: `--lax` (skip the
+per-package buildroot zap; deps accumulate warm), caches are now hot
+for everything already built, and only 7 packages remain.
+
+Next session plan: rerun the 7-package queue (3 attempts each; watch
+mesa for one more configure ring), verify mkosi.packages completeness
+vs the manifest, then the untested mkosi bake on x86_64 (fallback:
+arm64 CI image.yml workflow_dispatch device=meizu-meizu20), two-legs
+check + SHA256SUMS, then BRINGUP.md Phase 0 (owner flashes personally).
