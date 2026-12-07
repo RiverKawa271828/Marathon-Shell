@@ -307,7 +307,14 @@ package() {
 	# via /dev/uinput so the QEMU automation harness can drive real
 	# evdev events into libinput → the Wayland compositor, instead of
 	# the virtio-tablet "mouse" path which mis-tests touch gestures.
-	install -Dm755 crates/target/release/marathon-touchctl \
+	# crossdirect's cargo shim appends --target=$CHOST to bare cargo
+	# calls, putting the binary under crates/target/$CHOST/release/;
+	# its flatten-to-target/release tail runs after an exec, so it is
+	# dead code and never happens. Native builds (no shim) get plain
+	# target/release/. Try both.
+	local _touch="crates/target/release/marathon-touchctl"
+	[ -f "$_touch" ] || _touch="crates/target/$CHOST/release/marathon-touchctl"
+	install -Dm755 "$_touch" \
 		"$pkgdir/usr/bin/marathon-touchctl"
 
 	# OOM-score pinning sidecar (PWR-2). The shell needs oom_score_adj
