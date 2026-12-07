@@ -166,15 +166,18 @@ build() {
 	# relocation type 1026). cargo's [env] table is the only safe
 	# injection point: cargo itself runs aarch64 under qemu, so a global
 	# LD_LIBRARY_PATH=/native would kill every aarch64 binary in the
-	# chroot; [env] applies only to the processes cargo spawns, and the
-	# scripts are the x86_64 ones. Probe-verified: bindgen generates
-	# bindings against /native/usr/lib/llvm23/lib.
+	# chroot; [env] applies only to the processes cargo spawns. NB: only
+	# LIBCLANG_PATH here, never LD_LIBRARY_PATH: cargo also spawns
+	# aarch64 binaries (buildroot gcc under qemu via the cc crate), and
+	# /native in their loader path kills them with spurious relocation
+	# errors (liblzma). Probe-verified: bindgen generates bindings with
+	# LIBCLANG_PATH alone — alpine's libclang carries an rpath to its
+	# own llvm lib dir, so its libLLVM resolves without loader help.
 	if [ -d /native/usr/lib/llvm23/lib ]; then
 		mkdir -p crates/.cargo
 		cat > crates/.cargo/config.toml <<-EOF
 		[env]
 		LIBCLANG_PATH = "/native/usr/lib/llvm23/lib"
-		LD_LIBRARY_PATH = "/native/lib:/native/usr/lib:/native/usr/lib/llvm23/lib"
 		EOF
 	fi
 

@@ -254,42 +254,26 @@ build() {
 	# libnak_rs.a came out x86_64 (EM: 62) and the aarch64 ld refused it
 	# at the libvulkan_nouveau.so link. Wrap rustc in PATH instead:
 	# proc-macros stay untargeted (they must be loadable by the x86_64
-	# rustc that actually runs; meson's rust sanity check compiles the
-	# same way and passes), everything else gets --target and lands in
-	# rustc.sh's target branch (native-speed rustc, --sysroot=/usr for
-	# the aarch64 std). In the target branch meson's own -C linker=cc
-	# must be rewritten to the shim's rust-qemu-linker: last -C wins,
-	# and cc under qemu dies relocating the x86_64 libs from
-	# LD_LIBRARY_PATH=/native/lib. Verified: sanity compiles aarch64
-	# (e_machine b7) via the rewritten form.
+	# rustc that actually runs), everything else gets --target and lands
+	# in rustc.sh's target branch (native-speed rustc, --sysroot=/usr for
+	# the aarch64 std). meson's -C linker=cc used to override the shim's
+	# rust-qemu-linker there (last -C wins; cc dies relocating /native
+	# libs under qemu) — fixed in the chroot's crossdirect rustc.sh by
+	# putting user args BEFORE the shim's -Clinker (HANDOFF has the
+	# re-apply note), so this wrapper needs no arg surgery: busybox ash
+	# may re-expand "$@" under set -- appends and hang meson's probe.
+	# Verified: rustc --version and a -C linker=cc sanity compile pass,
+	# artifact is aarch64 (e_machine b7).
 	if [ -x /native/usr/lib/crossdirect/aarch64/rustc ]; then
 		_rustwrap="$srcdir/rustc-target-wrap"
 		mkdir -p "$_rustwrap"
 		cat > "$_rustwrap/rustc" <<-EOF
-		#!/bin/sh
-		case " \$* " in
-		*" --crate-type proc-macro "*|*" --crate-type=proc-macro "*)
-			exec /native/usr/lib/crossdirect/aarch64/rustc "\$@" ;;
-		esac
-		_LNK=/native/usr/lib/crossdirect/rust-qemu-linker
-		_prev=0
-		for _a in "\$@"; do
-			if [ "\$_prev" = 1 ]; then
-				_prev=0
-				if [ "\$_a" = "linker=cc" ]; then
-					set -- "\$@" -C "linker=\$_LNK"
-				else
-					set -- "\$@" -C "\$_a"
-				fi
-				continue
-			fi
-			case "\$_a" in
-			-C) _prev=1 ;;
-			-Clinker=cc) set -- "\$@" -C "linker=\$_LNK" ;;
-			*) set -- "\$@" "\$_a" ;;
+			#!/bin/sh
+			case " \$* " in
+			*" --crate-type proc-macro "*|*" --crate-type=proc-macro "*)
+				exec /native/usr/lib/crossdirect/aarch64/rustc "\$@" ;;
 			esac
-		done
-		exec /native/usr/lib/crossdirect/aarch64/rustc --target aarch64-alpine-linux-musl "\$@"
+			exec /native/usr/lib/crossdirect/aarch64/rustc --target aarch64-alpine-linux-musl "\$@"
 		EOF
 		chmod +x "$_rustwrap/rustc"
 		PATH="$_rustwrap:$PATH"

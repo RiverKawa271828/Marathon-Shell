@@ -66,15 +66,17 @@ build() {
 
 	# crossdirect runs cargo build scripts as x86_64, and bindgen-based
 	# ones would dlopen libclang from the aarch64 buildroot and die
-	# relocating. cargo's [env] scopes the native llvm libs to the
-	# processes cargo spawns (the x86_64 scripts) without poisoning the
-	# aarch64 binaries that run under qemu. Same story as marathon-shell.
+	# relocating. cargo's [env] scopes LIBCLANG_PATH to the processes
+	# cargo spawns (the x86_64 scripts). Never LD_LIBRARY_PATH here: it
+	# also reaches aarch64 binaries under qemu (buildroot gcc via the cc
+	# crate) and kills them relocating /native libs. libclang's own
+	# libLLVM resolves via its rpath (probe-verified). Same story as
+	# marathon-shell.
 	if [ -d /native/usr/lib/llvm23/lib ]; then
 		mkdir -p "$builddir/.cargo"
 		cat > "$builddir/.cargo/config.toml" <<-EOF
 		[env]
 		LIBCLANG_PATH = "/native/usr/lib/llvm23/lib"
-		LD_LIBRARY_PATH = "/native/lib:/native/usr/lib:/native/usr/lib/llvm23/lib"
 		EOF
 	fi
 
