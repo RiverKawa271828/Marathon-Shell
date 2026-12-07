@@ -246,6 +246,23 @@ build() {
 		;;
 	esac
 
+	# meson invokes rustc directly (no cargo), so crossdirect's rustc.sh
+	# sees no --target and compiles the whole Rust subtree for the NATIVE
+	# arch: libnak_rs.a came out x86_64 and the aarch64 ld refused it
+	# (EM: 62, "file in wrong format"). Machine files support rust since
+	# meson 1.3: route host-machine rustc calls through --target so they
+	# land in crossdirect's target branch (native-speed rustc, aarch64
+	# objects). Proc-macro crates stay on the untargeted PATH rustc shim,
+	# which is the x86_64 rustc that ends up loading them.
+	_mesa_cross_args=""
+	if [ "$CBUILD" != "$CHOST" ]; then
+		cat > "$srcdir"/mesa-rust-cross.ini <<-EOF
+		[binaries]
+		rust = ['rustc', '--target', '$CHOST']
+		EOF
+		_mesa_cross_args="--cross-file=$srcdir/mesa-rust-cross.ini"
+	fi
+
 	PATH="$PATH:/usr/lib/llvm$_llvmver/bin" \
 	abuild-meson \
 		-Db_ndebug=true \
@@ -280,6 +297,7 @@ build() {
 		-Dgallium-va=enabled \
 		-Drust_std=2021 \
 		-Dvideo-codecs=all \
+		$_mesa_cross_args \
 		. output
 
 	# Print config
