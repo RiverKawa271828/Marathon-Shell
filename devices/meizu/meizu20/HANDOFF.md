@@ -27,14 +27,16 @@ implements and [NURA-NOTES.md](NURA-NOTES.md) for the nura facts behind it.
   section (baseline options + WoWLAN/memsleep units asserted by name).
 - ✅ 0066 generated against a clean duranium tree with the full series applied.
 - ❌ **The apk/image build has never run end-to-end on this machine.**
-  Stage 2 stops at: `~/.cache/marathon-build/duranium exists but has no
-  Marathon patches applied` (a stale tree from the old OnePlus-6 era).
-  Fix: move/delete that directory, then `bash
-  scripts/build-meizu20-image.sh --packages-only` (expect the 270 MB
-  kernel tarball download + clang kernel build + mesa; tens of minutes),
-  then the full bake (drop `--packages-only`). Host deps installed so
-  far: `qemu-efi-aarch64` (stage 1 gate; this host is Ubuntu 24.04
-  userland). The fedora CI container already has mtools/e2fsprogs.
+  The "stale OnePlus-6 duranium tree" named below was a misdiagnosis:
+  the blocker was the wrapper's own free-space check pre-creating the
+  `duranium/` skeleton, which bootstrap's guard then rejected (fixed in
+  09caad986). The deeper blocker this machine cannot fix locally: it is
+  **x86_64** and the podman apk builders are native-arch — the first
+  compiled package fails with "not available for the target
+  architecture". Working local recipes are in the "Local build" section
+  below; the kernel apk and the 26-package remainder were moved to a
+  pmbootstrap cross queue instead. `--packages-only` works on any arm64
+  host or CI as-is.
 
 ## The boot contract (do not break)
 
@@ -112,3 +114,75 @@ release pipeline (`image.yml`, the ci-packages store, the gate, the
 carrier userdata layout) was built around it; this port reuses that
 pipeline, which is why `packages.py`/`image.yml` were jolla-only until
 they were parameterised (default stays jolla).
+
+## Local build on this host (2026-12-07 round 2)
+
+The build host is x86_64 (Fedora kernel) with the ZCode session inside an
+Ubuntu-24.04 podman container. Facts that cost hours and must not be
+re-derived:
+
+- **Channel**: everything build-ish runs on the HOST through a systemd
+  `--user` service unit (`systemd-run --user -p Environment=... -p
+  StandardOutput=file:/tmp/x.log`). The agent's shell is the container:
+  sudo is fake root there, rootless podman cannot create userns mappings
+  at all, and poking podman from inside can kill the session (ZCode
+  itself lives in the `ubuntu_lastest` distrobox container). Pin
+  `MARATHON_BUILD_DIR=/home/ri/ubuntu/.cache/marathon-build` on the unit
+  — both container and host agree on `$HOME`.
+- **Kernel apk** (77 MB, `linux-meizu-meizu20-7.3.0_rc6-r0`): built via
+  nura's pmbootstrap cross machinery in ~35 min of compile. Recipe:
+  git-worktree the nura pmaports (`--detach` — the main checkout owns
+  the `meizu20` branch), replace
+  `device/downstream/linux-meizu-meizu20/` with this repo's APKBUILD +
+  config, seed the locally generated source tarball
+  (`git archive --prefix=linux-meizu-meizu20-fork-v$pkgver/` from
+  `linux-mobile-ports@75dfc65739a7` — no 270 MB download) into
+  `.pmbootstrap/cache_distfiles`, then `pmbootstrap-meizu.sh -p <worktree>
+  checksum <pkg> && ... build <pkg> --force` (serial rule: one pmbootstrap
+  at a time, host only). pmbootstrap's cross = native clang crossdirect +
+  aarch64 buildroot under binfmt; do NOT try to replicate it in podman.
+- **26-package queue** (wpewebkit qt6-qtbase mesa libcamera … overlay):
+  same worktree trick with all aports staged under `device/downstream/`
+  (overwrite stock locations, e.g. `temp/libcamera`), plus a seeded
+  `Marathon-Shell-main.tar.gz` (`git archive --prefix=Marathon-Shell-main/`)
+  so the tree-sourced aports build OUR commit, not upstream main — the
+  container pipeline's fetch would have pulled upstream main and silently
+  built the wrong tree. Queue script shape:
+  checksum + `build --force` per package, copy every newer-than-T0 apk
+  (subpackage apks like `libmm-glib` ride along) into
+  `duranium/mkosi.packages/`.
+- **The arch trap**: pmbootstrap's arch deduction prefers the NATIVE arch
+  for standalone builds of multi-arch aports (`arch="all"`,
+  wpewebkit/qt6/mesa all qualify) and produces useless x86_64 apks. The
+  queue cfg sets `build_default_device_arch = true`. The podman builders
+  have the same trap (native containers); on non-arm64 hosts the wrapper
+  exports `MARATHON_PODMAN_ARCH_ARGS` (platform + qemu-static bind) for
+  emulation — fine for noarch/small packages, useless for the heavy ones
+  (kernel class: use the pmbootstrap path).
+- **Mirrors**: apk.static runs under `sudo env -i`; env-var proxies never
+  reach it. Current state: user runs TUN global proxy, official dl-cdn
+  works. Fallback without TUN: NJU mirror
+  (`alpine_custom = https://mirror.nju.edu.cn/alpine/` in the queue cfg;
+  ~360 KB/s direct, TUNA/aliyun 403).
+- **Reuse**: nura's `.pmbootstrap/packages/edge/aarch64/` gave exactly
+  one package (firmware-meizu-meizu20-1-r5, version-identical). Their
+  modemmanager/hexagonrpcd/iio-sensor-proxy/tqftpserv builds are the
+  stock ones; the Marathon `-meizu20` forks carry the deltas and must
+  build. Their cache_distfiles gave hexagonrpcd/iio-sensor-proxy/
+  modemmanager source tarballs (version-matched), not libcamera (ours is
+  a git snapshot, theirs a release).
+- **New repo fixes this round** (all committed on this branch): the
+  space-check self-block, gate modes, ESP tool pre-check,
+  `MARATHON_PODMAN_ARCH_ARGS`, kernel boot/config (wrapper reads the
+  aport config file; APKBUILD now installs it), wpewebkit
+  xdg-dbus-proxy makedepends.
+- **Open items**: (1) the 26-package queue was still running at handoff
+  (`systemctl --user status pmb-marathon-queue`, log
+  /tmp/pmb-queue8.log) — verify `mkosi.packages/` has the full set with
+  aarch64 apks only (x86_64 ones are poison). (2) The **mkosi bake**
+  (stage 4) has never run on x86_64 — mkosi must produce an aarch64
+  rootfs, which needs binfmt/qemu-user for the package manager inside
+  its build container, and the device config may pin architecture; not
+  yet verified. If the bake fights back, the arm64 CI (image.yml,
+  workflow_dispatch, device=meizu-meizu20) is the designed fast path.
+  (3) Full bake + two-legs check + SHA256SUMS, then BRINGUP.md Phase 0.
