@@ -102,6 +102,9 @@ package() {
 
 	install -D "$builddir"/include/config/kernel.release \
 		"$pkgdir"/usr/share/kernel/$_flavor/kernel.release
+	# boot/config: the image wrapper's boot.conf composer reads
+	# CONFIG_CMDLINE from here (the aport config file is its fallback)
+	install -Dm644 "$builddir"/.config "$pkgdir"/boot/config
 	# the pack-time MZSF stamp (boot_b) sources the
 	# sysfb_primary_display offset from here, never a baked constant
 	install -Dm644 "$builddir"/System.map \

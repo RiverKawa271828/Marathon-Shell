@@ -45,6 +45,11 @@ makedepends="
 	wayland-dev
 	wayland-protocols
 	woff2-dev
+	# build-time: OptionsWPE.cmake's BubblewrapSandboxChecks needs the
+	# xdg-dbus-proxy executable, which abuild only installs when it also
+	# installs depends= (the podman pipeline's abuild -r does, pmbootstrap
+	# does not)
+	xdg-dbus-proxy
 	"
 subpackages="$pkgname-dev"
 source="https://wpewebkit.org/releases/wpewebkit-$pkgver.tar.xz
