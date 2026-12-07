@@ -20,13 +20,12 @@ depends="
 	marathon-shell
 	qt6-qtdeclarative
 	qt6-qtpositioning
-	wpewebkit>=2.54.0-r1
+	wpewebkit
 	xdg-dbus-proxy
 	"
 makedepends="
 	bash
 	cargo
-	clang
 	cmake
 	curl
 	keel-silica-dev

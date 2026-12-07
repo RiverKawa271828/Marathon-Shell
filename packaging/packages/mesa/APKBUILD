@@ -49,6 +49,7 @@ makedepends="
 	flex
 	gettext
 	glslang-dev
+	libclc-dev
 	libdisplay-info-dev
 	libtool
 	libva-dev

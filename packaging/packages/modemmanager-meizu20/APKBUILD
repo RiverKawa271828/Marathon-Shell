@@ -5,7 +5,10 @@
 # modemmanager-mtk-ccci: it provides modemmanager and replaces Alpine's
 # daemon, systemd and udev packages; libmm-glib stays Alpine's (the
 # libmm-glib this build produces is deleted), and nothing else pulls the
-# fork in except a device overlay that depends on it.
+# fork in except a device overlay that depends on it. libmm-glib sits in
+# makedepends too: under abuild -d (pmbootstrap) depends= are not
+# installed into the buildroot, and the soname trace of the daemon needs
+# libmm-glib.so.0 on disk.
 # Source = upstream 1.25.95 release tarball (the git archive URL on
 # gitlab.freedesktop.org is not anonymously fetchable from our build
 # host). libqmi floor: the AFW patch calls set_client_string_id /
@@ -33,9 +36,6 @@ makedepends="
 	elogind-dev
 	gobject-introspection-dev
 	libgudev-dev
-	# abuild -d (pmbootstrap) does not install depends= into the buildroot,
-	# and the soname trace of the daemon needs libmm-glib.so.0 on disk (we
-	# delete our own copy from pkgdir; Alpine's package provides it)
 	libmm-glib
 	libmbim-dev
 	libqmi-dev

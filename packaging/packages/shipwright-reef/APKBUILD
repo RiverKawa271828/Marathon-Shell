@@ -18,7 +18,6 @@ depends="
 	"
 makedepends="
 	cargo
-	clang
 	gpg
 	keel-silica-dev
 	qt6-qtbase-dev
