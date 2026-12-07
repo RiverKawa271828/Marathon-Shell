@@ -12,8 +12,13 @@ pkgdesc="WebKit port optimized for embedded devices"
 url="https://wpewebkit.org/"
 arch="aarch64 x86_64"
 license="LGPL-2.0-or-later AND BSD-2-Clause"
-depends="bubblewrap xdg-dbus-proxy"
-makedepends="
+	depends="bubblewrap xdg-dbus-proxy"
+	# build-time: OptionsWPE.cmake's BubblewrapSandboxChecks needs the
+	# xdg-dbus-proxy executable, which abuild only installs when it also
+	# installs depends= (the podman pipeline's abuild -r does, pmbootstrap
+	# does not). The note lives outside makedepends= because abuild sees
+	# a "# ..." line inside the quoted list as a literal dependency.
+	makedepends="
 	clang
 	cmake
 	enchant2-dev
@@ -45,10 +50,6 @@ makedepends="
 	wayland-dev
 	wayland-protocols
 	woff2-dev
-	# build-time: OptionsWPE.cmake's BubblewrapSandboxChecks needs the
-	# xdg-dbus-proxy executable, which abuild only installs when it also
-	# installs depends= (the podman pipeline's abuild -r does, pmbootstrap
-	# does not)
 	xdg-dbus-proxy
 	"
 subpackages="$pkgname-dev"

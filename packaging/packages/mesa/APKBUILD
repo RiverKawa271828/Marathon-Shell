@@ -31,8 +31,12 @@ depends_dev="
 	libxdamage-dev
 	libxshmfence-dev
 	"
-makedepends="
-	$depends_dev
+	# mesa 26.x requires rustc unconditionally (meson add_languages runs
+	# before the rusticl branch); without it configure dies on
+	# Unknown compiler rustc. Note stays outside the quoted list: a
+	# hash-prefixed line inside makedepends is parsed as a dependency.
+	makedepends="
+		$depends_dev
 	binutils
 	bison
 	cbindgen
@@ -59,6 +63,7 @@ makedepends="
 	py3-ply
 	py3-yaml
 	python3
+	rust
 	vulkan-loader-dev
 	wayland-dev
 	wayland-protocols
