@@ -23,14 +23,49 @@ MARKERS=/home/ri/ubuntu/.cache/marathon-build/queue-markers.log
 
 say() { echo "$*"; echo "$*" >> "$MARKERS"; }
 
-# Seed our tree under EVERY name an APKBUILD distfile expects: the
-# marathon-shell/pacific APKBUILDs rename the same repo archive
-# ($pkgname-$pkgver.tar.gz::.../Marathon-Shell/archive/main.tar.gz).
-# Seeding only the upstream name let abuild fall back to DOWNLOADING
-# patrickjquinn main and silently build the wrong tree (round 21).
-for _n in Marathon-Shell-main.tar.gz marathon-shell-1.0.0.tar.gz pacific-1.0.0.tar.gz; do
-	sudo -n install -m644 /tmp/Marathon-Shell-main.tar.gz \
-		/home/ri/work/pmos_linux/pmos/.pmbootstrap/cache_distfiles/$_n || exit 1
+WT=/home/ri/ubuntu/.cache/marathon-build/pmaports-marathon-kernel
+DIST=/home/ri/work/pmos_linux/pmos/.pmbootstrap/cache_distfiles
+
+# Fork-as-stock staging (idempotent, re-applied EVERY run). pmbootstrap
+# resolves generic deps by EXACT pkgname: marathon-shell and
+# postmarketos-ui-marathon depend on "modemmanager"/"iio-sensor-proxy",
+# and stock temp/ aports carry the same pkgver, so without this staging
+# the stock (unpatched) aport wins and the forks never get built. A
+# worktree re-staging silently undoes manual staging — 2026-12-08
+# round 21 lost modemmanager this way. The staged copy keeps the stock
+# dir name but takes fork content with pkgname=stock and pkgrel above
+# stock's (dir==pkgname is enforced by pmbootstrap 3.11).
+stage_fork_as_stock() {
+	local fork=$1 stock=$2 spkg=$3 srel=$4
+	local dst=$WT/$stock
+	if grep -q "^# staged-by-queue" "$dst/APKBUILD" 2>/dev/null; then
+		return 0
+	fi
+	rm -rf "$dst"
+	cp -r "$WT/device/downstream/$fork" "$dst"
+	sed -i -e "s/^pkgname=.*/pkgname=$spkg/" \
+	       -e "s/^pkgrel=.*/pkgrel=$srel/" \
+	       -e "/^provides=/d" -e "/^replaces=/d" \
+	       "$dst/APKBUILD"
+	sed -i "1i # staged-by-queue: fork $fork as stock $spkg (pkgrel=$srel)\n" "$dst/APKBUILD"
+	echo "staged $fork as $stock (pkgrel=$srel)"
+}
+stage_fork_as_stock modemmanager-meizu20 temp/modemmanager modemmanager 3
+stage_fork_as_stock iio-sensor-proxy-meizu20 temp/iio-sensor-proxy iio-sensor-proxy 9
+
+# Seed our tree under EVERY name a tree-sourced aport distfile expects
+# ($pkgname-$pkgver.tar.gz::.../Marathon-Shell/archive/main.tar.gz —
+# marathon-shell, pacific, keel-mcp, keel-silica, ...). Seeding only
+# the upstream name let abuild fall back to DOWNLOADING patrickjquinn
+# main and silently build the wrong tree (round 21).
+sudo -n install -m644 /tmp/Marathon-Shell-main.tar.gz "$DIST/Marathon-Shell-main.tar.gz" || exit 1
+for ap in "$WT"/device/downstream/*/APKBUILD; do
+	if grep -q "github.com/patrickjquinn/Marathon-Shell/archive/main.tar.gz" "$ap"; then
+		_p=$(grep -m1 '^pkgname=' "$ap" | cut -d= -f2 | tr -d '"')
+		_v=$(grep -m1 '^pkgver=' "$ap" | cut -d= -f2 | tr -d '"')
+		sudo -n install -m644 /tmp/Marathon-Shell-main.tar.gz \
+			"$DIST/$_p-$_v.tar.gz" || exit 1
+	fi
 done
 
 if [ "$#" -gt 0 ]; then
