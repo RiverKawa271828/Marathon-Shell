@@ -48,6 +48,7 @@ tar -C "$PACIFIC_SRC" --exclude=crates/target --exclude=apps/pacific/app/target 
     -czf "$WORK_DIR/distfiles/pacific-$PKGVER.tar.gz" crates apps/pacific apps/keel-actions.service.in tools/keel-launcher
 
 podman run --rm -i \
+    ${MARATHON_PODMAN_ARCH_ARGS:-} \
     --net=host \
     -e TARGET="$TARGET" \
     -v "$APORTS_SRC:/aports-src:z,ro" \

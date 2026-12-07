@@ -38,6 +38,7 @@ if [ -n "${MARATHON_CCACHE_DIR:-}" ]; then
 fi
 
 podman run --rm -i \
+    ${MARATHON_PODMAN_ARCH_ARGS:-} \
     "${WORK_MOUNT_ARGS[@]}" \
     -e PKG="$PKG" \
     -e DEPS_FLAG="$([ "${NO_DEPS:-0}" = 1 ] && echo -d || echo -r)" \
