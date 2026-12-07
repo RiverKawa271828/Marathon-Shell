@@ -141,6 +141,12 @@ package() {
 	mkdir -p "$pkgdir"/usr/bin
 	local target name
 	while read -r target name; do
+		# native (x86_64) builds emit ABSOLUTE names ("/usr/bin/qmake6");
+		# joining those onto $pkgdir produced "$pkgdir/usr//usr/bin/..."
+		# and died ENOENT. Cross (aarch64) builds emit relative names.
+		# Strip the leading slash and create parents — correct for both.
+		name=${name#/}
+		mkdir -p "$pkgdir/$(dirname "$name")"
 		ln -sv "$target" "$pkgdir/$name"
 	done < "$builddir"/build/user_facing_tool_links.txt
 }
