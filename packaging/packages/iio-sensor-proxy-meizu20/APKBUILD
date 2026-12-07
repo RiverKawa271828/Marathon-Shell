@@ -45,7 +45,7 @@ source="https://gitlab.freedesktop.org/hadess/iio-sensor-proxy/-/archive/$pkgver
 	0006-iio-sensor-proxy-broadcast-sensor-availability.patch
 	0007-iio-sensor-proxy-orientation-hysteresis.patch
 	0008-iio-sensor-proxy-orientation-hold-vote.patch
-	iio-sensor-proxy.trigger
+	iio-sensor-proxy-meizu20.trigger
 	"
 
 build() {

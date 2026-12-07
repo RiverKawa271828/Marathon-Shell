@@ -27,7 +27,16 @@ builddir="$srcdir/Marathon-Shell-main"
 options="!check net"
 
 build() {
+	# crossdirect exposes the compilers as plain gcc/g++ shims; cc-rs (ring)
+	# would otherwise look for the triplet-named aarch64-alpine-linux-musl-gcc
+	# and die inside the ccache wrapper.
+	export TARGET_CC=gcc TARGET_CXX=g++
 	cargo build --manifest-path crates/Cargo.toml --profile release-unwind --locked -p pilotd
+	# the shim also passes an explicit --target, so the binary can land under
+	# target/<triple>/ instead of target/; normalize for package()
+	if [ ! -f crates/target/release-unwind/pilotd ]; then
+		mv crates/target/*/release-unwind/pilotd crates/target/release-unwind/pilotd
+	fi
 }
 
 package() {

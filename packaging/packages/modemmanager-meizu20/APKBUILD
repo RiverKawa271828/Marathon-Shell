@@ -28,6 +28,7 @@ depends="
 	polkit
 	"
 makedepends="
+	bash-completion
 	dbus-dev
 	elogind-dev
 	gobject-introspection-dev

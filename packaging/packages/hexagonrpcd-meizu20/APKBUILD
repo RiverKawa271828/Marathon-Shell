@@ -75,7 +75,7 @@ package() {
 
 	# audiopd session holder (Meizu 20): shipped disabled - the preset
 	# files stay untouched, so nothing pulls it in at boot.
-	install -Dm644 "$srcdir"/$pkgname-adsp-audiopd.service -t "$pkgdir"/usr/lib/systemd/system/
+	install -Dm644 "$srcdir"/hexagonrpcd-adsp-audiopd.service -t "$pkgdir"/usr/lib/systemd/system/
 }
 
 
