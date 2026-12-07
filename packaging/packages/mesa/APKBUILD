@@ -252,11 +252,16 @@ build() {
 	# cargo, so crossdirect's rustc.sh sees no --target and per its
 	# contract compiles the whole rust subtree for the NATIVE arch:
 	# libnak_rs.a came out x86_64 (EM: 62) and the aarch64 ld refused it
-	# at the libvulkan_nouveau.so link. Wrap rustc in PATH instead,
-	# preserving crossdirect's own contract: proc-macros stay untargeted
-	# (they must be loadable by the x86_64 rustc that actually runs),
-	# everything else gets --target and lands in rustc.sh's target
-	# branch (native-speed rustc, --sysroot=/usr for the aarch64 std).
+	# at the libvulkan_nouveau.so link. Wrap rustc in PATH instead:
+	# proc-macros stay untargeted (they must be loadable by the x86_64
+	# rustc that actually runs; meson's rust sanity check compiles the
+	# same way and passes), everything else gets --target and lands in
+	# rustc.sh's target branch (native-speed rustc, --sysroot=/usr for
+	# the aarch64 std). In the target branch meson's own -C linker=cc
+	# must be rewritten to the shim's rust-qemu-linker: last -C wins,
+	# and cc under qemu dies relocating the x86_64 libs from
+	# LD_LIBRARY_PATH=/native/lib. Verified: sanity compiles aarch64
+	# (e_machine b7) via the rewritten form.
 	if [ -x /native/usr/lib/crossdirect/aarch64/rustc ]; then
 		_rustwrap="$srcdir/rustc-target-wrap"
 		mkdir -p "$_rustwrap"
@@ -265,9 +270,26 @@ build() {
 		case " \$* " in
 		*" --crate-type proc-macro "*|*" --crate-type=proc-macro "*)
 			exec /native/usr/lib/crossdirect/aarch64/rustc "\$@" ;;
-		*)
-			exec /native/usr/lib/crossdirect/aarch64/rustc --target $CHOST "\$@" ;;
 		esac
+		_LNK=/native/usr/lib/crossdirect/rust-qemu-linker
+		_prev=0
+		for _a in "\$@"; do
+			if [ "\$_prev" = 1 ]; then
+				_prev=0
+				if [ "\$_a" = "linker=cc" ]; then
+					set -- "\$@" -C "linker=\$_LNK"
+				else
+					set -- "\$@" -C "\$_a"
+				fi
+				continue
+			fi
+			case "\$_a" in
+			-C) _prev=1 ;;
+			-Clinker=cc) set -- "\$@" -C "linker=\$_LNK" ;;
+			*) set -- "\$@" "\$_a" ;;
+			esac
+		done
+		exec /native/usr/lib/crossdirect/aarch64/rustc --target aarch64-alpine-linux-musl "\$@"
 		EOF
 		chmod +x "$_rustwrap/rustc"
 		PATH="$_rustwrap:$PATH"
