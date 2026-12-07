@@ -24,8 +24,14 @@ sudo -n install -m644 /tmp/Marathon-Shell-main.tar.gz \
 	/home/ri/work/pmos_linux/pmos/.pmbootstrap/cache_distfiles/ || exit 1
 
 FAILED=""
-for p in "${@:-mesa marathon-shell pacific deckard marathon-shipwright-apps \
-	device-meizu-meizu20-marathon postmarketos-ui-marathon}"; do
+# NB: "${@:-list}" would collapse the default list into ONE word; go
+# through an explicit branch instead.
+if [ "$#" -gt 0 ]; then
+	PKG_LIST="$*"
+else
+	PKG_LIST="mesa marathon-shell pacific deckard marathon-shipwright-apps device-meizu-meizu20-marathon postmarketos-ui-marathon"
+fi
+for p in $PKG_LIST; do
 	ok=0
 	T0=$(date +%s)
 	if ! "$PMB" -c "$QUEUE_CFG" -p "$WT" checksum "$p" >/dev/null 2>&1; then
