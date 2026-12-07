@@ -262,8 +262,12 @@ build() {
 	# putting user args BEFORE the shim's -Clinker (HANDOFF has the
 	# re-apply note), so this wrapper needs no arg surgery: busybox ash
 	# may re-expand "$@" under set -- appends and hang meson's probe.
-	# Verified: rustc --version and a -C linker=cc sanity compile pass,
-	# artifact is aarch64 (e_machine b7).
+	# The whole proc-macro DEPENDENCY subtree must also stay native: the
+	# macro compiles for x86_64 and E0461s on any aarch64 rlib of its
+	# deps, so syn/quote/proc_macro2/unicode_ident/paste/compiler_proc
+	# are exempted by --crate-name, not crate-type (they are plain
+	# libs). Everything else (nak_rs, rustc_hash, rusticl) is a target
+	# artifact. Dispatch table probe-verified.
 	if [ -x /native/usr/lib/crossdirect/aarch64/rustc ]; then
 		_rustwrap="$srcdir/rustc-target-wrap"
 		mkdir -p "$_rustwrap"
@@ -271,6 +275,8 @@ build() {
 			#!/bin/sh
 			case " \$* " in
 			*" --crate-type proc-macro "*|*" --crate-type=proc-macro "*)
+				exec /native/usr/lib/crossdirect/aarch64/rustc "\$@" ;;
+			*--crate-name*nak_ir_proc*|*--crate-name*compiler_proc*|*--crate-name*syn*|*--crate-name*quote*|*--crate-name*proc_macro2*|*--crate-name*unicode_ident*|*--crate-name*paste*)
 				exec /native/usr/lib/crossdirect/aarch64/rustc "\$@" ;;
 			esac
 			exec /native/usr/lib/crossdirect/aarch64/rustc --target aarch64-alpine-linux-musl "\$@"
