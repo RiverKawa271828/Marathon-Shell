@@ -23,8 +23,15 @@ MARKERS=/home/ri/ubuntu/.cache/marathon-build/queue-markers.log
 
 say() { echo "$*"; echo "$*" >> "$MARKERS"; }
 
-sudo -n install -m644 /tmp/Marathon-Shell-main.tar.gz \
-	/home/ri/work/pmos_linux/pmos/.pmbootstrap/cache_distfiles/ || exit 1
+# Seed our tree under EVERY name an APKBUILD distfile expects: the
+# marathon-shell/pacific APKBUILDs rename the same repo archive
+# ($pkgname-$pkgver.tar.gz::.../Marathon-Shell/archive/main.tar.gz).
+# Seeding only the upstream name let abuild fall back to DOWNLOADING
+# patrickjquinn main and silently build the wrong tree (round 21).
+for _n in Marathon-Shell-main.tar.gz marathon-shell-1.0.0.tar.gz pacific-1.0.0.tar.gz; do
+	sudo -n install -m644 /tmp/Marathon-Shell-main.tar.gz \
+		/home/ri/work/pmos_linux/pmos/.pmbootstrap/cache_distfiles/$_n || exit 1
+done
 
 if [ "$#" -gt 0 ]; then
 	PKG_LIST="$*"
