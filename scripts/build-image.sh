@@ -239,8 +239,9 @@ build_if_missing "marathon-shipwright-apps"  'marathon-shipwright-apps-*.apk' "$
 DECKARD_SRC="${DECKARD_SRC-}" \
 build_if_missing "deckard"                   'deckard-[0-9]*.apk'             "$LIB/build-deckard-apk.sh"                   "$APORTS_DIR/deckard/APKBUILD"
 # Android's images, for the HackberryPi overlay on the Pi 5 and for the Q25
-# (mkosi-configure.py), and for the Jolla Phone (its overlay's depends).
-if [ "$DEVICE" = raspberry-pi5 ] || [ "$DEVICE" = zinwa-q25 ] || [ "$DEVICE" = jolla-jp2601 ]; then
+# (mkosi-configure.py), for the Jolla Phone (its overlay's depends), and for
+# the Meizu 20 (pipeline patch 0066).
+if [ "$DEVICE" = raspberry-pi5 ] || [ "$DEVICE" = zinwa-q25 ] || [ "$DEVICE" = jolla-jp2601 ] || [ "$DEVICE" = meizu-meizu20 ]; then
 APORT=deckard-images NO_DEPS=1 \
 build_if_missing "deckard-images"            'deckard-images-*.apk'           "$LIB/build-aport-apk.sh"                     "$APORTS_DIR/deckard-images/APKBUILD"
 fi
@@ -310,6 +311,16 @@ if [ "$DEVICE" = jolla-jp2601 ]; then
     # LiteRT, for models on the CPU and the Mali GPU (OpenCL).
     APORT=tensorflow-lite NO_DEPS=1 build_if_missing "tensorflow-lite" 'tensorflow-lite-[0-9]*.apk' \
         "$LIB/build-aport-apk.sh" "$APORTS_DIR/tensorflow-lite/APKBUILD"
+fi
+# Meizu 20 (m2381): the SM8550 kernel and base device package (depends on the
+# local kernel, so NO_DEPS=1). Its patched forks and firmware ride in through
+# device-meizu-meizu20-marathon's depends loop below.
+if [ "$DEVICE" = meizu-meizu20 ]; then
+    for aport in "$APORTS_DIR"/linux-meizu-meizu20 "$APORTS_DIR"/device-meizu-meizu20; do
+        name="$(basename "$aport")"
+        APORT="$name" NO_DEPS=1 build_if_missing "$name" "$name-[0-9]*.apk" \
+            "$LIB/build-aport-apk.sh" "$aport/APKBUILD"
+    done
 fi
 # marathon-shell's camera app builds against it (build-marathon-shell-apk.sh
 # installs it from mkosi.packages), on every device; the Q25's cameras also

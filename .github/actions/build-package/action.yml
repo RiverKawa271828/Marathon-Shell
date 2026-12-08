@@ -4,6 +4,9 @@ description: >
   ci-packages store already holds its apks for the same inputs, and add them
   to the store.
 inputs:
+  device:
+    required: false
+    default: "jolla-jp2601"
   group:
     required: true
   labels:
@@ -25,9 +28,10 @@ runs:
       shell: bash
       env:
         GH_TOKEN: ${{ github.token }}
+        DEVICE: ${{ inputs.device }}
         GROUP: ${{ inputs.group }}
       run: |
-        asset="$GROUP-$(python3 scripts/ci/packages.py key "$GROUP").tar"
+        asset="$GROUP-$(python3 scripts/ci/packages.py key "$GROUP" "$DEVICE").tar"
         echo "asset=$asset" >> "$GITHUB_OUTPUT"
         if [ "${{ inputs.rebuild }}" != true ] &&
             gh release view ci-packages --json assets --jq '.assets[].name' | grep -qxF "$asset"; then
@@ -55,11 +59,12 @@ runs:
       shell: bash
       env:
         GH_TOKEN: ${{ github.token }}
+        DEVICE: ${{ inputs.device }}
         DEPS: ${{ inputs.deps }}
       run: |
         mkdir -p "$RUNNER_TEMP/apks" "$RUNNER_TEMP/dl"
         for d in $DEPS; do
-          a="$d-$(python3 scripts/ci/packages.py key "$d").tar"
+          a="$d-$(python3 scripts/ci/packages.py key "$d" "$DEVICE").tar"
           gh release download ci-packages -p "$a" -D "$RUNNER_TEMP/dl" --clobber
           tar -xf "$RUNNER_TEMP/dl/$a" -C "$RUNNER_TEMP/apks"
         done
@@ -77,6 +82,7 @@ runs:
       if: steps.store.outputs.hit != 'true'
       shell: bash
       env:
+        DEVICE: ${{ inputs.device }}
         CI_APKS_DIR: ${{ runner.temp }}/apks
         MARATHON_ONLY_PACKAGES: ${{ inputs.labels }}
         MARATHON_CCACHE_DIR: ${{ inputs.heavy == 'true' && '/mb/ccache' || '' }}
@@ -89,7 +95,7 @@ runs:
           mkdir -p $pkgs /mb/out
           cp /apks/*.apk $pkgs/ 2>/dev/null || true
           ls $pkgs > /mb/before
-          bash scripts/build-image.sh jolla-jp2601 --packages-only
+          bash scripts/build-image.sh '"$DEVICE"' --packages-only
           cd $pkgs
           ls | grep -vxF -f /mb/before > /mb/built || { echo "error: built no apks" >&2; exit 1; }
           cat /mb/built

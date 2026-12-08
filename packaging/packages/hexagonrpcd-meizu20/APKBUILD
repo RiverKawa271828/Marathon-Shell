@@ -27,7 +27,7 @@
 maintainer="ri <ri@example.com>"
 pkgname=hexagonrpcd-meizu20
 pkgver=0.4.0
-pkgrel=0
+pkgrel=10
 pkgdesc="Qualcomm HexagonFS daemon with the Meizu 20 audiopd/SSC patches"
 url="https://github.com/linux-msm/hexagonrpc"
 # s390x: fails on 1 test. Hexagonrpcd is specific to Qualcomm ARM SoCs, so let's ignore it for now.

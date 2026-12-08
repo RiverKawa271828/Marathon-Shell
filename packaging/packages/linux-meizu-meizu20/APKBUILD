@@ -40,11 +40,15 @@ url="https://github.com/RiverKawa271828/linux-mobile-ports"
 license="GPL-2.0-only"
 options="!strip !check !tracedeps"
 makedepends="
+	bash
+	bc
 	bison
 	clang
+	coreutils
 	findutils
 	flex
 	kmod
+	linux-headers
 	lld
 	llvm
 	openssl-dev

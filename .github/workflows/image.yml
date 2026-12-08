@@ -79,6 +79,7 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/build-package
         with:
+          device: ${{ env.DEVICE }}
           group: ${{ matrix.group }}
           labels: ${{ matrix.labels }}
           deps: ${{ matrix.deps }}
@@ -100,6 +101,7 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/build-package
         with:
+          device: ${{ env.DEVICE }}
           group: ${{ matrix.group }}
           labels: ${{ matrix.labels }}
           deps: ${{ matrix.deps }}
@@ -130,7 +132,7 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/apks" "$RUNNER_TEMP/dl"
           for g in $(python3 scripts/ci/packages.py groups "$DEVICE"); do
-            a="$g-$(python3 scripts/ci/packages.py key "$g").tar"
+            a="$g-$(python3 scripts/ci/packages.py key "$g" "$DEVICE").tar"
             gh release download ci-packages -p "$a" -D "$RUNNER_TEMP/dl" --clobber
             tar -xf "$RUNNER_TEMP/dl/$a" -C "$RUNNER_TEMP/apks"
           done
@@ -144,13 +146,17 @@ jobs:
         run: |
           start=$(date +%s)
           case $AFTER in ''|[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]) ;; *) echo "after: want YYMMDDNN" >&2; exit 1 ;; esac
+          case "$DEVICE" in
+            meizu-meizu20) build_script="scripts/build-meizu20-image.sh" ;;
+            *) build_script="scripts/build-$DEVICE-image.sh" ;;
+          esac
           scripts/ci/in-fedora.sh '
             set -o pipefail
             bash packaging/pipeline-patches/bootstrap.sh /mb
             [ -z "'"$AFTER"'" ] || echo "'"$AFTER"'" > /mb/duranium/mkosi.version
             mkdir -p /mb/duranium/mkosi.packages
             cp /apks/*.apk /mb/duranium/mkosi.packages/
-            bash scripts/build-'"$DEVICE"'-image.sh --bump 2>&1 | tee /mb/build.log' ||
+            bash "'"$build_script"'" --bump 2>&1 | tee /mb/build.log' ||
             exit 1
           if grep -E '^==> .*: (building|cache STALE)' "$RUNNER_TEMP/mb/build.log"; then
             echo "::warning::the image job built packages the store did not have"

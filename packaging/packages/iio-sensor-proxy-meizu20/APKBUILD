@@ -19,7 +19,7 @@
 maintainer="ri <ri@example.com>"
 pkgname=iio-sensor-proxy-meizu20
 pkgver=3.9
-pkgrel=0
+pkgrel=10
 pkgdesc="IIO sensors to D-Bus proxy with the Meizu 20 SSC fixes"
 url="https://gitlab.freedesktop.org/hadess/iio-sensor-proxy"
 arch="all"

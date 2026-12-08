@@ -77,6 +77,7 @@ source="device-profile.conf meizu20-shell-session meizu20-eglfs-kms.json
  meizu20-tftp-root.conf meizu20-sensors-tempjson.conf meizu20-gnss.conf
  meizu-mobile-data-cbnet.nmconnection meizu-mobile-data-cmnet.nmconnection
  meizu-gnss-xtra.c meizu-gnss-qrtr-wait.service meizu-gnss-xtra.service meizu-gnss-xtra.timer
+ qbootctl-meizu.service devshell.service
  "
 
 build() {
@@ -302,4 +303,6 @@ b7e623d6332a909a5e19f15177b3cf92e64e9d60f779a7a5ba4956a3b19a92ca891a71514bd2f549
 5f32adc6c690167baf3a49467ff923505cdbdf146d8eb009df96ec891d1ef555b10d78f9fa3350087780952a949b898c5d9b77056fc72430d343d1d253c8a592  meizu-gnss-qrtr-wait.service
 f404181990492046fbd5bf63328829ba5783106190d0eaa31d53b5097307df76a9b2661ffa93475a81765069248378c49bafb490a45e046f3a6e04e097514b7a  meizu-gnss-xtra.service
 c3e113e000434023369e7aea4efecaec03e7d3a8f88117d03a6f8b93038018699eace7f2234aec7ee7e9644cb6dac81a616fad2c8e2afc703a785b72e3a2ba81  meizu-gnss-xtra.timer
+c33bd7cb8e0054144701c76db456c64c92f3631dabfd481a9ad47319a8edd868302514b2c692d2050d25c4cf4df34f82df5d1a7994436a591cc185e8ee7400b1  qbootctl-meizu.service
+1b110900f88d609d8e555102c653bb21948149db6c9d07547b8d5e4de1f4ece4204ae5c85a027f6654a9b72ccddbc5668183c7845cb95c7dd74030397788dfc7  devshell.service
 "

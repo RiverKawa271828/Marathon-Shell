@@ -15,7 +15,7 @@ pkgdesc="TFTP server for QRTR (Meizu 20 build; serves Qualcomm remote-processor 
 url="https://github.com/linux-msm/tqftpserv"
 arch="all"
 license="BSD-3-Clause"
-makedepends="meson gcc musl-dev linux-headers zstd-dev qrtr-dev systemd-dev"
+makedepends="meson gcc musl-dev linux-headers zstd-dev qrtr-dev"
 source="tqftpserv-$pkgver.tar.gz"
 options="!check"
 builddir="$srcdir/tqftpserv-master"
@@ -23,7 +23,7 @@ builddir="$srcdir/tqftpserv-master"
 build() {
 	meson setup build \
 		--prefix=/usr \
-
+		-Dsystemd-unit-prefix=/usr/lib/systemd/system
 	ninja -C build
 }
 

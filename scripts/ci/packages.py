@@ -33,15 +33,11 @@ GROUPS = {
                                       "keel-silica"], [], False),
     "libcamera": (["libcamera"], AP, [], False),
     "libjxl": (["libjxl0.11"], AP, [], False),
-    "libfprint": (["libfprint"], AP, [], False),
-    "tensorflow-lite": (["tensorflow-lite"], AP, [], False),
     "deckard": (["deckard"], [LIB + "build-deckard-apk.sh", LIB + "require-clean.sh"], [], False),
     "deckard-images": (["deckard-images"], AP, [], False),
     "llm-runtime": (["marathon-llm-runtime"], AP, [], False),
-    "modemmanager": (["modemmanager-mtk-ccci"], AP, [], False),
     "shoal-pilotd": (["shoal-pilotd"], PILOT_SRC, [], False),
     "keel-mcp": (["keel-mcp"], PILOT_SRC, [], False),
-    "marathon-gnssd": (["marathon-gnssd"], PILOT_SRC, [], False),
     "marathon-shell": (["marathon-shell"], None, ["keel-silica", "libcamera", "qt6-qtbase"], False),
     "shipwright-reef": (["shipwright-reef"], PILOT_SRC, ["keel-silica"], False),
     "pacific": (["pacific"], [LIB + "build-pacific-apk.sh", "crates", "apps/pacific",
@@ -54,6 +50,10 @@ GROUPS = {
 DEVICE_GROUPS = {
     "jolla-jp2601": {
         "linux-mt6858": (["linux-mt6858"], AP, [], True),
+        "libfprint": (["libfprint"], AP, [], False),
+        "tensorflow-lite": (["tensorflow-lite"], AP, [], False),
+        "modemmanager": (["modemmanager-mtk-ccci"], AP, [], False),
+        "marathon-gnssd": (["marathon-gnssd"], PILOT_SRC, [], False),
         "small": ([
             "marathon-base-config", "marathon-plymouth-theme", "marathon-keyboard-words",
             "marathon-llm", "marathon-shipwright-apps", "device-jolla-jp2601", "marathon-carrier",
