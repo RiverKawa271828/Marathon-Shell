@@ -1,12 +1,18 @@
 [Unit]
-Description=Meizu20: boot-time MM failed-state rescue (restart rescan; ex-mm-dial [1/6]+[2/6], r81)
+Description=Meizu20: post-desktop MM failed-state rescue (restart rescan; ex-mm-dial [1/6]+[2/6])
 # r81 (P3 蜂窝标准化): mm-dial boot 退役后其内嵌的 boot 救援（等 modem 对象 +
 # failed→restart MM 重扫）随之消失——本平台 MM×qcom-soc boot 竞速常态性落
 # failed（r80 reboot 实证），无人救援则 NM autoconnect 永远 unavailable。
 # 本件只救 modem 状态，不拨号不铺路：数据面仍 = NM 标准形态（MM 恢复后
 # NM autoconnect 自己跟上来）。Type=oneshot 但等待全在脚本本体、有界（≤4min）；
 # ⚠ After= 列表严禁 multi-user.target（meizu-pas 自环拖死 ordering 前科）。
-After=rmtfs.service ModemManager.service cell-keeper.service
+# r108 (开机提速): SIM/蜂窝彻底后台化（用户 2026-12-08 重申原则）——WantedBy
+# 从 multi-user.target 改 graphical.target + After=graphical.target。oneshot
+# 未完成 = 所属 target 不到达：无卡时本件 2m10.9s 曾整个堵死启动事务
+# （sim-missing 被当 boot 竞速死锁重启两轮 MM）。桌面先行；救援照做，蜂窝
+# 约在桌面后 1-4min 自己跟上来。旧装机 enable 残链 = tmpfiles
+# meizu20-retire-mmrescue.conf 清扫（preset 只作用新装机）。
+After=rmtfs.service ModemManager.service cell-keeper.service graphical.target
 
 [Service]
 Type=oneshot
@@ -14,4 +20,4 @@ ExecStart=/bin/sh /usr/lib/meizu20/cell-mm-rescue.sh
 TimeoutStartSec=300
 
 [Install]
-WantedBy=multi-user.target
+WantedBy=graphical.target

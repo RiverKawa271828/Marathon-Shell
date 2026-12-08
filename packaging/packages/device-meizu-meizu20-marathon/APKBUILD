@@ -19,7 +19,7 @@
 #   tqftpserv-meizu20        serves the modem mcfg tree over qrtr-TFTP
 pkgname=device-meizu-meizu20-marathon
 pkgver=1.0.0
-pkgrel=0
+pkgrel=1
 pkgdesc="Meizu 20 Marathon session, UI profile and hardware services"
 url="https://github.com/RiverKawa271828/Marathon-Shell"
 arch="aarch64"
@@ -78,6 +78,7 @@ source="device-profile.conf meizu20-shell-session meizu20-eglfs-kms.json
  meizu-mobile-data-cbnet.nmconnection meizu-mobile-data-cmnet.nmconnection
  meizu-gnss-xtra.c meizu-gnss-qrtr-wait.service meizu-gnss-xtra.service meizu-gnss-xtra.timer
  qbootctl-meizu.service devshell.service
+ meizu20-retire-mmrescue.conf meizu-power-config.sh meizu-power-config.service meizu-background-a510.conf
  "
 
 build() {
@@ -212,16 +213,23 @@ package() {
 
 	# tmpfiles: the modem's TFTP firmware root (/readonly/firmware/image
 	# -> the firmware apk's meizu dir; tqftpserv serves it), the sensor
-	# temp.json writable path, the XTRA state dir.
-	for t in meizu20-tftp-root meizu20-sensors-tempjson meizu20-gnss; do
+	# temp.json writable path, the XTRA state dir, and cell-mm-rescue
+	# graphical.target migration cleanup (nura r108).
+	for t in meizu20-tftp-root meizu20-sensors-tempjson meizu20-gnss meizu20-retire-mmrescue; do
 		install -Dm644 "$srcdir/$t.conf" "$pkgdir/usr/lib/tmpfiles.d/$t.conf"
 	done
+
+	# Runtime power soft-config (nura r109-r113): THP madvise, cpuidle
+	# menu guard, uclamp policy, and background.slice pinned to A510 (cpu0-2).
+	install -Dm755 "$srcdir/meizu-power-config.sh" "$pkgdir/usr/lib/meizu20/meizu-power-config.sh"
+	install -Dm644 "$srcdir/meizu-background-a510.conf" \
+		"$pkgdir/usr/lib/systemd/user/background.slice.d/50-meizu-power.conf"
 
 	# Boot services (fresh-install enablement via the preset).
 	install -Dm644 "$srcdir/50-device-meizu-meizu20-marathon.preset" \
 		"$pkgdir/usr/lib/systemd/system-preset/50-device-meizu-meizu20-marathon.preset"
 	for u in qbootctl-meizu meizu-touch meizu-amps meizu-retimer meizu-noswr \
-		meizu-quiet meizu-grow-rootfs \
+		meizu-quiet meizu-grow-rootfs meizu-power-config \
 		meizu-dsp-mount devshell meizu-sensorspd meizu-sensors-ready \
 		meizu-sensors-barrier meizu-bind-nfc-haptics meizu-sndcard-bind \
 		meizu-audio-route cell-keeper mm-dial cell-mm-rescue \
@@ -244,7 +252,7 @@ aa42f11814a3110af42e535c8f32c0f972a7a8b166e27f6a817332c4273bfcee6ea755eb0e515683
 27a65df3d34733fd82a5459c9bd44358d9c4bb8c0a0d9e431b84b791db29cc0ec5761e6e86d9d74cc428301224c156bd094b1532c055ff48cf4291d93e841ebe  greetd-meizu20.toml
 eb67142506ac19a38f6578fbda84126fe4d0bacf9df3c796f9d5cccf44eee4d6e936c8ec6333cded2e52ac27ee9cd1bce2daea19a9e0394a42790597d4b85255  50-meizu20-session.conf
 ef5c1273c56ab1bd18cf183ed41efd948da8ecef6688f45d5c31cb23ca6e17e82da386a14499c6bf0a2f83833c7bbb52b92d3515ef9fdb3be0306279eeff7c93  60-meizu20-watchdog.conf
-786a8a074811597211f403e46d2f77c6b451110473541a2a134eac009440c0fd75823a8b5b7953e056d9acdc1d8cb18d89852d07ecb0a1775a47f76c24bab03a  50-device-meizu-meizu20-marathon.preset
+e9c91e6dc7048c5c1d6b3d03620b08065688db77ca0300ca53813ac8b5b124a99a2b196d745aa0c3444a57f8c68e8118bc0bfe1d2699df4ab72ee7c81e4ddeb9  50-device-meizu-meizu20-marathon.preset
 6386e9dc7f9dbfa83abd81bd4786c39c365f0dd91cf5ec85d601c23860840da15026ea5e741cfcc7682b42e08e89f886fdbcee641358077d5e527a7293c7fe57  meizu-touch-load.sh
 48ef95afe39a985a923e786813bd822bd08afdf1702edb32f3ae25962bd92069ba3d4f65564aabf67e894bd296b59998035518fa7c75b56df8a138ad15a2e9a1  meizu-amps-load.sh
 99d4196b2043876d2affc526e25a7f5df33c5472bb7c9d959fdb869b247cb31d75a3ff3834d866f591644deac3fb01be2b51119fd5a9e20237768a06e3d42a22  meizu-bind-988000.sh
@@ -286,8 +294,8 @@ aa684e2cb113d7abe78b45935d52b9bf38b0660198ae43be3ad4d7176f4ad7eaa9ad974a574bb2af
 6c99adc35a7c5d96808ce2f4344550023c43030efb7485f0b06737fceb42247aa4d004d1fd5c4843a53ad19d69ca410502f709f930c2cb9bf1cf06b20e0416df  nm-initrd-generator.sh
 db01bd2824ccd259a0f5abf3c6476c20e702d20e2d726e64dd4138e97801567ae8dfbd3eaec791565ce140097083c0fc35bdce6a05301dcca6d46c8acd55a990  cell-keeper.sh
 ce94bef84bd129f01227649d42cf5553f46beb2aabc036adfad85e56c92d4b6b4a410c02fd374a0db3386bb3dbefce1c1de810717312ad87767a8f11d1055211  cell-keeper.service
-5c42859a07a293a8074477767043022bd1025df4568cd397a56cfa0f4a7f7cd01d39f5e7f5355992628c01fa1ec689dc9157a9ea78b197d8bdad736863d8cd21  cell-mm-rescue.sh
-0be6a7f2178c131c435917cdde2535e0f22aa40e2ce4d7d6891665e8d036393decd03728efd141ff77f1d864d472d1f1605356cb3586cc3ea0c38483598ad019  cell-mm-rescue.service
+7cee95f7ef188fe53146fbf69a1f179cd5e98fde8347ae1a16092637763c65d954f7671fbd42dce7076acbb45ed3cfd7b78db2896fbe35ce53bd59753d46fe3d  cell-mm-rescue.sh
+50f76a1b3a07e6024745ceacc686ec3ac591774ef31a1798ec32fa45342b8231cc210bcbe3ab7d3ca8442ac2ac7550b1c37d34b81e67dba9e3b96546b6230cdb  cell-mm-rescue.service
 5ac57ec600a8bb2dab55297c6191c09e935966fb7c93eebd0a1636f237907cb2ff9aaf95aabcbb41328ff34a9435da9d5ef52b3fa20f4fd86dde7e92a78624b6  cell-switch.sh
 dbf2d1c1ee587d39a6b7cf63233a587ad99341596735c6db4a8eda647c23e9ca9c0b7997e8ef5c7d0a2f576e8e1be3c9908783557efea0b9ba1527a83e12725a  mm-dial.sh
 d1835c1db6fa1d8c5e963edbc7921a4987268e9785a6c314917463b2a3da30fb7634068d8a4b408169d08ae67b20e9f362030e3c4527809174b2834dbbb2e5a3  mm-dial.service
@@ -300,9 +308,13 @@ e5f0783b40cb7d304ff3da2ed5f7f9a658029c2c0a91976ad08fe9b9447b0c022aba174707f5cb6d
 7702f75e6a88b9b35c2baf258b9e662b92cda5e19fca8cc8d0f71452527ea1ef0729964ba565bf28403159bf17fe104875c2600c35ee92e7370354b20df73958  meizu-mobile-data-cbnet.nmconnection
 b5669206e6fea637c770351e8f2de2e9325a5541fab86e9f2f314118b8fef3dbfc266f3e78ea9c1d11be1740baa1e6958c91543ba4e91553dfa653eb7e2caf5a  meizu-mobile-data-cmnet.nmconnection
 b7e623d6332a909a5e19f15177b3cf92e64e9d60f779a7a5ba4956a3b19a92ca891a71514bd2f549c05e53aec70884cba872d1a3f4af4dbe15dbfe89d138d860  meizu-gnss-xtra.c
-5f32adc6c690167baf3a49467ff923505cdbdf146d8eb009df96ec891d1ef555b10d78f9fa3350087780952a949b898c5d9b77056fc72430d343d1d253c8a592  meizu-gnss-qrtr-wait.service
+4900c9c0bfbe824e417518cffd01f540c6356c3f67df56600651753a260eb817d4fc3bc39b11c1bb22bb3071ff7d4f9f1bfb3a295a89f242f0068b9f9760f9fb  meizu-gnss-qrtr-wait.service
 f404181990492046fbd5bf63328829ba5783106190d0eaa31d53b5097307df76a9b2661ffa93475a81765069248378c49bafb490a45e046f3a6e04e097514b7a  meizu-gnss-xtra.service
 c3e113e000434023369e7aea4efecaec03e7d3a8f88117d03a6f8b93038018699eace7f2234aec7ee7e9644cb6dac81a616fad2c8e2afc703a785b72e3a2ba81  meizu-gnss-xtra.timer
 c33bd7cb8e0054144701c76db456c64c92f3631dabfd481a9ad47319a8edd868302514b2c692d2050d25c4cf4df34f82df5d1a7994436a591cc185e8ee7400b1  qbootctl-meizu.service
 1b110900f88d609d8e555102c653bb21948149db6c9d07547b8d5e4de1f4ece4204ae5c85a027f6654a9b72ccddbc5668183c7845cb95c7dd74030397788dfc7  devshell.service
+384c3b2b4043e33a1a7f81ac27eb90aa2e0b959253aa3d171e157470ab3b855506a4d7f261e1d68b484b1d9822098acb50824f1ae0c16ba4f2f93d1d0c9d4b50  meizu20-retire-mmrescue.conf
+03110a4453e9a606175184a2ce52d8428261ea20cb8417d66152c8039ee58b7a8b06b3587981923f89de8a5643d9c8cc1b6e83038670967db46be9accf057bb0  meizu-power-config.sh
+9a551e604fe1641242cfb5b460eb14dcc5858d195a62030823f4fe05b6187c215323b901315e433b3da1a4693029e43709ca4a43d78848befeb6d10f077406e0  meizu-power-config.service
+f56bae21485fb2a174d5fad5373a069ea2965b1982de34bfe9ad9a253b32b56b127c28270529509aed2fbd0ae8a8f283e615118390f8752086fc08d48fe4e673  meizu-background-a510.conf
 "

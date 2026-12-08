@@ -7,8 +7,9 @@ Description=Wait for the modem QRTR location service before ModemManager
 # service is registered so the client setup sees it.
 Before=ModemManager.service
 DefaultDependencies=no
-After=systemd-udev-settle.service
-Wants=systemd-udev-settle.service
+# r108: systemd-udev-settle 的 Wants/After 摘除——qrtr-lookup 走 AF_QIPCRTR
+# 套接字与 udev 事件零关联，settle（本 boot 实测 6.2s，唯一消费者就是本件）
+# 纯属白等。settle 本体 static，无 WantedBy=，摘掉 Wants 后不再进启动事务。
 
 [Service]
 Type=oneshot
