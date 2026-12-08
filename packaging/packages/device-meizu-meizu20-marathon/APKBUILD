@@ -52,7 +52,7 @@ depends="
 	alsa-ucm-conf
 	geoclue
 	"
-makedepends="libqmi-dev glib-dev"
+makedepends="build-base pkgconf libqmi-dev glib-dev"
 install="$pkgname.post-install"
 source="device-profile.conf meizu20-shell-session meizu20-eglfs-kms.json
  greetd-meizu20.toml 50-meizu20-session.conf 60-meizu20-watchdog.conf

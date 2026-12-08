@@ -61,6 +61,7 @@ runs:
         GH_TOKEN: ${{ github.token }}
         DEVICE: ${{ inputs.device }}
         DEPS: ${{ inputs.deps }}
+        LABELS: ${{ inputs.labels }}
       run: |
         mkdir -p "$RUNNER_TEMP/apks" "$RUNNER_TEMP/dl"
         for d in $DEPS; do
@@ -68,6 +69,14 @@ runs:
           gh release download ci-packages -p "$a" -D "$RUNNER_TEMP/dl" --clobber
           tar -xf "$RUNNER_TEMP/dl/$a" -C "$RUNNER_TEMP/apks"
         done
+        case " $LABELS " in
+          *" firmware-meizu-meizu20 "*)
+            if [ ! -f packaging/packages/firmware-meizu-meizu20/firmware-meizu-meizu20.tar.gz ]; then
+              gh release download ci-packages -p "firmware-meizu-meizu20.tar.gz" \
+                -D packaging/packages/firmware-meizu-meizu20 --clobber
+            fi
+            ;;
+        esac
         ls -la "$RUNNER_TEMP/apks"
 
     - name: Restore the compiler cache
