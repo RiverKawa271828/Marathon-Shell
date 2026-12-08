@@ -533,3 +533,29 @@ Next: on CI green → download the image artifact → two-legs check +
 SHA256SUMS → BRINGUP.md Phase 0 (owner flashes personally). If CI red:
 read the failing job log (`gh run view 47953166435 --log-failed`),
 fix on meizu20-port, re-dispatch — that loop is now the mainline.
+
+### Round 22 addendum — CI first-run diagnosis (fix next session)
+
+Run 47953166435: three meizu-only jobs (linux-meizu-meizu20,
+meizu-forks, meizu-small) failed in ~120 ms at the composite action's
+"Look up the store" step (`__self.store`); all upstream groups
+including qt6-qtdeclarative/wpewebkit are building fine. Root cause
+found, fix not yet applied:
+
+`packages.py key` requires `key <group> <device>` (device defaults to
+jolla-jp2601), but `.github/actions/build-package/action.yml`'s store
+step calls `packages.py key "$GROUP"` with NO device — jolla groups
+resolve, meizu groups sys.exit("no CI groups for ..."). The meizu
+groups have never run on CI (empty store assets confirm first run).
+Workflow-level `env: DEVICE` (image.yml line 29) should propagate into
+composite steps — the fix is one line in the action:
+`packages.py key "$GROUP" "${DEVICE:-jolla-jp2601}"`; verify DEVICE is
+visible inside the composite step when applying (the matrix step sets
+it per-step, suggesting the author didn't trust workflow env).
+
+Also note: the run was left to finish — every SUCCESSFUL group uploads
+its store asset, warming the cache so next session's re-dispatch is
+cheap. Next session agenda: apply the one-liner → re-dispatch
+image.yml device=meizu-meizu20 → loop on any further failures
+(`gh api repos/.../actions/jobs/<id>/logs` works mid-run for completed
+jobs) → green ⇒ artifact = image, then BRINGUP.md Phase 0.
