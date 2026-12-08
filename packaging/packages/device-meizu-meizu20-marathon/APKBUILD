@@ -9,6 +9,11 @@
 # i2c uaccess for powerdevil, PAM stubs, xwayland, torch-mirror for the
 # plasma quicksetting), waydroid (Deckard owns Android apps here) and the
 # meizu-audio SWR chain unit (PipeWire/WirePlumber policy is Phase 4).
+# Also NOT carried: postmarketos-usb-moded — nura's Plasma USB manager
+# depends on Alpine's umtprd, which conflicts on /usr/bin/umtprd with
+# Marathon's own umtp-responder (postmarketos-ui-marathon depends on it,
+# marathon-usb-mode drives it). Its absence broke the r2 image bake with
+# an apk cmd-provider conflict (2026-12-09 run 48182882619).
 #
 # Patched-device packages this overlay depends on (device-scoped, they
 # provide/replace the stock names only inside this device's image):
@@ -19,7 +24,7 @@
 #   tqftpserv-meizu20        serves the modem mcfg tree over qrtr-TFTP
 pkgname=device-meizu-meizu20-marathon
 pkgver=1.0.0
-pkgrel=1
+pkgrel=2
 pkgdesc="Meizu 20 Marathon session, UI profile and hardware services"
 url="https://github.com/RiverKawa271828/Marathon-Shell"
 arch="aarch64"
@@ -47,8 +52,6 @@ depends="
 	qbootctl
 	e2fsprogs-extra
 	python3
-	postmarketos-usb-moded
-	postmarketos-usb-moded-default-profile-developer
 	alsa-ucm-conf
 	geoclue
 	"
