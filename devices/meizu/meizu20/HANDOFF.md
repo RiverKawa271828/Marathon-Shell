@@ -559,3 +559,11 @@ cheap. Next session agenda: apply the one-liner → re-dispatch
 image.yml device=meizu-meizu20 → loop on any further failures
 (`gh api repos/.../actions/jobs/<id>/logs` works mid-run for completed
 jobs) → green ⇒ artifact = image, then BRINGUP.md Phase 0.
+
+### Round 22 final — run 47953166435 completed (conclusion: failure, as diagnosed)
+
+16/19 package jobs GREEN including marathon-shell, pacific, shipwright-
+reef, deckard, qt6-qtbase 6.12.1, qt6-qtdeclarative, keel-silica,
+libcamera, modemmanager, wpewebkit-era stack — the ci-packages store
+grew 7 → 18 assets, so next session's re-dispatch (after the one-line
+action fix) only rebuilds the three meizu groups plus the image job.
