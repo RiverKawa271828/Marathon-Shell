@@ -471,3 +471,65 @@ QUEUE DONE → verify mkosi.packages vs manifest → mkosi bake on x86_64
 (never run; fallback arm64 CI image.yml workflow_dispatch
 device=meizu-meizu20) → two-legs check + SHA256SUMS → BRINGUP.md
 Phase 0 (owner flashes personally).
+
+## Local build round 22 → pivot to arm64 CI (2026-12-08 midday)
+
+queue22 ran with the round-21 fixes and still went 0/6 (deckard as
+expected without TUN; marathon-shell on a gdbm DNS flake; pacific +
+shipwright on a real x86_64 qt6-qtbase packaging bug — fixed
+`8283e95cc`: qt's user_facing_tool_links.txt carries ABSOLUTE names in
+native builds, join → "$pkgdir/usr//usr/bin"; device-marathon's
+checksum now passes). Then the storm's full damage surfaced and the
+local route was abandoned mid-repair:
+
+**Storm damage, complete inventory (supersedes round 21's list):**
+- local repo `.pmbootstrap/packages/edge/aarch64/` wiped to 11 apks —
+  the round 2-12 builds (kernel 77 MB, qt6 stack, mesa 21, wpewebkit…)
+  are gone from it. `mkosi.packages/` (75 apks) was the only copy.
+- kernel source seed gone from `cache_distfiles`; round 2's kernel apk
+  gone from the repo → device-marathon's dep chain re-downloaded the
+  pinned GitHub Release asset (correct content, wasteful).
+- **the round-2 pmbootstrap signing key (pmos@local-6aaed2ab) is
+  permanently lost** (lived in config_abuild, regenerated 6b172ec8 at
+  the 06:10 buildroot bootstrap). apk-tools 3 (3.0.11) rejects every
+  harvest apk: "UNTRUSTED signature".
+- Repair attempts, all dead ends (don't re-derive): re-signing
+  (abuild-sign appends a second .SIGN member; apk3 fails a package if
+  ANY signature member is untrustworthy), stripping the stale member
+  with python tarfile (PAX re-serialization breaks apk3's strict
+  container: "file format is invalid or inconsistent"), strip+resign
+  orders — same. `--allow-untrusted` is NOT plumbed through
+  pmbootstrap's index_repo. **The 75 harvest apks are unrepairable;
+  worse, my strip pass damaged the mkosi.packages copies in place with
+  no pristine backup (74 files, my mistake — never mutate deliverables
+  without a backup).**
+
+**The pivot (owner's call: "本地应该是很难跑通，转云端构建"):**
+- Upstream Marathon-Shell was 47 commits ahead: deckard r62→r65
+  RELEASED on main (release-key images, deckard-images r2), **Qt
+  6.12.1** (Alpine edge moved), qt6-qtdeclarative AOT fix, keyboard/
+  switcher/compositor/notification fixes, pacific WebKit UA. Merged
+  into meizu20-port: ONE conflict (deckard APKBUILD pkgrel/commit —
+  took upstream r65), our fixes all survived (touchctl fallback,
+  usr//usr strip fix, device-profile.conf, queue scripts).
+  Merge commit `809fd21ed`, pushed to the fork.
+- pmbootstrap upstream (3.13.0, 17 commits) = Nura rebranding + type
+  cleanups, NO apk3 signature/index fixes — deliberately NOT synced.
+  pmaports stock is 501 commits behind — deliberately NOT synced
+  (version drift would force rebuilding everything the harvest used to
+  cover; sync at the next milestone, deliberately).
+- **image.yml workflow_dispatch device=meizu-meizu20 dispatched on the
+  fork (run 47953166435)** — ubuntu-24.04-arm hosted runners, full
+  package fan-out (store cache hit first). This is the designed route;
+  the local x86_64 cross-build state stays poisoned and is NOT to be
+  revived for image production. Future local cross-builds need a fresh
+  bootstrap + rebuild, or harvested CI artifacts.
+- gh on the host is authenticated as RiverKawa271828; the container
+  shares `$HOME=/home/ri` only up to `/home/ri/ubuntu` (container
+  $HOME differs!) — use `GH_CONFIG_DIR=/home/ri/.config/gh` for gh
+  from the container.
+
+Next: on CI green → download the image artifact → two-legs check +
+SHA256SUMS → BRINGUP.md Phase 0 (owner flashes personally). If CI red:
+read the failing job log (`gh run view 47953166435 --log-failed`),
+fix on meizu20-port, re-dispatch — that loop is now the mainline.
