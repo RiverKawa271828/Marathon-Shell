@@ -1,5 +1,4 @@
 import "./components" as Comp
-import "./core/BatteryWarning.js" as BatteryWarning
 import MarathonOS.Shell 1.0
 import Nemo.Configuration 1.0
 import QtQuick
@@ -179,11 +178,7 @@ Item {
             pageView.appEditing = false;
             return;
         }
-        if (virtualKeyboard.active) {
-            HapticManager.light();
-            virtualKeyboard.active = false;
-            return;
-        }
+        virtualKeyboard.active = false;
         if (UIStore.appWindowOpen) {
             Tasks.minimizeForegroundApp();
 
@@ -1239,26 +1234,7 @@ Item {
         target: Tasks
     }
 
-    Connections {
-        readonly property var warning: ({
-                "warnedAt": 101,
-                "last": -1
-            })
-
-        function onBatteryLevelChanged() {
-            const level = SystemStatusStore.batteryLevel;
-            const threshold = BatteryWarning.check(warning, level, SystemStatusStore.isPluggedIn);
-            if (threshold === 0)
-                return;
-            NotificationService.sendNotification("system", qsTr("Battery at %1%").arg(level), SystemControlStore.isLowPowerMode ? qsTr("Plug in your phone soon.") : qsTr("Turn on Battery Saver in Quick Settings to make it last longer, or plug in."), {
-                "category": "system",
-                "priority": threshold <= 10 ? "high" : "normal",
-                "icon": "battery-low"
-            });
-        }
-
-        target: SystemStatusStore
-    }
+    Comp.BatteryNotices {}
 
     Connections {
         function onLowStorage(freeBytes) {
@@ -1913,12 +1889,7 @@ Item {
             shell.dismissPermissionPrompt();
             if (peekFlow.peekProgress > 0)
                 peekFlow.closePeek();
-            if (virtualKeyboard.active) {
-                Logger.info("NavBar", "Dismissing keyboard with short swipe up");
-                HapticManager.light();
-                virtualKeyboard.active = false;
-                return;
-            }
+            virtualKeyboard.active = false;
             if (pageView.appEditing) {
                 pageView.appEditing = false;
                 return;
@@ -1937,12 +1908,7 @@ Item {
             if (peekFlow.peekProgress > 0)
                 peekFlow.closePeek();
             Logger.info("NavBar", "------- LONG SWIPE UP RECEIVED -------");
-            if (virtualKeyboard.active) {
-                Logger.info("NavBar", "Dismissing keyboard with long swipe up");
-                HapticManager.light();
-                virtualKeyboard.active = false;
-                return;
-            }
+            virtualKeyboard.active = false;
             Logger.gesture("NavBar", "longSwipeUp", {
                 "target": "activeFrames"
             });
@@ -1963,6 +1929,8 @@ Item {
             Logger.info("NavBar", "------- LONG SWIPE UP COMPLETE -------");
         }
         onStartPageTransition: {
+            // The keyboard goes down as the app shrinks, as on iOS and Android.
+            virtualKeyboard.active = false;
             if ((UIStore.appWindowOpen || UIStore.settingsOpen) && pageView.currentIndex !== 1) {
                 pageView.currentIndex = 1;
             }
@@ -3378,7 +3346,13 @@ Item {
     }
     readonly property real appKeyboardInset: appKeyboardInsetByClient || appMakesRoomForKeyboard ? 0 : virtualKeyboard.reservedHeight
 
+    // Once the event loop settles: an app transition flips the keyboard
+    // and the window several times, and every report reached the app's IME.
     function reportKeyboardCover() {
+        Qt.callLater(shell.sendKeyboardCover);
+    }
+
+    function sendKeyboardCover() {
         if (!appKeyboardInsetByClient)
             return;
         var covered = virtualKeyboard.reservedHeight > 0 ? appWindow.height - virtualKeyboard.mapToItem(appWindow, 0, 0).y : 0;

@@ -254,7 +254,7 @@ pruned versions' assets, and waits until GitHub serves the new manifest and
 signature. The local feed directory is the release's mirror and decides what
 is kept: keep it (`gh release download <tag> -D <dir>` restores it), and
 `marathon-ota github-sync` pushes it again after a failed upload.
-`scripts/ota/check-feed q25|pi|qemu <running version> [--install]` then runs
+`scripts/ota/check-feed q25|jolla|pi|qemu <running version> [--install]` then runs
 the device's own transfers, rendered with the feed's URL, through the host's
 systemd-sysupdate with the image's keyring, in a user namespace.
 
@@ -527,6 +527,9 @@ scripts/ota/marathon-ota publish --image-dir ~/.cache/marathon-build/q25/zinwa-q
     --version <IMAGE_VERSION> --feed /mnt/deckard-build/marathon-feeds/test --gnupghome ~/.marathon-secrets/ota/gnupg \
     --notes notes.txt --github patrickjquinn/marathon-updates --channel test
 ```
+
+The whole release, with the install images and app updates that go out
+with it, is in [RELEASING.md](RELEASING.md).
 
 A phone running a root flashed by hand under its old name updates the same
 way: that root is the fallback of the first update, and stays on the

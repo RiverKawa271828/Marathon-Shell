@@ -614,6 +614,28 @@ differently:
     own mapping the header encode failed (-EIO).
   - Frames arrive through the free list (one-way 0x5000 message); headers
     are on it by the ENCODE acknowledgement.
+- **Encoder fixes (r53, 0374-0377, 2026-12-06).**
+  - The header mode defaulted to separate. GStreamer's v4l2h264enc never
+    sets it and matches each CAPTURE buffer to one frame by timestamp, so
+    the header took frame 0's slot and the IDR frame was dropped ("Encoder
+    is producing too many buffers"): 270 of 300 frames, starting at
+    1.000 s. 0374 defaults to joined, as venus, coda and amphion do. The
+    separate mode itself was right (a header-only buffer with frame 0's
+    timestamp, then all 300 frames with theirs); GStreamer still loses
+    frame 0 when a pipeline asks for separate explicitly.
+  - CAPTURE buffers kept the 160x128 default's 20480 bytes unless the
+    client set a size, and v4l2-ctl sets only the pixel format. The
+    firmware squeezes frames to fit and returns the ones it cannot fit
+    empty (header-only when joined): 22 in 60 at 2048x1536. 0375 keeps them
+    at least a byte a pixel of the OUTPUT frame. The v4l2-ctl loop that
+    stopped after 38 frames was also reading a test file padded for the old
+    plane sizes, so it hit a short read after 61 frames and sent STOP.
+  - The default frame rate was stored upside down (1001/30000 fps, so 0);
+    0376 makes it 29.97.
+  - USERPTR failed v4l2-compliance: vb2-dma-contig takes only cache-aligned
+    user memory, and the test's buffers start 8 bytes before a page end.
+    0377 leaves USERPTR off on the VCP, as the decoder does.
+    `v4l2-compliance -s` passes 54/54.
 - **Series: `linux-mt6858` r35, 0333 (microSD card detect).** GPIO9 reads 1
   with a card in and 0 with the slot empty (read through the GPIO chardev
   with mtk-msdc unbound, 2026-12-03), as the stock DT has it
@@ -799,6 +821,26 @@ differently:
   stateful client, one access unit per buffer, raw CAPTURE dump), `clip.h264`
   (640x480, 30 frames, High with B-frames), `ref.nv12` (ffmpeg) and
   `cmp.py` (MM21 detile + per-frame max error).
+- **Decoder for Android (r55, 0379-0381, 2026-12-07).**
+  - S_FMT on OUTPUT took sizeimage 0 as given (it skips TRY_FMT's check),
+    and the next REQBUFS hit `WARN(!plane_sizes)` in `vb2_core_reqbufs`.
+    0379 sizes a coded format's buffer at a raw 4:2:0 frame, at least 1 MiB.
+  - INIT carries no codec. The firmware asks with CHECK_CODEC_ID (0xc008),
+    codec by codec, with the secure flag in the status, and takes the first
+    yes; it asked 1, 2, 6, 13, 3 for a VP9 stream. The backend said yes to
+    everything, so every stream decoded as H.264. 0380 answers by the OUTPUT
+    format (stock `enum mtk_codec_type`: H.264 1, HEVC 2).
+  - QUERY_CAP (ids 0 and 1) lists frame formats M21S, MTSR and MTST (8-bit,
+    10-bit raster and tiled, one plane) and coded H264, HEVC, HEIF and VP90.
+    Frame sizes: H.264 16-2560 x 16-1440 (steps 16/32), HEVC and VP9 16-2560
+    x 16-1440 (64/64). 0381 offers what the firmware lists and the backend
+    can name: H.264 and HEVC.
+  - VP9 stays off: it is listed, but the firmware never asks for its codec
+    number and flags every VP9 frame NOT_SUPPORTED (0x4); ids 5, 6 and 13
+    made no difference. Next: find VP9 in the VCP image's vdec codec table.
+  - Checked: H.264 (640x480, 1080p) and HEVC (640x480 coded 640x512,
+    720x1280) decode bit-exact against ffmpeg through FFmpeg's v4l2m2m and
+    the MM21 copy; 720x1280 at about 300 fps; the encoder still encodes.
 - Stock vendor modules matching the firmware are in
   `~/q25-build/jolla/ref/6.12.38-4k/` (`mtk-vcodec-dec.ko`, `vcp.ko`, ...):
   check struct layouts and IPI numbers against them, not only the GPL source.

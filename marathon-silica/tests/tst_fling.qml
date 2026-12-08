@@ -3,6 +3,7 @@ import QtTest
 import Sailfish.Silica 1.0
 import Marathon.Silica 1.0
 import "../Marathon/Silica/Fling.js" as Fling
+import "../Marathon/Silica/Velocity.js" as Velocity
 
 TestCase {
     id: testCase
@@ -12,6 +13,12 @@ TestCase {
     visible: true
     width: 540
     height: 960
+
+    readonly property var wallClock: Velocity.now
+
+    function cleanup() {
+        Velocity.now = wallClock;
+    }
 
     Component {
         id: flickable
@@ -43,7 +50,6 @@ TestCase {
         SilicaListView {
             property bool rowHighlighted: false
             property bool rowClicked: false
-            readonly property Item row: itemAtIndex(7)
 
             width: 540
             height: 960
@@ -199,12 +205,12 @@ TestCase {
         verify(speed > 1250 * 0.85 && speed < 1250 * 1.25, "left at " + speed + " px/s");
     }
 
-    // A press that stops a moving view only stops it, even as the fling ends.
+    // A press that stops a moving view only stops it. Flickable filters a
+    // press while it moves (Qt 6.8 and later); FlingStopper's own part is the
+    // moment after the fling ends, tested below.
     function test_aPressThatStopsAFlingDoesNotClick() {
         const v = createTemporaryObject(pressList, testCase);
         v.flick(0, -600);
-        tryVerify(() => v.moving);
-        wait(150);
         verify(v.moving);
         touchEvent(v).press(0, v, 270, 480).commit();
         wait(50);
@@ -455,20 +461,30 @@ TestCase {
         const v = createTemporaryObject(list, testCase, {
             model: 2000
         });
-        // How fast the content goes over the 50 ms after the lift.
+        // The tracker's clock moves only with the finger, so a loaded
+        // machine's timers change neither a fling's speed nor its catch.
+        let ms = 0;
+        Velocity.now = () => ms;
+        // The speed a fling leaves at, on its first frame.
+        let left = 0;
+        v.contentYChanged.connect(() => {
+            if (v.flicking && !left)
+                left = v.verticalVelocity;
+        });
+        // 20 px every 2.5 ms is 8000 px/s.
         function swipe() {
             touchEvent(v).press(0, v, 270, 900).commit();
             for (let y = 880; y >= 600; y -= 20) {
                 wait(16);
+                ms += 2.5;
                 touchEvent(v).move(0, v, 270, y).commit();
             }
+            left = 0;
             touchEvent(v).release(0, v, 270, 600).commit();
-            const y0 = v.contentY;
-            wait(50);
-            return (v.contentY - y0) / 0.05;
+            tryVerify(() => left > 0);
+            return left;
         }
         const first = swipe();
-        wait(50);
         const second = swipe();
         verify(second > first * 1.5, "second fling " + second + " after " + first);
     }

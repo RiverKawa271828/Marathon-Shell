@@ -28,6 +28,7 @@ COMMON = ["scripts/build-image.sh", LIB + "setup-trees.sh", LIB + "check-host.sh
 GROUPS = {
     "wpewebkit": (["wpewebkit"], AP, [], True),
     "qt6-qtbase": (["qt6-qtbase"], AP, [], True),
+    "qt6-qtdeclarative": (["qt6-qtdeclarative"], AP, [], True),
     "keel-silica": (["keel-silica"], [LIB + "build-keel-silica-apk.sh", LIB + "require-clean.sh",
                                       "keel-silica"], [], False),
     "libcamera": (["libcamera"], AP, [], False),

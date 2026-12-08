@@ -44,8 +44,10 @@ TestCase {
         pad.pin = "";
         pad.error = "";
         win.requestActivate();
-        tryVerify(() => win.active);
-        tryCompare(pad, "lift", 1);
+        // active is also true while a transient parent has focus.
+        tryVerify(() => win.activeFocusItem !== null);
+        // compare() is fuzzy, but the pad takes keys only once lift is exactly 1.
+        tryVerify(() => pad.lift === 1);
         pad.forceActiveFocus();
     }
 

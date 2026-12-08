@@ -327,8 +327,10 @@ Rectangle {
                 }
             }
         }
+        // The words shown stay until the new ones come, so the bar never blinks empty.
         Dictionary.suggest(keyboard.currentWord, keyboard.tapsText(), keyboard.lastWord());
-        keyboard.currentPredictions = Dictionary.suggestedFor === keyboard.currentWord ? Dictionary.suggestions : [];
+        if (Dictionary.suggestedFor === keyboard.currentWord && Dictionary.suggestions.length > 0)
+            keyboard.currentPredictions = Dictionary.suggestions;
     }
 
     function updateCurrentWord() {
@@ -427,7 +429,7 @@ Rectangle {
 
     Connections {
         function onSuggestionsChanged() {
-            if (inputContextInstance.shouldShowPredictions && keyboard.currentWord !== "" && keyboard.currentWord === Dictionary.suggestedFor)
+            if (inputContextInstance.shouldShowPredictions && keyboard.currentWord !== "" && keyboard.currentWord === Dictionary.suggestedFor && Dictionary.suggestions.length > 0)
                 keyboard.currentPredictions = Dictionary.suggestions;
         }
 
@@ -456,6 +458,9 @@ Rectangle {
                 // The first word is what a space will leave: lit while it corrects.
                 correcting: keyboard.currentWord !== "" && Dictionary.suggestedFor === keyboard.currentWord && Dictionary.correction !== keyboard.currentWord
                 predictions: keyboard.currentPredictions
+                onDismissRequested: {
+                    keyboard.dismissRequested();
+                }
                 onPredictionSelected: function (word) {
                     keyboard.acceptPrediction(word);
                 }
@@ -511,9 +516,6 @@ Rectangle {
                 onLayoutSwitchClicked: function (layout) {
                     keyboard.currentLayout = layout;
                 }
-                onDismissClicked: {
-                    keyboard.dismissRequested();
-                }
                 onLanguageSwitchClicked: {
                     keyboard.showLanguageSelector = true;
                 }
@@ -539,9 +541,6 @@ Rectangle {
                 }
                 onLayoutSwitchClicked: function (layout) {
                     keyboard.currentLayout = layout;
-                }
-                onDismissClicked: {
-                    keyboard.dismissRequested();
                 }
             }
 
@@ -711,9 +710,6 @@ Rectangle {
                 onLayoutSwitchClicked: function (layout) {
                     keyboard.currentLayout = layout;
                 }
-                onDismissClicked: {
-                    keyboard.dismissRequested();
-                }
                 onCursorKeyClicked: function (key) {
                     inputContextInstance.sendCursorKey(key);
                 }
@@ -744,9 +740,6 @@ Rectangle {
                 }
                 onLayoutSwitchClicked: function (layout) {
                     keyboard.currentLayout = layout;
-                }
-                onDismissClicked: {
-                    keyboard.dismissRequested();
                 }
                 onLanguageSwitchClicked: {
                     keyboard.showLanguageSelector = !keyboard.showLanguageSelector;
