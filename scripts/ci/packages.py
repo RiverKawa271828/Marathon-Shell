@@ -65,11 +65,11 @@ DEVICE_GROUPS = {
     },
     "meizu-meizu20": {
         "linux-meizu-meizu20": (["linux-meizu-meizu20"], AP, [], True),
-        # The Meizu 20's forks and its GPU stack (Marathon's mesa, not
-        # the distro's - mixing is the black-EGL failure mode).
+        # The Meizu 20's forks (mesa is Alpine's stock on this freedreno
+        # device; the fork's panfrost patch is Q25-only).
         "meizu-forks": ([
             "modemmanager-meizu20", "iio-sensor-proxy-meizu20", "hexagonrpcd-meizu20",
-            "tqftpserv-meizu20", "firmware-meizu-meizu20", "mesa",
+            "tqftpserv-meizu20", "firmware-meizu-meizu20",
         ], AP, [], True),
         "meizu-small": ([
             "marathon-base-config", "marathon-plymouth-theme", "marathon-keyboard-words",

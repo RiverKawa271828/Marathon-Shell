@@ -178,7 +178,7 @@ jobs:
               # and an ESP image rides beside it (flash to recovery_a).
               out="$RUNNER_TEMP/mb/meizu20"; root_ext=".root.ext4"
               gate_pkgs=(linux-meizu-meizu20 libcamera marathon-shell pacific shipwright-reef keel-silica
-                device-meizu-meizu20-marathon device-meizu-meizu20 firmware-meizu-meizu20 mesa
+                device-meizu-meizu20-marathon device-meizu-meizu20 firmware-meizu-meizu20
                 modemmanager-meizu20 iio-sensor-proxy-meizu20 hexagonrpcd-meizu20 tqftpserv-meizu20
                 deckard marathon-base-config postmarketos-ui-marathon)
               ;;

@@ -22,9 +22,12 @@
 #   iio-sensor-proxy-meizu20 SSC stability + rotation-vote patches
 #   hexagonrpcd-meizu20      audiopd/SSC static-PD patches
 #   tqftpserv-meizu20        serves the modem mcfg tree over qrtr-TFTP
+# mesa is Alpine's stock (no fork): this is a freedreno/Adreno device and
+# the fork's only functional patch is panfrost/Q25-specific (jolla posture;
+# the fork stays in the tree for the Q25 and the MP01).
 pkgname=device-meizu-meizu20-marathon
 pkgver=1.0.0
-pkgrel=2
+pkgrel=3
 pkgdesc="Meizu 20 Marathon session, UI profile and hardware services"
 url="https://github.com/RiverKawa271828/Marathon-Shell"
 arch="aarch64"
@@ -36,7 +39,6 @@ depends="
 	marathon-shell
 	greetd
 	firmware-meizu-meizu20
-	mesa
 	modemmanager-meizu20
 	iio-sensor-proxy-meizu20
 	hexagonrpcd-meizu20

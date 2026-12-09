@@ -3,6 +3,9 @@
 # KMS handle is asked for, which on the Zinwa Q25's mediatek-drm (32-bit
 # DMA, no IOMMU) bounced every client buffer through swiotlb. pkgrel stays
 # above Alpine's builds of 26.2.8 so apk takes this one.
+# Meizu 20 note (2026-12-09): the fork's only functional patch is
+# panfrost/Q25-specific, so that image consumes Alpine's stock mesa
+# directly (the jolla posture) — no fork, no version race.
 # rust in makedepends is unconditional: mesa 26.x runs meson
 # add_languages('rust') before the rusticl branch, and rust-bindgen is
 # wanted by the same configure step. clang-dev is needed too: the clc
@@ -13,13 +16,7 @@
 # Contributor: David Heidelberg <david@ixit.cz>
 maintainer="Patrick Quinn <patrick@jquinn.com>"
 pkgname=mesa
-# Version pin: 99999-prefixed pkgver (the repo's libcamera pattern) keeps
-# this patched mesa permanently above Alpine edge's real 26.x. Without it
-# apk installs the distro's mesa whenever Alpine bumps (mixing = the
-# black-EGL failure mode; 26.3.1-r0 won over 26.2.8-r100 in the r2 bake,
-# 2026-12-09 run 48190553922). The real upstream version stays in _pkgver.
-_pkgver=26.2.8
-pkgver=99999$_pkgver
+pkgver=26.2.8
 pkgrel=100
 pkgdesc="Mesa DRI OpenGL library"
 url="https://www.mesa3d.org"
@@ -90,7 +87,7 @@ _quote_version="1.0.33"
 _syn_version="2.0.68"
 _unicode_ident_version="1.0.12"
 _rustc_hash_version="2.1.1"
-source="https://mesa.freedesktop.org/archive/mesa-${_pkgver/_/-}.tar.xz
+source="https://mesa.freedesktop.org/archive/mesa-${pkgver/_/-}.tar.xz
 	paste-$_paste_version.tar.gz::https://static.crates.io/crates/paste/paste-$_paste_version.crate
 	proc-macro2-$_proc_macro2_version.tar.gz::https://static.crates.io/crates/proc-macro2/proc-macro2-$_proc_macro2_version.crate
 	quote-$_quote_version.tar.gz::https://static.crates.io/crates/quote/quote-$_quote_version.crate
@@ -101,7 +98,7 @@ source="https://mesa.freedesktop.org/archive/mesa-${_pkgver/_/-}.tar.xz
 	riscv64-tls.patch
 	0001-panfrost-Import-into-the-KMS-device-only-when-a-KMS-.patch
 	"
-builddir="$srcdir/mesa-${_pkgver/_/-}"
+builddir="$srcdir/mesa-${pkgver/_/-}"
 options="!check" # TODO
 
 _dri_driverdir=/usr/lib/dri
