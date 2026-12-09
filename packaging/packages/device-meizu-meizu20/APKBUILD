@@ -15,9 +15,14 @@
 # The kernel's built-in CONFIG_CMDLINE (root=/dev/sda22, baked into
 # linux-meizu-meizu20) serves only the no-options "rescue" boot.conf
 # entry; the main entry mounts root by UUID from boot.conf.
+# systemd-boot is NOT the boot manager here (Mu is) — it is carried like
+# every other whole-root device (jolla/q25/mp01) because the carrier
+# mkosi.finalize path synthesizes sd-boot loader entries and boot-deploy's
+# hook needs the EFI apps present (r1: without it the r3 bake died with an
+# empty /usr/lib/systemd/boot/efi glob, 2026-12-09 run 48194485024).
 pkgname=device-meizu-meizu20
 pkgver=1
-pkgrel=0
+pkgrel=1
 pkgdesc="Meizu 20 (meizu_20_CN, SM8550 / kalama)"
 url="https://github.com/RiverKawa271828/Marathon-Shell"
 license="MIT"
@@ -26,6 +31,7 @@ options="!check !archcheck"
 depends="
 	linux-meizu-meizu20
 	postmarketos-base
+	systemd-boot
 	"
 makedepends="devicepkg-dev"
 source="
