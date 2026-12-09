@@ -17,15 +17,30 @@
 # kmod merges modprobe.d directories in /etc > /run > /usr/lib order
 # and deduplicates by basename, so an /etc file with the same name
 # shadows the package-owned one wholesale (verified live with
-# `modprobe -c`: every blacklist line from no-firmware.conf vanishes,
-# unrelated blacklists stay). Shadowing instead of deleting keeps apk's
-# file audit clean and survives mkinitfs reinstalls. nura posture = the
-# file does not exist on the rootfs at all, so ALL of its entries
-# (ath11k, btusb, ipa, venus_core, qcom_q6v5_pas) are equally
-# un-blacklisted here; on SM8550 those modules load only when their
-# hardware asks.
+# `modprobe -c`). Shadowing instead of deleting keeps apk's file audit
+# clean and survives mkinitfs reinstalls.
+#
+# The shadow stays NARROW: it re-lists every original entry EXCEPT
+# qcom_q6v5_pas. An earlier r8 variant shipped an empty shadow, which
+# also freed ipa/venus_core/btusb at coldplug timing - a boot that had
+# never been exercised on this image, and which wedged the userspace
+# boot transaction (2026-12-10, recovered via initramfs). ipa/venus
+# unblacklisting belongs to whoever verifies it on-device, not to this
+# package. PAS-only keeps the proven-bootable image byte-identical in
+# behavior except for the one module whose early load is nura's daily
+# posture.
 if [ -d /etc/modprobe.d ]; then
-	: > /etc/modprobe.d/no-firmware.conf
+	cat > /etc/modprobe.d/no-firmware.conf << 'SHADOW'
+# device-meizu-meizu20-marathon: shadow of mkinitfs's no-firmware.conf
+# with the qcom_q6v5_pas entry dropped (see the overlay post-install).
+# Everything else stays exactly as mkinitfs shipped it.
+blacklist ath11k
+blacklist btintel
+blacklist btqca
+blacklist btusb
+blacklist ipa
+blacklist venus_core
+SHADOW
 	chmod 644 /etc/modprobe.d/no-firmware.conf
 fi
 # Reload the units/rules this overlay lays down. Best-effort: the image
