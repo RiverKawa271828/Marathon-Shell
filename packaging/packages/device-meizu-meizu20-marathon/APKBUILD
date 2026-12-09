@@ -30,7 +30,7 @@
 # the fork stays in the tree for the Q25 and the MP01).
 pkgname=device-meizu-meizu20-marathon
 pkgver=1.0.0
-pkgrel=5
+pkgrel=6
 pkgdesc="Meizu 20 Marathon session, UI profile and hardware services"
 url="https://github.com/RiverKawa271828/Marathon-Shell"
 arch="aarch64"
@@ -81,6 +81,7 @@ source="device-profile.conf meizu20-shell-session meizu20-eglfs-kms.json
  MEIZU20.conf HiFi.conf MEIZU20-tplg.bin
  meizu-sndcard-bind.sh meizu-sndcard-bind.service meizu-audio-route.sh meizu-audio-route.service
  73-meizu20-dma-heap.rules meizu20-dma-heap.conf 60-meizu20-uinput.rules meizu20-uinput.conf
+ meizu20-remoteproc.conf
  nm-initrd-generator.sh
  cell-keeper.sh cell-keeper.service cell-mm-rescue.sh cell-mm-rescue.service
  cell-switch.sh mm-dial.sh mm-dial.service 10-unlimited-retry.conf
@@ -204,6 +205,10 @@ package() {
 	# for libcamera's allocator, the NM initrd-generator shadow.
 	install -Dm644 "$srcdir/60-meizu20-uinput.rules" "$pkgdir/usr/lib/udev/rules.d/60-meizu20-uinput.rules"
 	install -Dm644 "$srcdir/meizu20-uinput.conf" "$pkgdir/usr/lib/modules-load.d/meizu20-uinput.conf"
+	# PAS remoteproc early load: mkinitfs 3.12.9's no-firmware.conf
+	# blacklists qcom_q6v5_pas in the rootfs, so alias-based autoload
+	# (udev coldplug) silently skips it and the ADSP never starts.
+	install -Dm644 "$srcdir/meizu20-remoteproc.conf" "$pkgdir/usr/lib/modules-load.d/meizu20-remoteproc.conf"
 	install -Dm644 "$srcdir/73-meizu20-dma-heap.rules" "$pkgdir/usr/lib/udev/rules.d/73-meizu20-dma-heap.rules"
 	install -Dm644 "$srcdir/meizu20-dma-heap.conf" "$pkgdir/usr/lib/modules-load.d/meizu20-dma-heap.conf"
 	install -Dm755 "$srcdir/nm-initrd-generator.sh" \
@@ -270,7 +275,7 @@ package() {
 
 sha512sums="
 b233a4e6cb1e4e5afb30192d0dadafd4eb4a2db97c07a50021b0108299a1e39e73d75637a39c965da4ef13c053db17345a0fe4d11154774c75e9dbf36da11820  device-profile.conf
-0bcb0effdd9d96a73a9cea0e2486227812d4b12778e140aa3ce54aef2a77c425f4b525fbd345c6b508c52dca39d7b601c8a64e0617764afaf6339c4930e0fc93  meizu20-shell-session
+bf22ddc5097da24a0332e78ad45a8a82d2967e419815c19022270335bc75930f02e129e0987a01080e425e35fcf1eddaef1d0f86abcb6a03abf1cde295a39758  meizu20-shell-session
 aa42f11814a3110af42e535c8f32c0f972a7a8b166e27f6a817332c4273bfcee6ea755eb0e5156833bec535b280f88902b7b19e3b8d19d214ca72b1b23ab9d47  meizu20-eglfs-kms.json
 27a65df3d34733fd82a5459c9bd44358d9c4bb8c0a0d9e431b84b791db29cc0ec5761e6e86d9d74cc428301224c156bd094b1532c055ff48cf4291d93e841ebe  greetd-meizu20.toml
 eb67142506ac19a38f6578fbda84126fe4d0bacf9df3c796f9d5cccf44eee4d6e936c8ec6333cded2e52ac27ee9cd1bce2daea19a9e0394a42790597d4b85255  50-meizu20-session.conf
@@ -314,6 +319,7 @@ fef61344781e2847dc390a180683ea2cfaa22ed6668ded78f2db5f5878903f26e892fd30e8c2d6cc
 82c4ece11598800068fe902cfd04bd9ab7c5ea9146a623fc0fe7bfd914e47c8ff15a026302d34e8d6976b952d732c7d6cac242a82597e624bca9e007291ff6ea  meizu20-dma-heap.conf
 aa684e2cb113d7abe78b45935d52b9bf38b0660198ae43be3ad4d7176f4ad7eaa9ad974a574bb2afa99a34560774cf1646d38ac08242cca00a6ee0612dfd5304  60-meizu20-uinput.rules
 210e6694e0373e5d4f3615fa667e4f884dd48a9a375962fb30071f13d5190375f6ea5b2b7b2e593d7fa58a4f56855e0a9d2d1813c3e943bc9df48c89fab5bb2f  meizu20-uinput.conf
+5603660f3961398095aecbecd7882c58e926be64faa1260ec62ee86b2cd5ad7895a514428fc50528a8cf6609cf24bd97665aaa46f97a2fef0ba7f385d3921e0e  meizu20-remoteproc.conf
 6c99adc35a7c5d96808ce2f4344550023c43030efb7485f0b06737fceb42247aa4d004d1fd5c4843a53ad19d69ca410502f709f930c2cb9bf1cf06b20e0416df  nm-initrd-generator.sh
 db01bd2824ccd259a0f5abf3c6476c20e702d20e2d726e64dd4138e97801567ae8dfbd3eaec791565ce140097083c0fc35bdce6a05301dcca6d46c8acd55a990  cell-keeper.sh
 ce94bef84bd129f01227649d42cf5553f46beb2aabc036adfad85e56c92d4b6b4a410c02fd374a0db3386bb3dbefce1c1de810717312ad87767a8f11d1055211  cell-keeper.service

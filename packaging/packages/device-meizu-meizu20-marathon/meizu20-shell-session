@@ -14,6 +14,11 @@ set -eu
 if [ -e /dev/dri/card0 ] && [ ! -e /etc/marathon/meizu20-nokms ]; then
     export QT_QPA_EGLFS_KMS_CONFIG=/usr/share/marathon/meizu20-eglfs-kms.json
     export QT_QPA_PLATFORM=eglfs
+    # Without the pin Qt auto-detects the device integration, and under
+    # greetd's environment it lands on the X11 one whose "Could not open
+    # display" kills the session (first Marathon flash 2026-12-09; every
+    # other device session script in the repo pins this too).
+    export QT_QPA_EGLFS_INTEGRATION=eglfs_kms
 else
     echo "meizu20-session: no /dev/dri/card0 (or meizu20-nokms set); linuxfb fallback" >&2
     export QT_QPA_PLATFORM=linuxfb
