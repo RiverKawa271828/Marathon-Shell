@@ -624,3 +624,52 @@ the `scripts/` edit busts the marathon-shell group's cache key (that
 group rebuilds, ~40 min, on the next dispatch).
 
 Commits this round: fstab fix, sensor-stack fix, this handoff section.
+
+### Problem 2 resolution (2026-12-09, journal evidence via nura)
+
+The screen stall ("stuck at hexagonrpcd") was `meizu-sensorspd`
+crash-looping every 3 s on the missing `/dev/fastrpc-adsp` — a symptom,
+not a cause. The journal gave two independent root causes, both on the
+Marathon side:
+
+1. **systemd ordering cycle → multi-user.target never completed.**
+   `marathon-shell-oom.service` (WantedBy=multi-user, After+Wants=
+   greetd) × `meizu-touch.service` (After=multi-user.target, Before=
+   greetd.service, the nura-designed barrier shape) = cycle:
+   multi-user → oom → greetd → touch → multi-user. The journal showed
+   "Unable to break cycle starting with multi-user.target/start" 12+
+   times and `Reached target Multi-User System` **zero** times — every
+   job in the loop (greetd, touch, oom) was dropped, so graphics never
+   started and devshell (After=multi-user) never listened on :23.
+   Fix: the oom sidecar is a 5 s poller and needs no ordering — both
+   edges removed from `marathon-shell-oom.service` (the unit's own
+   comment said "not strict"; the cycle is the reason why).
+
+2. **of-modalias platform modules never modprobed → ADSP never up.**
+   Journal: zero remoteproc/pas/fastrpc kernel lines (ath12k, PCI, did
+   load — 8 min in, on the wedged timeline). The image is healthy
+   statically: `modules.alias` has the sm8550-adsp-pas entries,
+   `modules.dep`/`fastrpc.ko` (drivers/misc) present, ADSP firmware
+   complete, modprobe.d blacklists are the r69 shape (i2c_qcom_geni +
+   qcom_hv_haptics only, pas NOT blacklisted). nura manually
+   `modprobe`d qcom_q6v5_pas in the debug shell: ADSP up in 0.5 s,
+   `/dev/fastrpc-adsp` created — kernel/DT/firmware/modules all fine.
+   nura's own boots load PAS through udev coldplug before any service
+   (r69 note); ours does not, and the difference is runtime userspace.
+   Ruled out statically: blacklists, alias/dep indexes, module
+   presence. Remaining suspects for the live round: udev-trigger/kmod
+   behaviour in the mkosi image (compare `udevadm monitor` + `lsmod`
+   against nura's line). The oom fix above is what makes the system
+   bootable for that comparison (devshell opens at multi-user).
+
+3. **curl was missing** — `meizu-gnss-xtra.service`'s ExecStart shells
+   out to `curl` and failed every 30 s. Fix: `curl` added to the
+   overlay depends (pkgrel 5).
+
+Also noted (non-fatal, same early-firmware-request family nura knows):
+`msm_dpu: a740_sqe.fw failed -2`.
+
+Next image dispatch: cycle fix + sensor enablement + curl ride
+together. Expected residual on first boot of the new image: sensorspd
+still loops and the accel barrier eats its 300 s timeout until the
+ADSP autoload question closes; devshell/graphic session should be up.
