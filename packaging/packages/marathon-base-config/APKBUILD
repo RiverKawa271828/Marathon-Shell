@@ -2,7 +2,7 @@
 # Maintainer: Patrick Quinn <patrick@jquinn.com>
 pkgname=marathon-base-config
 pkgver=1.0.0
-pkgrel=72
+pkgrel=73
 pkgdesc="Marathon OS base system configuration and tuning"
 url="https://github.com/patrickjquinn/Marathon-Shell"
 arch="all"
@@ -28,6 +28,10 @@ depends="
 	wireplumber
 	modemmanager
 	networkmanager
+	networkmanager-wifi
+	wireless-regdb
+	wpa_supplicant
+	wpa_supplicant-systemd
 	mobile-broadband-provider-info
 	e2fsprogs
 	f2fs-tools
@@ -52,6 +56,15 @@ depends="
 # the same NotoColorEmoji.ttf, for Android apps (deckard-fonts-sync).
 # gpg: systemd-pull runs it to check an OTA feed's SHA256SUMS.gpg against
 # /usr/lib/systemd/import-pubring.pgp; without it every update is refused.
+# networkmanager-wifi + wireless-regdb: the Wi-Fi device plugin is a NM
+# split package whose install_if only fires when wireless-regdb is also
+# installed; depending on both explicitly keeps the plugin from silently
+# disappearing in a future package reflow. wpa_supplicant (+ -systemd)
+# provides the nm-wifi-backend virtual NM needs: without any supplicant
+# NM logs "Failed to D-Bus activate wpa_supplicant service" every 10s and
+# the radio stays unusable in the UI (first Marathon flash 2026-12-09;
+# jolla's image carries the same gap). NM activates it over D-Bus on
+# demand - no preset enable needed, verified live on the Meizu 20.
 # Comments must live outside the depends="..."
 # string -- abuild splits the whole quoted block on whitespace and
 # turns `# callaudiod handles modem-to-codec` into separate fake
