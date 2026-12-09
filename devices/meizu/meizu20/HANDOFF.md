@@ -715,3 +715,44 @@ one more boot blocker:
 Next image dispatch (cd10d71ca or later) carries every fix; expected
 first-boot residual is only the accel barrier's 300 s wait (proxy unit
 rides with the image) and the DSI early-firmware-request noise.
+
+### Session outcome + deferred items (owner direction, 2026-12-09 evening)
+
+**Owner direction: development is Marathon-side from here; nura's side
+is not being pushed further — pull reference material from nura's trees
+instead (pmaports `meizu20` branch, linux-mobile-ports `meizu20-t4b`,
+nura-meizu-m2381). The desktop boot path is the priority; peripheral
+porting polish comes later.** Dispatched run 48306465516 (b4f36f04e)
+carries every boot fix; on completion, flash its esp.img + root.ext4 and
+the cold boot should reach the desktop cleanly (no debug shell — the
+image's ESP carries no pmos.debug-shell, no live-patch dependency).
+
+Live-proven on the flashed rootfs before the dispatch: accel + proximity
+registers came up after tagging fastrpc devices `ssc-accel ssc-proximity`
+(90-meizu20-fastrpc-sensor-types.rules, from nura main's
+postmarketos-base-ui, absent from the duranium base-ui snapshot).
+
+Deferred (verified root causes, fixes NOT yet built — reference this
+when picked up):
+- **WiFi**: the image ships NetworkManager without any supplicant — NM
+  logs "Failed to D-Bus activate wpa_supplicant service" every 10 s and
+  the radio, which scans fine (`iw scan` = 47 SSIDs), stays unusable in
+  the UI. This is an UPSTREAM marathon-image gap (the bake log shows NM
+  warning about it), not meizu-specific. Fix posture: add
+  `wpa_supplicant` to marathon-base-config depends (its preset already
+  disables iwd "wpa_supplicant stays enabled"). Live workaround used
+  during the session: none — deferred per owner.
+- **Torch**: the shell's `find_led` (crates/marathon-shell-native/src/
+  flashlight.rs) matches names containing "flash" and picks the first
+  sorted match — `white:flash`, which on this device is the pm8550
+  PHYSICALLY DEAD channel (the lamps are fed by the SY7808 boost, see
+  nura's meizu-torch-mirror.sh notes). Real LEDs = `white:flash_1/_2`,
+  brightness 17 = 300 mA stock clamp; live-tested writing them directly:
+  torch lights. Fix = port nura's torch-mirror poll service (sans the
+  ringlight-boot interlock, which is nura-boot-animation-specific) into
+  the overlay.
+- **NCM/debug channel during a live session**: marathon-usb-mode hands
+  the gadget to MTP once the session starts — the devshell/NCM channel
+  exists only pre-session (or in the initramfs). WiFi (once supplicant
+  lands) restores an in-session path; sshd is enabled from Marathon's
+  developer settings (owner set password, login = `user@172.16.42.1`).
