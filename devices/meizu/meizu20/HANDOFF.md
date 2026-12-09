@@ -673,7 +673,13 @@ Also noted (non-fatal, same early-firmware-request family nura knows):
 ### remaining defects root-caused and fixed live + in repo
 
 With the cycle fix live-patched into the flashed rootfs (the esp-debug
-ESP + initramfs telnet flow; see temp/device-debug/ for the tooling),
+ESP + initramfs telnet flow: flash an ESP whose boot.conf main-entry
+cmdline carries `pmos.debug-shell`, telnet 172.16.42.1:23 in the
+initramfs, `mount /dev/sda22 /sysroot`, patch, `umount`, then
+`pmos_continue_boot` — a ~30-line python telnet driver against the
+mkinitfs debug shell does all of it; beware two telnetd quirks: a
+closed socket kills the shell and any un-executed pasted input, and
+session slots accumulate until reboot),
 the phone reached **multi-user → devshell → greetd → desktop** in one
 session. The journal + live probes closed the ADSP question and found
 one more boot blocker:
