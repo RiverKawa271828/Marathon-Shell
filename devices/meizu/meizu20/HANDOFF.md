@@ -732,6 +732,15 @@ registers came up after tagging fastrpc devices `ssc-accel ssc-proximity`
 (90-meizu20-fastrpc-sensor-types.rules, from nura main's
 postmarketos-base-ui, absent from the duranium base-ui snapshot).
 
+**Next session agenda (owner-set): #1 WiFi adaptation.** The root cause
+and fix posture are documented below (NM without supplicant = upstream
+gap; `wpa_supplicant` into marathon-base-config depends). Beyond the
+one-line depends fix, verify on device: NM manages wlp1s0, scan/connect
+from the shell UI, and the WoWLAN posture (nura r55-r57: s2idle sleep
+survives association only with `meizu-wowlan.service` enabled — it is
+in the overlay preset already). Then torch mirror, then the rest of the
+deferred list.
+
 Deferred (verified root causes, fixes NOT yet built — reference this
 when picked up):
 - **WiFi**: the image ships NetworkManager without any supplicant — NM
