@@ -567,3 +567,60 @@ reef, deckard, qt6-qtbase 6.12.1, qt6-qtdeclarative, keel-silica,
 libcamera, modemmanager, wpewebkit-era stack — the ci-packages store
 grew 7 → 18 assets, so next session's re-dispatch (after the one-line
 action fix) only rebuilds the three meizu groups plus the image job.
+
+## First flash (2026-12-09, round 23) — image meizu20-duranium-20261209-f043aec
+
+Run 48203286174 (f043aecd7) was fully green (19 jobs, release gate all
+PASS). The owner flashed `esp.img` → recovery_a + `root.ext4` →
+userdata (boot_b/Mu untouched). The first boot stopped in the pmOS
+initramfs **debug shell** — reachable on USB NCM as telnet
+`172.16.42.1:23` (dropbear not running there; :22 refused; the serial
+bridge on that port is slow, ~1 KB/s — keep probes small). Fixes from
+that boot, committed this round:
+
+1. **fstab / mkinitfs 3.x empty-fstab guard (root cause of the debug
+   shell).** The mkosi rootfs ships `/etc/fstab` as template comments
+   only; mkinitfs 3.12.9 mounts root, reads fstab, and on "no
+   non-comment content" assumes an old-style separate-/boot install:
+   30 s polling for a `pmOS_boot`-labeled partition (the black-screen
+   window), then `fail_halt_boot()` → debug shell, forever. This
+   layout has no boot partition, so it fired on every boot. Fix:
+   `build-meizu20-image.sh` writes the root line into `ROOT_RAW` via
+   debugfs before finalization — **rm + write** (debugfs write refuses
+   to replace an existing file, tested e2fsprogs 1.47) — and gates on
+   a cat-back grep of the content; the post-move `e2fsck -fn` covers
+   fs integrity. The same line is needed by any mkosi + mkinitfs 3.x
+   single-partition image on a Mu/ESP no-boot-partition chain.
+   Live-verified on device by nura (fstab written from the initramfs
+   shell, boot advanced to systemd); that device-side write regresses
+   on reflash, hence the build-side fix.
+2. **Sensor stack never started.** The image had the
+   iio-sensor-proxy daemon but NOT its unit (fork's `-systemd` split)
+   or sensor udev tags (`-udev` split) — violating the fork's own r15
+   deploy rule "main+systemd+udev always together". The unit carries
+   no `[Install]` section and upstream ships no D-Bus activation file
+   either (verified against `data/meson.build` 3.9): static
+   enablement IS the activation path. Without the unit,
+   sensors-ready's `systemctl restart iio-sensor-proxy` no-ops, the
+   accel barrier eats its 300 s timeout before every greetd start.
+   Fix: overlay `depends` on the two subpackages and links the unit
+   into `multi-user.target.wants` directly (pkgrel 4).
+
+**Still open — problem 2 of the first boot:** with the initramfs past,
+multi-user never completes (devshell After=multi-user never listens on
+:23; screen stalls around hexagonrpcd; greetd/graphics never appear;
+ping fine). nura's static audit of the image cleared firmware,
+unit shapes, users, udev rules, journald console forwarding and
+default.target; the wedge is runtime. Evidence route: the image
+journal is persistent (`/var/log/journal`); boot with `pmos.debug-shell`
+appended to the ESP boot.conf cmdline, then from the initramfs shell
+`mount /dev/sda22 /sysroot && journalctl -D /sysroot/var/log/journal
+-b -1 --no-pager | tail -100`. Prime suspect (nura's): the cam-rpmh-hang
+family — early udev coldplug of the camera chain wedges RPMH/icc and
+freezes UFS, leaving an unkillable D-state oneshot (grow-rootfs,
+dsp-mount) in the multi-user transaction. **Image dispatch is held**
+until that root cause lands: a new image today would still wedge. Note
+the `scripts/` edit busts the marathon-shell group's cache key (that
+group rebuilds, ~40 min, on the next dispatch).
+
+Commits this round: fstab fix, sensor-stack fix, this handoff section.
