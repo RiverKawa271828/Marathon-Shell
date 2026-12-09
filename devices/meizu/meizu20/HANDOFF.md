@@ -669,7 +669,49 @@ Marathon side:
 Also noted (non-fatal, same early-firmware-request family nura knows):
 `msm_dpu: a740_sqe.fw failed -2`.
 
-Next image dispatch: cycle fix + sensor enablement + curl ride
-together. Expected residual on first boot of the new image: sensorspd
-still loops and the accel barrier eats its 300 s timeout until the
-ADSP autoload question closes; devshell/graphic session should be up.
+### On-device round 2 (2026-12-09 afternoon) — desktop reached, both
+### remaining defects root-caused and fixed live + in repo
+
+With the cycle fix live-patched into the flashed rootfs (the esp-debug
+ESP + initramfs telnet flow; see temp/device-debug/ for the tooling),
+the phone reached **multi-user → devshell → greetd → desktop** in one
+session. The journal + live probes closed the ADSP question and found
+one more boot blocker:
+
+- **ADSP autoload root cause (defect ② closed):** mkinitfs 3.12.9
+  ships `/usr/lib/modprobe.d/no-firmware.conf` into the ROOTFS, and its
+  list now includes `blacklist qcom_q6v5_pas`. udev coldplug loads by
+  alias and silently skips blacklisted modules, so ADSP/mpss/cdsp never
+  started; PCI (ath12k) loads fine — exactly the observed asymmetry.
+  Manual `modprobe qcom_q6v5_pas` (by name — blacklist does not apply)
+  brought ADSP+modem+cdsp up in seconds with `/dev/fastrpc-adsp`
+  appearing and sensorspd leaving its crash loop. Fix
+  (`meizu20-remoteproc.conf`, modules-load.d): name-based load at
+  sysinit, earlier than every device service — nura's r69 posture.
+  nura's own bakes predate this mkinitfs list, hence the divergence.
+- **greetd crash loop → "greeter exited without creating a session":**
+  the shell died pre-first-frame with `Could not open display` — the
+  string lives in `libqeglfs-x11-integration.so`: without a pinned
+  integration, Qt's eglfs auto-detection picked the X11 one under
+  greetd's environment (manual runs picked KMS and rendered fine —
+  QML/QML splash confirmed the whole GPU/KMS chain healthy as root AND
+  as user). Fix: `QT_QPA_EGLFS_INTEGRATION=eglfs_kms` in
+  `meizu20-shell-session` — every other device session script in the
+  repo already pins it; ours was the only one missing it.
+- **Result:** desktop on screen (owner-confirmed). The suspected kernel
+  panic/"reboot loop" during the session was actually the USB gadget
+  switching away from NCM when the session started (marathon-usb-mode's
+  MTP handover) — the devshell/NCM debug channel is unavailable while a
+  session is up. No `Oops/panic` lines in the journal.
+- **Live fixes now on the device rootfs** (regress on reflash; all
+  landed in-repo as well): fstab (nura's earlier), oom ordering sed,
+  meizu20-remoteproc.conf, session integration pin, xtra timer mask.
+  The ESP is still the debug variant: **cold boots stop in the
+  initramfs shell** until the original esp.img is flashed back or the
+  next image replaces it; pmos_continue_boot releases such a boot.
+  The initramfs busybox telnetd also accumulates sessions — a flaky
+  :23 after many probes clears on reboot.
+
+Next image dispatch (cd10d71ca or later) carries every fix; expected
+first-boot residual is only the accel barrier's 300 s wait (proxy unit
+rides with the image) and the DSI early-firmware-request noise.
