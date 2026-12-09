@@ -75,6 +75,7 @@ source="device-profile.conf meizu20-shell-session meizu20-eglfs-kms.json
  meizu-grow-rootfs.service meizu-dsp-mount.service meizu-dsp-mount.sh
  71-meizu20-fastrpc-rootpd.rules
  meizu-sensorspd.service 72-meizu20-fastrpc-sensorspd.rules meizu-sensors-root.tgz
+ 90-meizu20-fastrpc-sensor-types.rules
  meizu-sensors-ready.sh meizu-sensors-ready.service
  meizu-sensors-barrier.sh meizu-sensors-barrier.service
  meizu-bind-nfc-haptics.sh meizu-bind-nfc-haptics.service 70-meizu20-vibra.rules
@@ -155,6 +156,10 @@ package() {
 		"$pkgdir/usr/lib/udev/rules.d/71-meizu20-fastrpc-rootpd.rules"
 	install -Dm644 "$srcdir/72-meizu20-fastrpc-sensorspd.rules" \
 		"$pkgdir/usr/lib/udev/rules.d/72-meizu20-fastrpc-sensorspd.rules"
+	# The ssc-accel/ssc-proximity type tags: without them the proxy sees
+	# only ssc-light ssc-compass and accel/proximity never register.
+	install -Dm644 "$srcdir/90-meizu20-fastrpc-sensor-types.rules" \
+		"$pkgdir/usr/lib/udev/rules.d/90-meizu20-fastrpc-sensor-types.rules"
 	mkdir -p "$pkgdir"/usr/share/qcom/sm8550/Meizu/m2381
 	tar xzf "$srcdir/meizu-sensors-root.tgz" -C "$pkgdir"/usr/share/qcom/sm8550/Meizu/m2381
 	chmod -R a+rX "$pkgdir"/usr/share/qcom
@@ -300,6 +305,7 @@ d8e490072aa3f10e1493f0ea0ea0f7c260d6fd644c258151203a8153633068a048db7d1db8a14755
 c979e37311a45a64500f7b405f6f78ccbf718eadc3f9b9444e654ec204d6d7a009b04aa3c9d38c40e8221dbe886e105018c70d9418cf12e88a51af7622f4c944  71-meizu20-fastrpc-rootpd.rules
 6ed2a948dd0cbfdec531426102422c281a9e55a103cb44f29dc7b7c335052a987443b10d24738b209716bfad8981919025f85b717b4bab4c03d7af1f050812e9  meizu-sensorspd.service
 4657aceaca40f66fcb7a4dc7fce117ac6b3cabe449ee3aa1a37751ae90c1b03470b9225182f9ec100efc1dfa6d7db1d710960401a728c6a196a444d60149520b  72-meizu20-fastrpc-sensorspd.rules
+997bfc57df0c559a50160204b8ea34e073c8cddf8702bb051b54cf90899c2571f8c98c396a6c166aca33779c967590c3ddd4f220da7b7001fa2866cd03e9db71  90-meizu20-fastrpc-sensor-types.rules
 4761799a99b6ef16d127cce87c0deca7fb4ca011cac976c87059ff203bed540ac6475e6eceabafc0e8677acb81713d2f65dfea325d160065c34934a8940e6f66  meizu-sensors-root.tgz
 8ec0af5e241332999a3d2d13e187d6f858f8226e4c513828f76f4ae59186a20f3c3056d0a93103ed053905a462ad817e1b500c8148de782a33c6823862d9d03e  meizu-sensors-ready.sh
 4689a68dbcf154cd1cb7c417dab199ae71fca3f384e111961678afabcf7fa1a1482770b03e376352942d8d43286fd42628e479b9935922941f1ffc734687ee2d  meizu-sensors-ready.service
