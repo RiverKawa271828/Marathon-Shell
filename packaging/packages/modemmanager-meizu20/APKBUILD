@@ -17,7 +17,7 @@
 # or dies with QMI(46).
 pkgname=modemmanager-meizu20
 pkgver=1.25.95_git20261130
-pkgrel=0
+pkgrel=1
 pkgdesc="ModemManager with AFW-gated NMEA-less Snapdragon GNSS (Meizu 20)"
 url="https://www.freedesktop.org/wiki/Software/ModemManager"
 arch="aarch64"
@@ -77,11 +77,15 @@ package() {
 	install -m755 -D "$srcdir/modemmanager.initd" \
 		"$pkgdir/etc/init.d/modemmanager"
 	# Alpine's libmm-glib, -dev, -doc and -lang packages keep providing
-	# these.
+	# these. The gobject-introspection data too: libmm-glib (installed in
+	# the image via networkmanager-wwan) owns the ModemManager-1.0
+	# typelib — shipping ours made apk abort the image bake with a file
+	# conflict (2026-12-09 run 48190553922). GIRs are build-time only.
 	rm -rf "$pkgdir"/usr/lib/libmm-glib.so* "$pkgdir"/usr/lib/pkgconfig \
 		"$pkgdir"/usr/include "$pkgdir"/usr/share/man "$pkgdir"/usr/share/locale \
 		"$pkgdir"/usr/share/doc "$pkgdir"/usr/share/bash-completion \
-		"$pkgdir"/usr/share/vala
+		"$pkgdir"/usr/share/vala \
+		"$pkgdir"/usr/lib/girepository-1.0 "$pkgdir"/usr/share/gir-1.0
 }
 
 sha512sums="
