@@ -20,6 +20,9 @@
 #   modemmanager-meizu20     AFW-gated NMEA-less GNSS patch (the SM8550
 #                            LOC engine is unusable with stock MM)
 #   iio-sensor-proxy-meizu20 SSC stability + rotation-vote patches
+#                            (main+systemd+udev installed together - the
+#                            fork's r15 deploy rule; the unit is
+#                            static-enabled in package())
 #   hexagonrpcd-meizu20      audiopd/SSC static-PD patches
 #   tqftpserv-meizu20        serves the modem mcfg tree over qrtr-TFTP
 # mesa is Alpine's stock (no fork): this is a freedreno/Adreno device and
@@ -27,7 +30,7 @@
 # the fork stays in the tree for the Q25 and the MP01).
 pkgname=device-meizu-meizu20-marathon
 pkgver=1.0.0
-pkgrel=3
+pkgrel=4
 pkgdesc="Meizu 20 Marathon session, UI profile and hardware services"
 url="https://github.com/RiverKawa271828/Marathon-Shell"
 arch="aarch64"
@@ -41,6 +44,8 @@ depends="
 	firmware-meizu-meizu20
 	modemmanager-meizu20
 	iio-sensor-proxy-meizu20
+	iio-sensor-proxy-meizu20-systemd
+	iio-sensor-proxy-meizu20-udev
 	hexagonrpcd-meizu20
 	tqftpserv-meizu20
 	qrtr
@@ -154,6 +159,18 @@ package() {
 	ln -s /mnt/dsp "$pkgdir"/usr/share/qcom/sm8550/Meizu/m2381/dsp
 	install -Dm755 "$srcdir/meizu-sensors-ready.sh" "$pkgdir/usr/lib/meizu20/meizu-sensors-ready.sh"
 	install -Dm755 "$srcdir/meizu-sensors-barrier.sh" "$pkgdir/usr/lib/meizu20/meizu-sensors-barrier.sh"
+	# The proxy's unit ships in the fork's -systemd split and its sensor
+	# udev tags in -udev; the fork's r15 deploy rule is main+systemd+udev
+	# always together. The unit has no [Install] (upstream expects D-Bus
+	# activation, but upstream ships no activation file either - static
+	# enablement IS the activation path), so preset enable can't take it:
+	# link it into multi-user.target.wants directly. Without the unit the
+	# boot-time scan can't even run, sensors-ready's restart-by-name is a
+	# no-op, and the accel barrier eats its 300 s timeout every boot
+	# (2026-12-09 first-flash image: exactly that).
+	install -d "$pkgdir"/usr/lib/systemd/system/multi-user.target.wants
+	ln -s ../iio-sensor-proxy.service \
+		"$pkgdir"/usr/lib/systemd/system/multi-user.target.wants/iio-sensor-proxy.service
 	install -Dm755 "$srcdir/meizu-bind-nfc-haptics.sh" "$pkgdir/usr/lib/meizu20/meizu-bind-nfc-haptics.sh"
 	install -Dm644 "$srcdir/70-meizu20-vibra.rules" "$pkgdir/usr/lib/udev/rules.d/70-meizu20-vibra.rules"
 	# upstream's hexagonrpcd-adsp-sensorspd fights this device's
