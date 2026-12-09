@@ -123,6 +123,25 @@ tar -xOzf "$KERNEL_APK" boot/config > "$WORK/kernel-config" 2>/dev/null || true
 echo "==> writing boot.conf (root=UUID)"
 ROOT_UUID="$(blkid -s UUID -o value "$ROOT_RAW")"
 [ -n "$ROOT_UUID" ] || { echo "error: no UUID on $ROOT_RAW" >&2; exit 1; }
+# mkinitfs 3.x mounts root, then waits 30s for a pmOS_boot-labeled boot
+# partition and halts into its debug shell when fstab looks empty (no
+# non-comment line) - an old-style separate-/boot install. This layout has
+# no boot partition (Mu/ESP chain, root= on the cmdline), so the fstab must
+# carry the root line or every boot ends in the initramfs debug shell
+# (first flash 2026-12-09: exactly that). Same tool as the two-legs check.
+echo "==> writing /etc/fstab (mkinitfs 3.x empty-fstab guard)"
+printf '# This file is *not* used to mount / or /boot.\n# More information: https://postmarketos.org/fstab\nUUID=%s / ext4 defaults 0 0\n' "$ROOT_UUID" > "$WORK/fstab"
+# debugfs write refuses to replace an existing file ("Ext2 file already
+# exists") and the mkosi rootfs ships /etc/fstab with template comments,
+# so unlink first. The cat-back below is the gate that proves the new
+# content landed (2026-12-09 first flash landed in the initramfs debug
+# shell because this file was comments-only).
+printf 'rm /etc/fstab\nwrite %s /etc/fstab\n' "$WORK/fstab" > "$WORK/fstab.debugfs"
+debugfs -w -f "$WORK/fstab.debugfs" "$ROOT_RAW" >/dev/null 2>&1
+debugfs -R 'cat /etc/fstab' "$ROOT_RAW" 2>/dev/null | grep -q "^UUID=$ROOT_UUID " || {
+    echo "error: /etc/fstab in the root image does not carry root UUID $ROOT_UUID" >&2
+    exit 1
+}
 # CONFIG_CMDLINE ground truth = the aport's config file (prepare() copies
 # it verbatim into .config). The first r0 apk shipped no boot/config for
 # the wrapper to read (fixed in the APKBUILD since), so fall back to the
