@@ -738,25 +738,65 @@ registers came up after tagging fastrpc devices `ssc-accel ssc-proximity`
 (90-meizu20-fastrpc-sensor-types.rules, from nura main's
 postmarketos-base-ui, absent from the duranium base-ui snapshot).
 
-**Next session agenda (owner-set): #1 WiFi adaptation.** The root cause
-and fix posture are documented below (NM without supplicant = upstream
-gap; `wpa_supplicant` into marathon-base-config depends). Beyond the
-one-line depends fix, verify on device: NM manages wlp1s0, scan/connect
-from the shell UI, and the WoWLAN posture (nura r55-r57: s2idle sleep
-survives association only with `meizu-wowlan.service` enabled — it is
-in the overlay preset already). Then torch mirror, then the rest of the
-deferred list.
+**Next session agenda (owner-set): #1 WiFi adaptation. DONE 2026-12-10**
+— root cause confirmed live and fixed in-tree; see the WiFi entry below.
+Still to verify once the image with the fix is flashed: scan/connect from
+the shell UI and s2idle sleep survival (nura r55-r57: sleep survives
+association only with `meizu-wowlan.service` enabled — carried and
+enabled in the overlay preset already; the unit's device dependency was
+renamed wlan0→wlp1s0 for Marathon's predictable naming). Then torch
+mirror, then the rest of the deferred list.
 
 Deferred (verified root causes, fixes NOT yet built — reference this
 when picked up):
-- **WiFi**: the image ships NetworkManager without any supplicant — NM
-  logs "Failed to D-Bus activate wpa_supplicant service" every 10 s and
-  the radio, which scans fine (`iw scan` = 47 SSIDs), stays unusable in
-  the UI. This is an UPSTREAM marathon-image gap (the bake log shows NM
-  warning about it), not meizu-specific. Fix posture: add
-  `wpa_supplicant` to marathon-base-config depends (its preset already
-  disables iwd "wpa_supplicant stays enabled"). Live workaround used
-  during the session: none — deferred per owner.
+- **WiFi (FIXED 2026-12-10, live-verified)**: the image shipped
+  NetworkManager without any supplicant — NM logged "Failed to D-Bus
+  activate wpa_supplicant service" every 10 s and the radio stayed
+  unusable in the UI (upstream marathon-image gap, jolla carries it
+  too). Fix landed: marathon-base-config depends now carries
+  `wpa_supplicant wpa_supplicant-systemd` (+ explicit
+  `networkmanager-wifi wireless-regdb` so the NM Wi-Fi device plugin
+  can't silently drop out of an install_if reflow). Live verification
+  on the flashed b4f36f0 rootfs (sideloaded Alpine edge apks, manual
+  tar extraction — the duranium image ships NO apk runtime):
+  D-Bus activation spawned `/sbin/wpa_supplicant -u`, NM took wlp1s0
+  managed (`supplicant interface state: internal-starting ->
+  disconnected`, P2P device created), `iw scan` = 30 BSS, wowlan
+  magic-packet armed. Residual UI-side verification: connect + DHCP +
+  sleep survival.
+- **Boot slowness root-caused AND fixed (2026-12-10)**: 10min43s boot
+  (graphical @7min35s) = mkinitfs 3.12.9's no-firmware.conf lands in
+  the ROOTFS /usr/lib/modprobe.d and deny-lists `qcom_q6v5_pas`. Both
+  loaders honor it: udev coldplug skips blacklisted alias-loads
+  silently AND systemd-modules-load (257+) refuses modules-load.d
+  entries that are kmod-deny-listed ("Module 'qcom_q6v5_pas' is
+  deny-listed (by kmod)" in the journal — the cd10d71ca modules-load.d
+  fix was ineffective as shipped). Result: zero remoteprocs → ADSP
+  dead → sensorspd crash-loop, meizu-sndcard-bind burned its full
+  180×2s budget gating graphical.target, meizu-gnss-qrtr-wait timed out
+  gating multi-user, modem never booted (manual `echo start` brought it
+  up). Fix: the overlay post-install now writes an EMPTY
+  /etc/modprobe.d/no-firmware.conf shadow — kmod merges modprobe.d dirs
+  in /etc > /usr/lib order and deduplicates by basename (verified live
+  with `modprobe -c`), so the package-owned file is nullified without
+  deletion and survives mkinitfs reinstalls; nura posture restored (PAS
+  probes at coldplug before every service). meizu20-remoteproc.conf
+  stays as the deterministic early load (now actually effective).
+  Live-verified with the shadow applied: modprobe brings
+  adsp+cdsp to running, fastrpc nodes appear, sensorspd recovers,
+  card MEIZU20 binds, modem boots. Full-boot timing post-fix still to
+  be captured on the next clean boot.
+- **ABL slot-state vigilance (opened 2026-12-10)**: after a
+  `systemctl reboot` the device dropped into an unresponsive/black
+  state; host `lsusb` showed `18d1:d001` (fastboot) — the classic ABL
+  trial-counter-exhausted fallback, but the owner force-cycled before
+  that was confirmed and could not verify the mode. qbootctl-meizu.service
+  (`qbootctl -m`, marks successful in the boot_x GPT attrs) IS carried
+  and enabled in the overlay, so if this recurs, first check on device:
+  `systemctl status qbootctl-meizu`, run `qbootctl -m` by hand (exit
+  code), and compare `qbootctl` slot-attr dumps — the marking may be
+  failing silently on the Marathon rootfs. Recovery from fastboot: host
+  `fastboot reboot`.
 - **Torch**: the shell's `find_led` (crates/marathon-shell-native/src/
   flashlight.rs) matches names containing "flash" and picks the first
   sorted match — `white:flash`, which on this device is the pm8550

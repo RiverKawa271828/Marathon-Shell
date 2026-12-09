@@ -1,4 +1,33 @@
 #!/bin/sh
+# Shadow mkinitfs's no-firmware.conf out of the ROOTFS modprobe config.
+#
+# mkinitfs 3.12.9 ships /usr/lib/modprobe.d/no-firmware.conf ("modules
+# that require firmware, and should not be loaded in the initramfs")
+# but the rootfs copy of the package spills it into the rootfs too,
+# where it blacklists qcom_q6v5_pas - the ADSP/CDSP/MPSS PAS driver.
+# Two loaders honor it: udev coldplug resolves modules by alias and
+# silently skips blacklisted ones, and systemd-modules-load (257+)
+# deny-lists by kmod even for explicit modules-load.d entries (both
+# observed on the first Marathon flash 2026-12-09: no remoteproc ever
+# registered, sensorspd crash-looped on a missing /dev/fastrpc-adsp,
+# meizu-sndcard-bind burned its 180x2s round budget gating
+# graphical.target -> 10min43s boot). nura's baked-early rootfs simply
+# doesn't carry this file; its PAS probes before every service (r69).
+#
+# kmod merges modprobe.d directories in /etc > /run > /usr/lib order
+# and deduplicates by basename, so an /etc file with the same name
+# shadows the package-owned one wholesale (verified live with
+# `modprobe -c`: every blacklist line from no-firmware.conf vanishes,
+# unrelated blacklists stay). Shadowing instead of deleting keeps apk's
+# file audit clean and survives mkinitfs reinstalls. nura posture = the
+# file does not exist on the rootfs at all, so ALL of its entries
+# (ath11k, btusb, ipa, venus_core, qcom_q6v5_pas) are equally
+# un-blacklisted here; on SM8550 those modules load only when their
+# hardware asks.
+if [ -d /etc/modprobe.d ]; then
+	: > /etc/modprobe.d/no-firmware.conf
+	chmod 644 /etc/modprobe.d/no-firmware.conf
+fi
 # Reload the units/rules this overlay lays down. Best-effort: the image
 # build chroot has no running systemd.
 if [ -x /bin/systemctl ]; then

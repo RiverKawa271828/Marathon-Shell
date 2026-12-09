@@ -13,8 +13,12 @@ Documentation=https://github.com/RiverKawa271828/nura-meizu-m2381
 # wakes - "disconnect" would resume the device on any AP-side deauth.
 # Limitation: ath12k firmware-crash recovery re-registers the wiphy and
 # loses the wowlan config until this unit runs again (reboot it is).
-After=sys-subsystem-net-devices-wlan0.device
-Wants=sys-subsystem-net-devices-wlan0.device
+# Marathon OS uses systemd predictable naming: the netdev is wlp1s0*
+# (nura runs plain wlan0). systemd just proceeds when a referenced device
+# unit never shows up, so the old wlan0 name only cost ordering - but
+# name it right so the unit genuinely waits for the radio before iw runs.
+After=sys-subsystem-net-devices-wlp1s0.device
+Wants=sys-subsystem-net-devices-wlp1s0.device
 
 [Service]
 Type=oneshot
@@ -24,10 +28,10 @@ RemainAfterExit=yes
 # logind 路挂起会被 "Unit suspend.target is masked, refusing operation" 拒（2026-10-09 在机实锤）。
 # 此处顺手收敛到 r54 起的目标态「无封条」；未封条时 unmask 是 no-op，失败也不拦 unit（- 前缀）。
 ExecStartPre=-/usr/bin/systemctl unmask sleep.target suspend.target hibernate.target
-# wowlan is a phy-level command: `iw dev wlan0 wowlan ...` is rejected by iw
+# wowlan is a phy-level command: `iw dev wlp1s0 wowlan ...` is rejected by iw
 # (usage dump, unit fails - seen on the r55 install). Single wiphy on this
 # board, so phy0 is deterministic; the netdev dependency above only guards
-# ordering (phy exists once wlan0 does).
+# ordering (phy exists once wlp1s0 does).
 ExecStart=/usr/sbin/iw phy phy0 wowlan enable magic-packet
 
 [Install]
