@@ -30,7 +30,7 @@
 # the fork stays in the tree for the Q25 and the MP01).
 pkgname=device-meizu-meizu20-marathon
 pkgver=1.0.0
-pkgrel=4
+pkgrel=5
 pkgdesc="Meizu 20 Marathon session, UI profile and hardware services"
 url="https://github.com/RiverKawa271828/Marathon-Shell"
 arch="aarch64"
@@ -59,6 +59,7 @@ depends="
 	qbootctl
 	e2fsprogs-extra
 	python3
+	curl
 	alsa-ucm-conf
 	geoclue
 	"
