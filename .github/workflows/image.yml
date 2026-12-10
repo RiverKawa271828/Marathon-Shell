@@ -14,7 +14,7 @@ on:
       device:
         description: Device to build
         type: choice
-        options: [jolla-jp2601, meizu-meizu20]
+        options: [jolla-jp2601, zinwa-q25, meizu-meizu20]
         default: jolla-jp2601
       rebuild:
         description: Rebuild every package, ignoring the store
@@ -79,11 +79,11 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/build-package
         with:
-          device: ${{ env.DEVICE }}
           group: ${{ matrix.group }}
           labels: ${{ matrix.labels }}
           deps: ${{ matrix.deps }}
           heavy: ${{ matrix.heavy }}
+          device: ${{ matrix.device }}
           rebuild: ${{ inputs.rebuild }}
 
   packages-2:
@@ -101,11 +101,11 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/build-package
         with:
-          device: ${{ env.DEVICE }}
           group: ${{ matrix.group }}
           labels: ${{ matrix.labels }}
           deps: ${{ matrix.deps }}
           heavy: ${{ matrix.heavy }}
+          device: ${{ matrix.device }}
           rebuild: ${{ inputs.rebuild }}
 
   image:
@@ -132,7 +132,7 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/apks" "$RUNNER_TEMP/dl"
           for g in $(python3 scripts/ci/packages.py groups "$DEVICE"); do
-            a="$g-$(python3 scripts/ci/packages.py key "$g" "$DEVICE").tar"
+            a="$g-$(python3 scripts/ci/packages.py key "$g").tar"
             gh release download ci-packages -p "$a" -D "$RUNNER_TEMP/dl" --clobber
             tar -xf "$RUNNER_TEMP/dl/$a" -C "$RUNNER_TEMP/apks"
           done
@@ -156,7 +156,7 @@ jobs:
             [ -z "'"$AFTER"'" ] || echo "'"$AFTER"'" > /mb/duranium/mkosi.version
             mkdir -p /mb/duranium/mkosi.packages
             cp /apks/*.apk /mb/duranium/mkosi.packages/
-            bash "'"$build_script"'" --bump 2>&1 | tee /mb/build.log' ||
+            Q25_NO_SPACE_CHECK=1 bash "'"$build_script"'" --bump 2>&1 | tee /mb/build.log' ||
             exit 1
           if grep -E '^==> .*: (building|cache STALE)' "$RUNNER_TEMP/mb/build.log"; then
             echo "::warning::the image job built packages the store did not have"
@@ -182,6 +182,13 @@ jobs:
                 modemmanager-meizu20 iio-sensor-proxy-meizu20 hexagonrpcd-meizu20 tqftpserv-meizu20
                 deckard marathon-base-config postmarketos-ui-marathon)
               ;;
+            zinwa-q25)
+              out="$RUNNER_TEMP/mb/q25"; root_ext=".ext4"
+              gate_pkgs=(linux-zinwa-q25 device-zinwa-q25-marathon device-zinwa-q25 q25-modem
+                q25-connsys-firmware mt6789-platform q25-gpu-render libcamera marathon-shell pacific
+                shipwright-reef keel-silica deckard shoal-pilotd wpewebkit marathon-base-config
+                postmarketos-ui-marathon)
+              ;;
             *) echo "unknown device: $DEVICE" >&2; exit 1 ;;
           esac
           sums=$(ls "$out"/*.SHA256SUMS)
@@ -192,7 +199,7 @@ jobs:
           echo "ROOT_EXT=$root_ext" >> "$GITHUB_ENV"
           echo "::notice::image $name, IMAGE_VERSION $version"
           { echo "image: $name"; echo "IMAGE_VERSION: $version"; echo "commit: $GITHUB_SHA"; } > "$RUNNER_TEMP/gate.txt"
-          sudo bash scripts/check-release-image.sh "$out/$name$root_ext" "$sums" \
+          sudo RELEASE_APKS="$RUNNER_TEMP/apks" bash scripts/check-release-image.sh "$out/$name$root_ext" "$sums" \
             "${gate_pkgs[@]}" | tee -a "$RUNNER_TEMP/gate.txt"
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -218,3 +225,12 @@ jobs:
           path: |
             ${{ env.OUT }}/${{ env.NAME }}.SHA256SUMS
             ${{ runner.temp }}/gate.txt
+      # The Q25's U-Boot, for lk_a and lk_b, and the tool that puts it into
+      # the phone's own lk image (scripts/flash/q25-install).
+      - if: env.DEVICE == 'zinwa-q25'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ${{ env.NAME }}.u-boot
+          path: |
+            ${{ env.OUT }}/u-boot-q25.bin
+            ${{ env.OUT }}/gimme-uboot.py

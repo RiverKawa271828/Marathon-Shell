@@ -78,7 +78,10 @@ or a guide for a stock phone yet.
 | Jolla CI artifacts, plus the root unpacked for `marathon-ota` | about 4 GiB, plus 3.5 GiB |
 | Each feed version kept locally | about 1.9 GiB |
 
-- Point `Q25_IMAGE_OUT` at a disk with room.
+- Build on an internal disk: `build-image.sh` refuses a build tree, mkosi
+  workspace or apk work directory on a USB or removable disk, and the Q25
+  build checks they have room before it starts. Only `Q25_IMAGE_OUT`, where
+  the finished images land, may be elsewhere.
 - Remove the previous version's trees from `mkosi.output` with
   `podman unshare rm -rf` (they are owned by a subuid).
 - Once an upload is checked on GitHub (step 7), delete the local image files
@@ -86,10 +89,12 @@ or a guide for a stock phone yet.
 
 ## 3. Build the Q25 (local)
 
-From a worktree at the frozen commit:
+CI builds it as it builds the Jolla (step 4, `-f device=zinwa-q25`), with
+`u-boot-q25.bin` and `gimme-uboot.py` in a fourth artifact. To build it
+here instead, from a worktree at the frozen commit:
 
 ```sh
-export MARATHON_BUILD_DIR=<build dir> XDG_CACHE_HOME=<cache on a roomy disk> \
+export MARATHON_BUILD_DIR=<build dir> XDG_CACHE_HOME=<cache on an internal disk> \
     MARATHON_APK_WORK_DIR=<apk work dir> Q25_IMAGE_OUT=<output dir> \
     Q25_CONNSYS_FIRMWARE_DIR=<stock CONNSYS firmware> \
     MARATHON_DEV_SSH_KEY= MARATHON_OTA_CHANNEL=stable Q25_NO_SPACE_CHECK=1
@@ -98,14 +103,12 @@ export DECKARD_BUILD_DIR=$MARATHON_BUILD_DIR PILOT_BUILD_DIR=$MARATHON_BUILD_DIR
 flock "$HEAVY_BUILD_LOCK" bash scripts/build-zinwa-q25-image.sh --bump
 ```
 
-- **Packages CI already built.** Fetch them from the `ci-packages` draft
-  release instead of building them again:
-  `gh release download ci-packages -p '<group>-<key>.tar'`, where
-  `scripts/ci/packages.py key <group>` gives the key for this commit. Untar
-  them into `$MARATHON_BUILD_DIR/duranium/mkosi.packages`, after removing the
-  older apks of the same packages.
-- **A stale apk.** An apk cached at the same pkgrel is reused, so move it
-  aside when its source changed.
+- **Packages CI already built.** Put CI's builds of this commit in place
+  instead of building them again:
+  `scripts/ci/fetch-packages "$MARATHON_BUILD_DIR/duranium/mkosi.packages" --wait`.
+  It compares each apk's identity, not its name, because one pkgver-pkgrel
+  can be built from different sources: a cached apk of the same name was
+  once a days-old shell.
 - **Watch the disk.** With `Q25_NO_SPACE_CHECK`, run a guard that kills the
   build's process group and stops its `alpine:edge` containers when the disk
   runs low. Don't use `pkill -f`: it matches the guard itself.
@@ -119,20 +122,22 @@ flock "$HEAVY_BUILD_LOCK" bash scripts/build-zinwa-q25-image.sh --bump
 - **The userdata image** needs e2fsprogs newer than 1.47.3, so it is made in
   podman (`PODMAN`).
 
-Gate it:
+Gate it. `RELEASE_APKS` is a directory of CI's builds for this commit (the
+store's tars, untarred); the gate then checks that each package the image
+holds is that very build, not only its version:
 
 ```sh
-sudo scripts/check-release-image.sh "$Q25_IMAGE_OUT"/<name>.ext4 "$Q25_IMAGE_OUT"/<name>.SHA256SUMS \
+sudo RELEASE_APKS=<CI's apks> scripts/check-release-image.sh "$Q25_IMAGE_OUT"/<name>.ext4 "$Q25_IMAGE_OUT"/<name>.SHA256SUMS \
     linux-zinwa-q25 device-zinwa-q25-marathon q25-modem q25-connsys-firmware libcamera \
     marathon-shell pacific shipwright-reef keel-silica deckard shoal-pilotd wpewebkit \
     marathon-base-config postmarketos-ui-marathon
 ```
 
-## 4. Build the Jolla (CI)
+## 4. Build the Jolla or the Q25 (CI)
 
 ```sh
 gh workflow run image.yml -R patrickjquinn/Marathon-Shell --ref main \
-    -f device=jolla-jp2601 -f after=<newest Jolla IMAGE_VERSION a phone runs>
+    -f device=jolla-jp2601 -f after=<newest IMAGE_VERSION a phone runs>
 ```
 
 - **Packages.** They come from the `ci-packages` store, and a group that

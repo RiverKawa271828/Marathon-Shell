@@ -2,7 +2,7 @@
 # Maintainer: Patrick Quinn <patrick@jquinn.com>
 pkgname=marathon-base-config
 pkgver=1.0.0
-pkgrel=73
+pkgrel=77
 pkgdesc="Marathon OS base system configuration and tuning"
 url="https://github.com/patrickjquinn/Marathon-Shell"
 arch="all"
@@ -97,6 +97,7 @@ source="
 	marathon-flatpak-gc.service
 	marathon-flatpak-gc.timer
 	20-marathon-connectivity.conf
+	marathon-pstore-keep
 "
 package() {
 	install -Dm644 "$srcdir/20-marathon-connectivity.conf" \
@@ -379,6 +380,35 @@ EOF
 	ln -sf ../marathon-ext4-commit.service \
 		"$pkgdir/usr/lib/systemd/system/multi-user.target.wants/marathon-ext4-commit.service"
 
+	# A hang panics, so the kernel's log reaches pstore before the hardware
+	# watchdog resets the phone. Device overlays (60-*) can override.
+	install -d "$pkgdir/usr/lib/sysctl.d"
+	cat > "$pkgdir/usr/lib/sysctl.d/50-marathon-crash.conf" <<'EOF'
+kernel.panic = 10
+kernel.panic_on_rcu_stall = 1
+kernel.softlockup_panic = 1
+-kernel.hardlockup_panic = 1
+-kernel.hung_task_panic = 1
+EOF
+	install -Dm755 "$srcdir/marathon-pstore-keep" \
+		"$pkgdir/usr/libexec/marathon/pstore-keep"
+	cat > "$pkgdir/usr/lib/systemd/system/marathon-pstore-keep.service" <<'EOF'
+[Unit]
+Description=Keep each boot's pstore records apart
+DefaultDependencies=no
+After=systemd-pstore.service
+Before=sysinit.target shutdown.target
+Conflicts=shutdown.target
+RequiresMountsFor=/var/lib/systemd/pstore
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/marathon/pstore-keep
+EOF
+	install -d "$pkgdir/usr/lib/systemd/system/sysinit.target.wants"
+	ln -sf ../marathon-pstore-keep.service \
+		"$pkgdir/usr/lib/systemd/system/sysinit.target.wants/marathon-pstore-keep.service"
+
 	# Persistent journald. A volatile journal lost every hang's record on
 	# the reboot that followed it. After a long-press power-off journald
 	# reports the last file "uncleanly shut down", sets it aside and
@@ -418,7 +448,7 @@ EOF
 		"$pkgdir/etc/systemd/system/default.target"
 }
 sha512sums="
-43c9a1a240a5812835e4ad620761e5388b5a7c07372a987bbeaf739e8b82f8ef030dc5e4184812248c81e3cf03fd1ce0aac633e473c8d45fb05424c7fcc29f20  99-marathon.conf
+ddede24b5c65f4bef7321411de88b2e571e7fd6cbca5576a44e9984252e582eb754631addb5e4fe097353e5781991d7d77bad04d1384156e22a489a2b68ba79b  99-marathon.conf
 68ec412f971bd5e77394f75c617e9d00de495dac37b4f1ceba102a116475d20a6d6752bd85cd997fe422e4436461453b804b0f6a145ad3a321b8720f9e12c4eb  50-marathon-zram.conf
 d0dcb170f75eae48d8f7a5ad34f05878834d49b522b5eba0799c695d22f2c088e85b915ea78c221389ad1884b32eaf44a6dda26847d27d44a810d45c35a52c8a  60-marathon-cpufreq.rules
 73ef62b855c99c444597be0d9bfd85d0539240968d1921df295cf3fdac0f7c15564b74a70a2d11684f53cd32314ae0b156dc7be53745b6d8622b847ef8a6644a  61-marathon-iosched.rules
@@ -441,4 +471,5 @@ d10016488f9eb217cae82aa0274f2b388f54bb9aefc47e340b3ddff7cb341912638b626800293013
 28704136f277805371f0c0b68e610994a5e7d58c2aba9e9c567836216fa5fe90c96061e0d470a076604f04563288a916720d5c524ba421056b60a66e54b16712  marathon-flatpak-gc.service
 593a9a00f4291e3d502934f1ebb74546602a50f16e4ad681cda0565f9515d76d3ff4545040d0afbfdd84f3b857fe3970b0bc7048759ed3cbee9a2c9e4ae413ff  marathon-flatpak-gc.timer
 8bc62ab94330af78f4d7ed3e3a791cb9bbfed7839e053a793cd4c68e12d8643d01cc1b625e2fba911c97535b407e6df41db7e4f84ddc1c1e979c1c310b73d8af  20-marathon-connectivity.conf
+7e2fbb2ed0275f8f7c8f25e401b198b7fe0490b225d9ffea3373b39c69908570a78c33b5c0ea37eaa0114e1305456452c2403bdbdef5947d78e56b34a8276a4d  marathon-pstore-keep
 "

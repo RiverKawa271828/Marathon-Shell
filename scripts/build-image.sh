@@ -127,6 +127,9 @@ if [ "$PACKAGES_ONLY" -eq 1 ] || [ "$DEVICE" != "qemu-aarch64" ]; then
 else
     bash "$LIB/check-host.sh" qemu
 fi
+bash "$LIB/check-build-storage.sh" "${MARATHON_BUILD_DIR:-$HOME/.cache/marathon-build}" \
+    "${XDG_CACHE_HOME:-$HOME/.cache}/mkosi" ${MARATHON_APK_WORK_DIR:+"$MARATHON_APK_WORK_DIR"}
+
 
 echo "==> stage 2: dependency trees"
 # shellcheck source=qemu/lib/setup-trees.sh

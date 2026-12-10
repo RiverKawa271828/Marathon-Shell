@@ -540,6 +540,9 @@ Item {
         if (MColors.eink)
             Display.contentReplaced();
     }
+    // The PIN pad came up (a swipe, a banner tapped): the glance is over.
+    onShowPinScreenChanged: if (showPinScreen)
+        lockScreen.engaged()
 
     Connections {
         function onCurrentAppIdChanged() {
@@ -3503,7 +3506,7 @@ Item {
         id: fingerprintKey
 
         locked: SessionStore.isLocked
-        screenOn: Display.screenOn
+        screenOn: Display.screenOn && !Display.proximityBlanked
         available: Security.fingerprintAvailable && Security.fingerprintBlocked === "" && !Security.isLockedOut
         reading: lockScreen.fingerprintReading
         onListen: Security.authenticateBiometric(0)
