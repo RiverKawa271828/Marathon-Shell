@@ -977,25 +977,23 @@ WoWLAN 服务以及 manifest 生成的 profile 均匹配源码。
 本地构建产物是 `temp/verified-r8/device-meizu-meizu20-marathon-1.0.0-r8.apk`，
 SHA-256 为
 `9518be1e6bac836afa3950d4a7ce0a8cd583a0043a193773a56e0610ec261ac0`。
-现机仍是已验证的 b4f36f0 加真机修复。r8 完整镜像安排在下会话产出。
+现机仍是已验证的 b4f36f0 加真机修复。完整镜像等主要适配项
+完成后再集中走云端构建。
 
 ### 下会话入口
 
-优先完成 **r8 干净镜像复现**。用当前 Marathon 提交跑
-`.github/workflows/image.yml`，设备选 `meizu-meizu20`，产出匹配的
-ESP 和 rootfs。镜像发布门须验证 r8、`/sbin/init`、PAS 黑名单
-和 `wlp1s0` WoWLAN，校验两件镜像的哈希。设备 profile 由 manifest
-生成；手工 pmbootstrap 路线也只在暂存 aport 中生成 profile，
-避免把历史副本带回源码。需要全量刷写时先落实 userdata 的保留
-或回退方式，沿用现有 Mu、ESP 调试入口及配套镜像；Nura 和主线
-源码供只读对照。
+先用现有的 **约 32 秒进桌面** 基线推进适配。下一会话先验 Wi-Fi
+s2idle 恢复，记录唤醒后的关联、地址、触控和背光。再单独接入
+SY7808 快捷开关，以及验证 PipeWire 的实际出声和录音。逐项在
+现机验证，把证据和回退方式留在 Marathon；Nura 和主线源码
+供只读对照。
 
-镜像通过后，在同一会话验 **两次正常启动和一次 Wi-Fi s2idle
-恢复**。以现机 ADSP 约 4 秒、SSC 与声卡约 31 秒、桌面约
-32 秒为对照，记录偏差和关键链；验 Wi-Fi 关联与地址、唤醒后
-触控和背光。现机可作为对照。若干净镜像未复现，先停在镜像
-差分和回退，后续外设接线延后。
+主要适配项完成后，攒一轮 Marathon 提交，走
+`.github/workflows/image.yml` 的 `meizu-meizu20` 云端构建。发布门
+核对设备包版本、`/sbin/init`、PAS 黑名单、`wlp1s0` WoWLAN，
+以及配套 ESP 和 rootfs 的哈希。设备 profile 由 manifest 生成。
+落实 userdata 的保留或回退方式后，再验证干净镜像的两次正常
+启动及一次 Wi-Fi s2idle 恢复，并对比现机启动时序。
 
-上述通过后再做 SY7808 快捷开关，并从真实出声和录音开始补
-PipeWire 验收。当前一轮的发布门用四组 ext4 样例覆盖正确配置、
-空黑名单、旧 wlan0 和缺 `/sbin/init`。
+当前一轮的发布门用四组 ext4 样例覆盖正确配置、空黑名单、旧
+wlan0 和缺 `/sbin/init`。
