@@ -20,15 +20,10 @@
 # `modprobe -c`). Shadowing instead of deleting keeps apk's file audit
 # clean and survives mkinitfs reinstalls.
 #
-# The shadow stays NARROW: it re-lists every original entry EXCEPT
-# qcom_q6v5_pas. An earlier r8 variant shipped an empty shadow, which
-# also freed ipa/venus_core/btusb at coldplug timing - a boot that had
-# never been exercised on this image, and which wedged the userspace
-# boot transaction (2026-12-10, recovered via initramfs). ipa/venus
-# unblacklisting belongs to whoever verifies it on-device, not to this
-# package. PAS-only keeps the proven-bootable image byte-identical in
-# behavior except for the one module whose early load is nura's daily
-# posture.
+# Keep the other mkinitfs 3.12.9 blacklist entries effective. On the
+# repaired Marathon root (2026-12-11), releasing PAS alone brought
+# ADSP up at 3.4s, SSC through the accel barrier at 30.8s, and the
+# MEIZU20 ALSA card up on the first bind attempt.
 if [ -d /etc/modprobe.d ]; then
 	cat > /etc/modprobe.d/no-firmware.conf << 'SHADOW'
 # device-meizu-meizu20-marathon: shadow of mkinitfs's no-firmware.conf

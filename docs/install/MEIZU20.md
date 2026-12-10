@@ -75,27 +75,32 @@ and nothing else, and reboots. `--root-only` re-flashes userdata only
 - First boot grows the ext4 root to fill the ~464 GiB partition
   (`meizu-grow-rootfs.service`) and `qbootctl` marks the ABL slot
   successful so the retry counter does not fall to fastboot.
-- The ADSP firmware takes up to ~75 s to appear; audio, sensors and the
-  modem all settle after it. The sensor barrier holds greetd until the
-  accelerometer is up.
+- The sensor barrier holds greetd until the accelerometer is available.
+  On the repaired development image, ADSP was up around 4 s, the
+  sensor barrier passed around 31 s, and Marathon acquired DRM around
+  32 s. See the [handoff](../../devices/meizu/meizu20/HANDOFF.md) for
+  the tested image and the full startup comparison.
 - Serial console: `ttyMSM0` 115200 8N1; USB networking through the NCM
   gadget (172.16.42.1) as under nura.
 
 ## What works, what does not
 
-See [`devices/meizu/meizu20/BRINGUP.md`](../../devices/meizu/meizu20/BRINGUP.md)
-for the phase checklist and the hardware table. Short version: display,
-touch, GPU, Wi-Fi/BT, cellular data/SMS, GNSS and sensors are expected to
-work (all proven on the same kernel under nura); audio needs its
-PipeWire round (Phase 4); camera, NFC and fingerprint are later/absent.
+See the [current comparison with Nura](../../devices/meizu/meizu20/HANDOFF.md#与-nura-的对齐盘点2026-12-11)
+for device evidence and remaining checks, and
+[`BRINGUP.md`](../../devices/meizu/meizu20/BRINGUP.md) for the test phases.
 
 ## Diagnostics
 
-- Black screen, no boot: rescue entry via Volume-Up; if even that fails,
-  the ESP or kernel apk changed legs — rebuild both.
+- Black screen after manually unpacking APKs: from the USB debug
+  shell, verify that the mounted root resolves `/sbin/init` to systemd.
+  A tar extraction over the root can replace the merged `/sbin`
+  symlink. Stage package files separately and place their `sbin/`
+  executables under `/usr/bin/` on the merged root.
+- For boot diagnostics, hold Volume-Up for the Mu menu. The development
+  phone also has a USB debug entry documented in the handoff.
 - Reboots fall into fastboot after a few tries: `qbootctl` did not mark
-  the slot; boot Marathon once successfully (USB network + `qbootctl
-  boot_succ_set` manually if needed) and it arms.
+  the slot; verify `qbootctl-meizu.service` and its journal after
+  booting Marathon.
 - Wi-Fi dead after sleep: the WoWLAN unit must be up; never `rmmod`
   ath12k at runtime.
 - Suspend hangs/panic: `no_console_suspend` and the watchdog exemptions

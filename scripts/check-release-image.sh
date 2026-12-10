@@ -9,6 +9,8 @@
 #     (MARATHON_DEV_SSH_KEY was empty);
 #   - no NetworkManager connection is baked in;
 #   - /sbin/init is systemd;
+#   - the Meizu 20 image uses the PAS-only blacklist override and the
+#     Marathon Wi-Fi device dependency;
 #   - every file SHA256SUMS lists is a regular file beside it, not a
 #     symlink, and matches its hash;
 #   - each APORT named is installed at the pkgver-pkgrel of its APKBUILD in
@@ -54,11 +56,16 @@ for d in /etc/NetworkManager/system-connections $CONFEXT/etc/NetworkManager/syst
 done
 [ $nm = 1 ] || echo "ok   wifi: no baked connections"
 
-init=$(debugfs -R "stat /usr/sbin/init" "$ROOT" 2> /dev/null | sed -n 's/^Fast link dest: "\(.*\)"$/\1/p')
-case $init in
-    *systemd) echo "ok   init: /usr/sbin/init -> $init" ;;
-    *) bad "init: /usr/sbin/init -> '${init:-not a symlink}', not systemd" ;;
-esac
+# The pmOS initramfs calls switch_root with /sbin/init. An unpacked
+# package can replace the top-level /sbin symlink while /usr/sbin/init
+# still points to systemd, so check the path used at boot as well.
+for path in /usr/sbin/init /sbin/init; do
+    init=$(debugfs -R "stat $path" "$ROOT" 2> /dev/null | sed -n 's/^Fast link dest: "\(.*\)"$/\1/p')
+    case $init in
+        *systemd) echo "ok   init: $path -> $init" ;;
+        *) bad "init: $path must point to systemd (found '${init:-no symlink}')" ;;
+    esac
+done
 
 dir=$(dirname "$SUMS")
 [ -s "$SUMS" ] || bad "sums: $SUMS is empty"
@@ -79,6 +86,26 @@ for aport in "$@"; do
     want=$(cd "$APORTS/$aport" && set +u && . ./APKBUILD > /dev/null 2>&1 && echo "$pkgver-r$pkgrel")
     have=$(printf '%s\n' "$db" | awk -v p="$aport" '/^P:/ { n = substr($0, 3) } /^V:/ && n == p { print substr($0, 3) }')
     if [ "$have" = "$want" ]; then echo "ok   package: $aport $have"; else bad "package: $aport is '${have:-not installed}', its aport is $want"; fi
+    if [ "$aport" = device-meizu-meizu20-marathon ]; then
+        vendor_blacklist=$(cat_img /usr/lib/modprobe.d/no-firmware.conf |
+            awk '$1 == "blacklist" && $2 != "qcom_q6v5_pas" { print $2 }' | sort -u)
+        root_blacklist=$(cat_img /etc/modprobe.d/no-firmware.conf |
+            awk '$1 == "blacklist" { print $2 }' | sort -u)
+        if [ -n "$vendor_blacklist" ] && [ "$root_blacklist" = "$vendor_blacklist" ]; then
+            echo "ok   meizu20: PAS-only firmware blacklist override"
+        else
+            bad "meizu20: root firmware blacklist must retain the vendor entries except qcom_q6v5_pas"
+        fi
+
+        wowlan=$(cat_img /usr/lib/systemd/system/meizu-wowlan.service)
+        if grep -Fxq 'After=sys-subsystem-net-devices-wlp1s0.device' <<< "$wowlan" &&
+            grep -Fxq 'Wants=sys-subsystem-net-devices-wlp1s0.device' <<< "$wowlan" &&
+            ! grep -qE '^(After|Wants|Requires)=.*sys-subsystem-net-devices-wlan0\.device' <<< "$wowlan"; then
+            echo "ok   meizu20: WoWLAN waits for wlp1s0"
+        else
+            bad "meizu20: expecting WoWLAN to wait for wlp1s0 without a wlan0 dependency"
+        fi
+    fi
 done
 
 [ $fail = 0 ] && echo "RESULT: PASS" || echo "RESULT: FAIL"

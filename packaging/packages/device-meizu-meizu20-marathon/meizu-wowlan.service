@@ -13,10 +13,9 @@ Documentation=https://github.com/RiverKawa271828/nura-meizu-m2381
 # wakes - "disconnect" would resume the device on any AP-side deauth.
 # Limitation: ath12k firmware-crash recovery re-registers the wiphy and
 # loses the wowlan config until this unit runs again (reboot it is).
-# Marathon OS uses systemd predictable naming: the netdev is wlp1s0*
-# (nura runs plain wlan0). systemd just proceeds when a referenced device
-# unit never shows up, so the old wlan0 name only cost ordering - but
-# name it right so the unit genuinely waits for the radio before iw runs.
+# Marathon uses predictable naming (wlp1s0); Nura uses wlan0. Pulling in
+# the absent wlan0 device delayed multi-user.target by 90s on Marathon.
+# Wait for the actual netdev so phy0 is ready before invoking iw.
 After=sys-subsystem-net-devices-wlp1s0.device
 Wants=sys-subsystem-net-devices-wlp1s0.device
 

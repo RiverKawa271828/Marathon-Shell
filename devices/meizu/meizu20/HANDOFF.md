@@ -811,3 +811,191 @@ when picked up):
   exists only pre-session (or in the initramfs). WiFi (once supplicant
   lands) restores an in-session path; sshd is enabled from Marathon's
   developer settings (owner set password, login = `user@172.16.42.1`).
+
+### Recovery takeover (2026-12-11)
+
+Device inspection over USB Telnet confirmed the b4f36f0 root UUID,
+mkinitfs 3.12.9 and an intentional `pmos.debug-shell` stop from the
+debug ESP. The root fstab is already populated, and the live root still
+has the sideloaded supplicant. The live `/etc/modprobe.d/no-firmware.conf`
+is empty, so it is still running the broad unblacklist experiment.
+Recovery test: keep the debug ESP and the existing root, back up the
+empty file, and derive a shadow from the installed vendor file by
+removing only the PAS blacklist entry. Continue into systemd and
+measure target times, remoteproc states, shell startup, and Wi-Fi.
+
+- The PAS-only trial was applied on the phone and read back. Continuing
+  from the debug shell did not produce a visible desktop or a reachable
+  runtime shell before the owner forced a restart. The persistent journal
+  had no new boot entry, and pstore was empty. This does not identify the
+  point at which initramfs or userspace stopped.
+- For the desktop baseline, the PAS-only shadow was moved to
+  `/etc/modprobe.d/no-firmware.conf.pas-only`; the empty trial backup
+  remains beside it. The stock `/usr/lib/modprobe.d/no-firmware.conf` is
+  effective again, including the PAS blacklist. The supplicant sideload
+  was kept so this changes only module policy.
+- Fedora enumerates `18d1:d001` as Meizu's postmarketOS CDC-NCM gadget,
+  despite the USB ID database describing it as Fastboot. Host
+  `fastboot devices` was empty. After releasing the debug shell, the
+  host saw NCM transmit watchdog timeouts. A host-side USB reset then
+  failed with enumeration error -71. Check `ip route get 172.16.42.1`
+  before trusting probe results: when the gadget is gone, FlClash can
+  accept TCP connects that never reached the phone.
+
+A fresh debug-shell session narrowed the common failure to the real
+rootfs. `e2fsck -n` on userdata returned 0. The stock b4f36f0 image
+has `/sbin -> usr/bin` and `/usr/sbin -> bin`, but the phone's `/sbin`
+was a directory with exactly four supplicant executables, matching
+the December 10 manual APK sideload. `/usr/sbin/init` still reached
+systemd 263~rc2, while `/sbin/init` was absent. The shipped mkinitfs
+3.12.9 `init_2nd.sh` passes `/sbin/init` to `switch_root` regardless of
+the kernel's `init=` argument. That explains why neither blacklist
+variant produced a new persistent journal entry.
+
+The phone's merged /usr path has been restored. The four binaries
+were copied and byte-compared under `/usr/bin`, the old directory was
+saved as `/sbin.before-usrmerge-repair`, and `/sbin -> usr/bin` was
+recreated. A chroot invocation of `/sbin/init --version` returned
+systemd 263~rc2. The next `pmos_continue_boot` brought up the NCM
+IPv4 link and an SSH server, confirming that the device entered
+userspace. The release gate now checks both init paths. For live
+sideloads, extract to a staging directory, then copy individual
+files from the staged `sbin/` to the target's `usr/bin/` while
+preserving the top-level symlink. The image recipe already stages
+the supplicant as a package dependency.
+
+Once userspace was reachable, the ESP's `nura/boot.conf` was backed up
+to `boot.conf.before-desktop-trial`. Its SHA-256 matched the local
+debug ESP before editing. The normal b4f36f0 entry is now the default,
+the original rescue entry remains, and the Mu boot menu also offers
+`Marathon USB debug shell` (hold Volume Up on startup). The updated
+file was verified after unmount and remount. Linux exposes
+`recovery_a` as 4096-byte logical sectors but the FAT geometry uses
+512-byte sectors; a temporary `losetup --sector-size 512` mapping made
+it mountable without changing either format or partition.
+
+The repaired debug-ESP boot reached multi-user and opened the Marathon
+greetd session. The journal recorded DRM master, DSI enabled with
+brightness 1184, and a successful PIN unlock. Boot ID
+`89e31588-c8dd-47a8-a77e-3143547b10dd` reached switch_root at kernel
+uptime 98.4s (including the manual debug-shell wait), multi-user at
+191.0s and greetd at 383.1s. The accel barrier ran from 101.1s to
+383.1s and released the session at timeout. The full-stock blacklist
+deliberately remains the active baseline during normal-entry
+verification. `qbootctl-meizu` exited 0 and the journal confirms it
+marked slot B successful.
+
+Normal-entry reboot passed on the same userdata (boot ID
+`d536074d-002a-42f0-ab44-d9e2eea3935f`). `/proc/cmdline` selected
+`marathon.entry=0` without `pmos.debug-shell`, multi-user was active
+at kernel uptime 94.9s, the shell acquired DRM at 287.1s, and the
+owner's PIN unlock was recorded at 294.2s. The device was left in
+the Marathon session. The sensor wait accounts for about 282s of
+this boot, and the sound-card bind was still running when the
+desktop appeared. The next isolated adaptation test is PAS-only
+with the repaired merged /usr in place, comparing accel and audio
+readiness against this known-good desktop baseline. The current
+supplicant is retained. On the normal boot, wlp1s0 reported an
+association and both IPv4 and IPv6 addresses, with NetworkManager
+and wpa_supplicant active. Suspend survival remains unverified.
+Nura and the kernel source trees were used read-only.
+
+### PAS-only boot comparison (2026-12-11)
+
+Test the same boot entry, kernel, rootfs and user session. Enable only
+the existing PAS-only rootfs shadow and keep all other firmware
+blacklists effective. Measure ADSP start, actual SSC accelerometer
+readiness, ALSA MEIZU20 card registration, greetd/DRM and graphical
+target against the full-blacklist boot. The USB debug entry remains
+available to remove the shadow if this boot regresses.
+
+PAS-only reboot `a9912ff2-84fb-49fa-adb8-c93678a3c818` passed through
+the normal ESP entry. ADSP was up at 3.43s, the IIO proxy re-announced
+at 29.15s following an SSC accelerometer sample, and the accel barrier
+passed at 30.83s. Greetd acquired DRM at 95.88s and the MEIZU20 card
+attached at 97.09s on bind round 1. With the full blacklist, ADSP and
+the sound card were absent and the sensor barrier timed out before
+DRM acquisition at 287.12s. Nura r69 is the comparable early-PAS
+posture, but Nura's published ~27s graphical time is from its own
+image and services.
+
+The PAS-only trace exposed a second wait. The flashed b4f36f0
+`meizu-wowlan.service` still wanted Nura's `wlan0.device` and waited
+until 93.06s for that nonexistent interface. The actual Marathon
+interface was `wlp1s0`. For the second test, install the repo's
+WoWLAN unit with the correct device name and keep the PAS policy,
+kernel, initramfs, and other units fixed. The original WoWLAN unit
+is retained on the phone as `meizu-wowlan.service.before-ifname`.
+
+Final normal-entry reboot `aa1c3761-f2f7-42a3-b7b5-5f74c1205148`
+passed. The running command line had no `pmos.debug-shell`. Times
+below are kernel monotonic times from the same phone and image.
+
+| Event | Full blacklist | PAS only | PAS + correct WoWLAN netdev |
+| --- | ---: | ---: | ---: |
+| ADSP up | absent | 3.43s | 3.72s |
+| SSC accel barrier passed | timed out at 286.26s | 30.83s | 30.91s |
+| MEIZU20 ALSA card attached | absent while desktop started | 97.09s | 28.94s |
+| multi-user.target active | 94.94s | 93.92s | 25.71s |
+| Marathon acquired DRM | 287.12s | 95.88s | 32.22s |
+| graphical.target active | later than first frame | later than first frame | 61.01s |
+
+The final test reported `HasAccelerometer=true`, a `MEIZU20` ALSA
+card, active greetd with a Marathon process and enabled DSI/backlight.
+The `wlp1s0` WoWLAN unit enabled the magic-packet trigger, and Wi-Fi
+associated with both IPv4 and IPv6. The roughly 30s between desktop
+and graphical.target was spent in `meizu-power-config.service`'s
+uclamp setup, after greetd had started. Nura's pmaports and kernel
+were read-only references. The Marathon overlay revision was bumped
+to r8 to distinguish the PAS-only source from the earlier r7 broad
+shadow. Both fixes were validated on the existing image with live
+files, not a newly built APK.
+
+## 与 Nura 的对齐盘点（2026-12-11）
+
+Marathon 在机为 b4f36f0 镜像加真机修复，使用 7.3.0 内核和现有
+Mu/ESP。Nura 参照其 2026-12-10 的 r184 / device r113 记录。
+以下状态按功能实测填写，内核修订和发行包仍各自独立。
+
+| 子系统 | Marathon 已有证据 | 距 Nura 验收还差什么 |
+| --- | --- | --- |
+| 启动链、存储、调试 | 复用 Mu、ESP、UUID 根分区、USB NCM，正常入口已重复进桌面。slot B 标记成功，Mu 菜单保留 USB 调试入口。 | 用新烤制镜像复现，验证出厂状态和恢复路径。 |
+| 显示、触控、GPU | DSI-1、背光和 DRM 正常，Marathon 图形会话与 PIN 解锁实测，Goodix 定向绑定成功，renderD128 可用。 | 多档刷新、自动亮度、熄屏唤醒、长跑帧时间和 UBWC 实测。 |
+| PAS、ADSP、SSC | PAS 从 sysinit 启动，ADSP/CDSP/MPSS 起来，FastRPC 和 SSC 加速度计实测，加速度计通过后再启动图形会话。 | 旋转、光感和距离传感的 UI 联动，陀螺仪和罗盘逐项验收。 |
+| 声卡 | 沿用 Nura 的绑定和 UCM，MEIZU20 ALSA 卡重启后在首轮绑定出现。 | 通过 Marathon 的 PipeWire 分别验扬声器、听筒及两路麦克风。 |
+| Wi-Fi、WoWLAN | ath12k 关联并有 IPv4/IPv6，WoWLAN magic-packet 已配置，正确使用 wlp1s0。 | s2idle 前后保关联和地址、RTC/按键唤醒与背光恢复。 |
+| 蜂窝和 GNSS | modem remoteproc 已运行，QRTR LOC 等待通过，已带入 MM AFW 补丁和 mcfg。 | 5G 注册、强制走蜂窝的数据、SMS、双卡切换、GNSS 首定位。 |
+| 功耗 | 带入 memsleep、watchdog 和运行时功耗配置，开机时序已取证。 | Nura r184 的早期功耗参数和静默功耗测量须逐项对照。 |
+| 手电筒 | 已确认真实的 SY7808 两路 LED 可点亮，Marathon 快捷开关仍挑到空通道。 | 接入正确双路，验快捷开关、亮度上限和熄灭。 |
+| 其余外设 | 蓝牙控制器、震动驱动已有枚举或加载证据，相机、USB OTG 等沿用底座素材。 | 蓝牙音频/HID、震动反馈、四摄取流和 USB OTG 等尚需在 Marathon 测。 |
+
+### 固化回执
+
+Marathon 设备包 `1.0.0-r8` 已在 Fedora 宿主的 arm64 Alpine
+容器构建成功。验包确认架构、post-install、PAS 模块列表、
+WoWLAN 服务以及 manifest 生成的 profile 均匹配源码。
+本地构建产物是 `temp/verified-r8/device-meizu-meizu20-marathon-1.0.0-r8.apk`，
+SHA-256 为
+`9518be1e6bac836afa3950d4a7ce0a8cd583a0043a193773a56e0610ec261ac0`。
+现机仍是已验证的 b4f36f0 加真机修复。r8 完整镜像安排在下会话产出。
+
+### 下会话入口
+
+优先完成 **r8 干净镜像复现**。用当前 Marathon 提交跑
+`.github/workflows/image.yml`，设备选 `meizu-meizu20`，产出匹配的
+ESP 和 rootfs。镜像发布门须验证 r8、`/sbin/init`、PAS 黑名单
+和 `wlp1s0` WoWLAN，校验两件镜像的哈希。设备 profile 由 manifest
+生成；手工 pmbootstrap 路线也只在暂存 aport 中生成 profile，
+避免把历史副本带回源码。需要全量刷写时先落实 userdata 的保留
+或回退方式，沿用现有 Mu、ESP 调试入口及配套镜像；Nura 和主线
+源码供只读对照。
+
+镜像通过后，在同一会话验 **两次正常启动和一次 Wi-Fi s2idle
+恢复**。以现机 ADSP 约 4 秒、SSC 与声卡约 31 秒、桌面约
+32 秒为对照，记录偏差和关键链；验 Wi-Fi 关联与地址、唤醒后
+触控和背光。现机可作为对照。若干净镜像未复现，先停在镜像
+差分和回退，后续外设接线延后。
+
+上述通过后再做 SY7808 快捷开关，并从真实出声和录音开始补
+PipeWire 验收。当前一轮的发布门用四组 ext4 样例覆盖正确配置、
+空黑名单、旧 wlan0 和缺 `/sbin/init`。
