@@ -11,6 +11,8 @@ import Sailfish.Silica 1.0 as S
 import MarathonApp.Camera 1.0
 
 SettingsBase {
+    id: root
+
     // DeclarativeSettings::StoragePathStatus of the Jolla Camera, for
     // Settings.storagePathStatus (always NotSet: no memory card support).
     enum StoragePathStatus {
@@ -40,7 +42,7 @@ SettingsBase {
             "flash": ((globalSettings.captureMode == "image") && (globalSettings.position === Camera.BackFace) ? Camera.FlashAuto : Camera.FlashOff)
         })
 
-    readonly property bool defaultSettings: modeSettings.iso === settingsDefaults["iso"] && modeSettings.timer === settingsDefaults["timer"] && modeSettings.viewfinderGrid === settingsDefaults["viewfinderGrid"] && modeSettings.exposureMode === settingsDefaults["exposureMode"] && modeSettings.flash == settingsDefaults["flash"]
+    readonly property bool defaultSettings: modeSettings.iso === settingsDefaults["iso"] && modeSettings.timer === settingsDefaults["timer"] && globalSettings.viewfinderGrid === settingsDefaults["viewfinderGrid"] && modeSettings.exposureMode === settingsDefaults["exposureMode"] && modeSettings.flash == settingsDefaults["flash"]
 
     function reset() {
         var basePath = globalSettings.path + "/" + modeSettings.path;
@@ -140,7 +142,7 @@ SettingsBase {
                     "exposureMode": Camera.ExposureManual,
                     "meteringMode": Camera.MeteringMatrix,
                     "timer": 0,
-                    "aspectRatio": globalSettings.captureMode === "image" ? photoAspectRatio : CameraConfigs.AspectRatio_16_9,
+                    "aspectRatio": globalSettings.captureMode === "image" ? root.photoAspectRatio : CameraConfigs.AspectRatio_16_9,
                     "enableHighres": false
                 };
                 for (var key in defaults) {

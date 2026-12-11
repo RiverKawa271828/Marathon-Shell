@@ -664,7 +664,7 @@ Page {
             delegate: WebTab {
                 browser: page.browser
                 tabModel: page.browser.normalTabs
-                pageStack: page.pageStack
+                pageStack: page.browser.pageStack
                 directAllowed: page.directAllowed
                 obscuredBottom: page.obscuredBottom
                 onScrolled: function (dy) {
@@ -698,7 +698,7 @@ Page {
             delegate: WebTab {
                 browser: page.browser
                 tabModel: page.browser.privateTabs
-                pageStack: page.pageStack
+                pageStack: page.browser.pageStack
                 directAllowed: page.directAllowed
                 obscuredBottom: page.obscuredBottom
                 onScrolled: function (dy) {
@@ -1176,7 +1176,7 @@ Page {
             // A text field's edit bar, unless WebKit has spelling to offer.
             if (info.editable && !info.linkUrl && !info.imageUrl && !info.misspelled) {
                 if (info.editMenu && editMenuLoader.item)
-                    editMenuLoader.item.open(tab, info);
+                    (editMenuLoader.item as EditMenu).open(tab, info);
                 return;
             }
             if (editMenuLoader.item)

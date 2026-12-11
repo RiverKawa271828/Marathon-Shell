@@ -84,10 +84,12 @@ class RootInstall(unittest.TestCase):
 
 OS_RELEASE = 'IMAGE_ID=zinwa-q25\nVARIANT_ID=marathon\nVERSION_ID=edge\nIMAGE_VERSION="26110101"\n'
 STEM = 'zinwa-q25_marathon_edge_'
-# The loop mount, as a link to the image's stand-in tree; systemctl records
-# what it was asked.
-MOUNT = ('#!/bin/sh\n[ "$1" = -o ] && [ "$2" = loop ] || exit 1\n'
-         'rmdir "$4" && ln -s "$3.d" "$4"\n')
+# The loop mount, as a link to the image's stand-in tree, and the private
+# bind of the root, as a link to it; systemctl records what it was asked.
+MOUNT = ('#!/bin/sh\ncase "$1 $2" in\n'
+         '"-o loop") rmdir "$4" && ln -s "$3.d" "$4" ;;\n'
+         '"--bind --make-private") rmdir "$4" && ln -s "$3" "$4" ;;\n'
+         '*) exit 1 ;;\nesac\n')
 UMOUNT = '#!/bin/sh\nrm "$1"\n'
 SYSTEMCTL = '#!/bin/sh\necho "$@" >> "$(dirname "$0")/systemctl.log"\n'
 
@@ -181,6 +183,14 @@ class Arm(unittest.TestCase):
                          'root:*:20500::::::\nuser:$6$salt$hash:20420:0:99999:7:::\nnew:!:20500::::::\n')
         self.assertEqual((shipped / 'etc/shadow').stat().st_mode & 0o777, 0o640)
 
+    def test_the_remote_connection_settings_move_to_the_new_root(self):
+        shipped = self.image('26110201')
+        conf = 'etc/ssh/sshd_config.d/50-marathon-remote-connection.conf'
+        (self.root / conf).parent.mkdir(parents=True, exist_ok=True)
+        (self.root / conf).write_text('PasswordAuthentication yes\n')
+        self.arm()
+        self.assertEqual((shipped / conf).read_text(), 'PasswordAuthentication yes\n')
+
     def test_reboot_restarts_once_armed(self):
         self.image('26110201')
         self.arm('--reboot')
@@ -247,6 +257,18 @@ class Arm(unittest.TestCase):
         self.assertIn(f'images/{name}.ext4', fallback)
         self.assertTrue(fallback.endswith('version 0\n'))
         self.assertTrue((self.entries / f'marathon-q25-b-{STEM}26110301+3.conf').exists())
+
+    def test_sync_boot_unmounts_its_private_view_of_the_root(self):
+        self.image('26110201')
+        self.arm()
+        name = f'{STEM}26110201'
+        entry = (self.entries / f'marathon-q25-b-{name}+3.conf').read_text()
+        self.boot(next(line for line in entry.splitlines() if line.startswith('options ')))
+        cmd = ['sh', str(SCRIPT), '--esp', str(self.esp), '--carrier', str(self.carrier),
+               '--root', str(self.root), '--no-remount', 'sync-boot']
+        subprocess.run(cmd, check=True, capture_output=True, text=True,
+                       env=dict(os.environ, PATH=f'{self.bin}:{os.environ["PATH"]}'))
+        self.assertFalse((self.root / 'run/q25-root-self').is_symlink())
 
     def test_refuses_when_the_booted_entry_is_unknown(self):
         self.image('26110201')

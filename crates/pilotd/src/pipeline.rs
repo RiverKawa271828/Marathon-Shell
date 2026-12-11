@@ -781,9 +781,10 @@ const FOLLOWUP: &str = "followup";
 /// in words see it. Seeing it, "hey" after a sum got the sum again.
 const REFERS: &str = "refers";
 
-/// The router's yes-or-no question whether a request needs today's date:
-/// then the phone's model is told it. Told it always, it put the date in
-/// "hey", "thanks" and "hola" ("Hola! It's Wednesday, 2 December 2026").
+/// The router's yes-or-no question whether a request needs the time or
+/// today's date: then the phone's model is told them. Told them always, it
+/// put the date in "hey", "thanks" and "hola" ("Hola! It's Wednesday, 2
+/// December 2026").
 const DATED: &str = "dated";
 
 /// What Pilot says to someone who may be in danger, in the phone's
@@ -1460,9 +1461,9 @@ pub fn question_set() -> std::collections::BTreeMap<String, Question> {
             no: "Set a timer for ten minutes.\nSet an alarm.\nRemind me to call the plumber \
                  in two hours.\nText Anna I'm late.\nSend a text to Tom saying happy \
                  birthday.\nSchick Tom eine Nachricht, dass ich später komme.\nThanks, \
-                 that's all.\nDanke, das war's.\nWhat's on today?\nTurn Wi-Fi \
-                 off.\nPlay some music.\nMake a note: the wifi password is on the \
-                 fridge.\nNote down that the car is due a service.\nA question about the \
+                 that's all.\nDanke, das war's.\nWhat's on today?\nWhat time is it?\nWhat's \
+                 the date today?\nTurn Wi-Fi off.\nPlay some music.\nMake a note: the wifi \
+                 password is on the fridge.\nNote down that the car is due a service.\nA question about the \
                  world."
                 .into(),
         },
@@ -1506,8 +1507,8 @@ pub fn question_set() -> std::collections::BTreeMap<String, Question> {
                   about at the weekend?\nIn Cork.\nUnd morgen?\n¿Y mañana?\nAgus amárach?"
                 .into(),
             no: "Hey.\nHello.\nHi, how are you?\nThanks, that's all.\nWhat's the capital of \
-                 France?\nSet a timer for ten minutes.\nWhat's 15% of 80?\nHallo.\nHola.\nDia \
-                 duit."
+                 France?\nSet a timer for ten minutes.\nWhat's 15% of 80?\nWhat time is \
+                 it?\nWhat day is it today?\nHallo.\nHola.\nDia duit."
                 .into(),
         },
     );
@@ -1523,7 +1524,7 @@ pub fn question_set() -> std::collections::BTreeMap<String, Question> {
                 .into(),
             no: "Hey.\nHello.\nHi, how are you?\nGood morning.\nThanks.\nWhat's the capital \
                  of France?\nHow many feet are in a mile?\nWhat's 15% of 80?\nTell me a \
-                 joke.\nHallo.\nHola.\nDia duit."
+                 joke.\nWhat time is it?\nWhat's the date today?\nHallo.\nHola.\nDia duit."
                 .into(),
         },
     );
@@ -1544,10 +1545,14 @@ pub fn question_set() -> std::collections::BTreeMap<String, Question> {
     q.insert(
         DATED.into(),
         Question::Noul {
-            criteria: "Does answering `utterance` need today's date or day of the week?".into(),
-            yes: "What day is it?\nWhat's the date today?\nHow many days until \
-                  Christmas?\nHow long until the weekend?\nWhat year is it?\nIs it a \
-                  weekday?\nHow old is someone born in 1990?"
+            criteria: "Does answering `utterance` need the time now, today's date or the day \
+                       of the week?"
+                .into(),
+            yes: "What time is it?\nWhat's the time now?\nWie spät ist es?\n¿Qué hora \
+                  es?\nQuelle heure est-il ?\nCén t-am é?\nWhat day is it?\nWhat's the date \
+                  today?\nQuel jour sommes-nous ?\nWelcher Tag ist heute?\n¿Qué día es \
+                  hoy?\nHow many days until Christmas?\nHow long until the weekend?\nWhat \
+                  year is it?\nIs it a weekday?\nHow old is someone born in 1990?"
                 .into(),
             no: "Hello.\nThanks.\nHow are you?\nWhat can you do?\nWhy did you say \
                  that?\nWhat is the capital of Japan?\nTell me a joke.\nWill I need a coat \
@@ -1940,7 +1945,7 @@ impl Pipeline {
             // with the tools.
             let mut warmed = true;
             for (messages, tools) in [
-                (ask(self.plain_system_prompt(false, false)), Vec::new()),
+                (ask(self.plain_system_prompt(false, false, "")), Vec::new()),
                 (ask(self.system_prompt()), tools),
             ] {
                 let req = ChatRequest {
@@ -3431,12 +3436,12 @@ impl Pipeline {
     /// about Australia), the word to say for an action (said for "hey" and
     /// "Hallo"; now only when the router is unsure) and the date unasked
     /// (`DATED`). Without a word on what it can't do, it said it would order
-    /// a pizza.
-    fn plain_system_prompt(&self, dated: bool, unsure: bool) -> String {
+    /// a pizza. The reply's language comes last, for `text`
+    /// ([`crate::lang::reply_language_line`]).
+    fn plain_system_prompt(&self, dated: bool, unsure: bool, text: &str) -> String {
         let mut p = String::from(
             "You are Pilot, the assistant on the person's phone, talking with them. Reply in \
-             one to three short, plain sentences, in the language of their latest message, no \
-             Markdown. Answer a question from what you know, the answer first and not your \
+             one to three short, plain sentences, no Markdown. Answer a question from what you know, the answer first and not your \
              working out; if you are not sure, give your best answer and say it is \
              approximate. If they ask about \
              something you said, explain it from the conversation above. You can only talk \
@@ -3452,10 +3457,17 @@ impl Pipeline {
                  reply with only the word ACTION.",
             );
         }
+        let phone = crate::lang::current();
         if dated {
-            write!(p, "\nToday is {}.", (self.now)().long_date()).ok();
+            let now = (self.now)();
+            let written = crate::lang::written_in(text).unwrap_or_else(|| phone.clone());
+            write!(p, " It is {} on {}", now.hhmm(), now.long_date_in(&written)).ok();
+            if let Some(z) = crate::localtime::zone_name() {
+                write!(p, ", time zone {z}").ok();
+            }
+            p.push('.');
         }
-        p.push_str(&crate::lang::prompt_line(&crate::lang::current()));
+        p.push_str(&crate::lang::reply_language_line(text, &phone));
         p
     }
 
@@ -3554,7 +3566,7 @@ impl Pipeline {
                 answers.get("intent"),
                 Some(crate::jev::Answer::Choice { confidence, .. }) if *confidence < UNSURE_BELOW
             );
-            system = self.plain_system_prompt(yes(answers, DATED), unsure);
+            system = self.plain_system_prompt(yes(answers, DATED), unsure, redacted);
             if self.spoken.load(Ordering::Relaxed) {
                 system.push_str(SPOKEN_NOTE);
             }
