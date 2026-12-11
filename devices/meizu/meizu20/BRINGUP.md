@@ -189,7 +189,7 @@ Key profile choices and why:
 | `panel_depth` | `10` | the panel is 10 bpc with DSC |
 | `panel_dither` | `0` | 10-bit OLED; dithering only burns fill rate |
 | `display_technology` | `oled` | AMOLED |
-| `display_cutout` | `540,0,62,116` | stock `DisplayCutout` bounding rect for the centred punch hole |
+| `display_cutout` | `509,0,62,116` | Flyme's centred camera path, rounded outward, and stock top safe inset |
 | `panel_orientation` | `none` | the panel is natively 1080×2400 portrait |
 | `doze_dpms` | `1` | nura's driver does a real panel sleep again since r95; set `0` only if wake artifacts return |
 | `brightness_floor` | `0.01` | driver clamps at 15/3515; measure the visible floor before shipping |

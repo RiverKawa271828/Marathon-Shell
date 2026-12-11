@@ -55,7 +55,7 @@ quirks = [
   "DSC command mode: the driver replays the stock PPS and compression tables; do not replace it with a generic DSI panel driver",
   "backlight is DCS brightness, max 3515, driver floor 15; /sys/class/backlight is the interface",
   "native portrait 1080x2400: panel_orientation is none and touch reports in the same frame",
-  "stock DisplayCutout bounding rect is (540,0)-(602,116) on the 1080x2400 screen; stock also rounds the corners at radius 101",
+  "Flyme's cutout path gives a centred circle with radius 30.73 px and a 116 px top safe inset; stock also rounds the corners at radius 101",
   "since nura r95 the default is a real panel sleep (bloff_default=false); boe_meizu20.bloff_default=1 is the old keep-DDIC-awake escape hatch",
 ]
 
@@ -115,7 +115,8 @@ cpu_governor = "schedutil"
 panel_depth = 10
 panel_dither = false
 display_technology = "oled"
-display_cutout = "540,0,62,116"
+# Flyme's cutout path is relative to the screen centre (540 px).
+display_cutout = "509,0,62,116"
 panel_orientation = "none"
 # Driver floor is 15/3515; measure the comfortable floor in a dark room.
 brightness_floor = 0.01

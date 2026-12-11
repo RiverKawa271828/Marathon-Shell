@@ -98,6 +98,9 @@ a random reboot.
   `Rect(540, 0 - 602, 116)` on a 1080×2400 screen → `540,0,62,116`.
   Stock also rounds the corners with radius 101; Marathon has no profile
   key for that.
+  For Marathon, use the same log entry's camera path and top inset.
+  The circle has radius 30.73 px around the 540 px screen centre, giving
+  `509,0,62,116` after rounding outward and keeping Flyme's top inset.
 - Physical density: stock reports 403.411 × 401.052 dpi and uses Android
   density 450. `panel_dpi = 402` is the measured value; `force_dpi`
   controls the shell's scale (402 = physical, 450 = stock-like, 336 =
