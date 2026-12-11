@@ -33,7 +33,7 @@
 # killed the PAS remoteprocs on the first flash.
 pkgname=device-meizu-meizu20-marathon
 pkgver=1.0.0
-pkgrel=8
+pkgrel=9
 pkgdesc="Meizu 20 Marathon session, UI profile and hardware services"
 url="https://github.com/RiverKawa271828/Marathon-Shell"
 arch="aarch64"
@@ -71,6 +71,7 @@ install="$pkgname.post-install"
 source="device-profile.conf meizu20-shell-session meizu20-eglfs-kms.json
  greetd-meizu20.toml 50-meizu20-session.conf 60-meizu20-watchdog.conf
  50-device-meizu-meizu20-marathon.preset
+ 50-marathon-deckard.rules
  meizu-touch-load.sh meizu-amps-load.sh meizu-bind-988000.sh
  meizu-touch.service meizu-amps.service meizu-retimer.service
  meizu-noswr.service meizu-quiet.service meizu-memsleep.service meizu-wowlan.service
@@ -110,6 +111,9 @@ package() {
 	install -Dm644 "$srcdir/greetd-meizu20.toml" "$pkgdir/etc/greetd/meizu20-config.toml"
 	install -Dm644 "$srcdir/50-meizu20-session.conf" \
 		"$pkgdir/usr/lib/systemd/system/greetd.service.d/50-meizu20-session.conf"
+	# The unprivileged Deckard session starts this system unit on demand.
+	install -Dm644 "$srcdir/50-marathon-deckard.rules" \
+		"$pkgdir/usr/share/polkit-1/rules.d/50-marathon-deckard.rules"
 	# No hardware watchdog feed until the qcom_wdt interaction is proven
 	# on the Marathon stack (overrides base-config's 15 s; sleep here is
 	# s2idle only and skips syscore).
@@ -289,6 +293,7 @@ aa42f11814a3110af42e535c8f32c0f972a7a8b166e27f6a817332c4273bfcee6ea755eb0e515683
 eb67142506ac19a38f6578fbda84126fe4d0bacf9df3c796f9d5cccf44eee4d6e936c8ec6333cded2e52ac27ee9cd1bce2daea19a9e0394a42790597d4b85255  50-meizu20-session.conf
 ef5c1273c56ab1bd18cf183ed41efd948da8ecef6688f45d5c31cb23ca6e17e82da386a14499c6bf0a2f83833c7bbb52b92d3515ef9fdb3be0306279eeff7c93  60-meizu20-watchdog.conf
 e9c91e6dc7048c5c1d6b3d03620b08065688db77ca0300ca53813ac8b5b124a99a2b196d745aa0c3444a57f8c68e8118bc0bfe1d2699df4ab72ee7c81e4ddeb9  50-device-meizu-meizu20-marathon.preset
+e4d9c1dc757e14591323b8e4606bb6a5975a34a2dbf548d928ba84f80240882077abeeb19f867f5928c93e42d4e9d216648c445af265db2a8620bf355d034ce1  50-marathon-deckard.rules
 6386e9dc7f9dbfa83abd81bd4786c39c365f0dd91cf5ec85d601c23860840da15026ea5e741cfcc7682b42e08e89f886fdbcee641358077d5e527a7293c7fe57  meizu-touch-load.sh
 48ef95afe39a985a923e786813bd822bd08afdf1702edb32f3ae25962bd92069ba3d4f65564aabf67e894bd296b59998035518fa7c75b56df8a138ad15a2e9a1  meizu-amps-load.sh
 99d4196b2043876d2affc526e25a7f5df33c5472bb7c9d959fdb869b247cb31d75a3ff3834d866f591644deac3fb01be2b51119fd5a9e20237768a06e3d42a22  meizu-bind-988000.sh
