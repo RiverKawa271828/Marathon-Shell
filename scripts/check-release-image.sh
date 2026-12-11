@@ -10,7 +10,7 @@
 #   - no NetworkManager connection is baked in;
 #   - /sbin/init is systemd;
 #   - the Meizu 20 image uses the PAS-only blacklist override and the
-#     Marathon Wi-Fi device dependency;
+#     Marathon Wi-Fi device dependency and the Deckard start rule;
 #   - every file SHA256SUMS lists is a regular file beside it, not a
 #     symlink, and matches its hash;
 #   - each APORT named is installed at the pkgver-pkgrel of its APKBUILD in
@@ -109,6 +109,13 @@ for aport in "$@"; do
             echo "ok   meizu20: WoWLAN waits for wlp1s0"
         else
             bad "meizu20: expecting WoWLAN to wait for wlp1s0 without a wlan0 dependency"
+        fi
+
+        if cmp -s <(cat_img /usr/share/polkit-1/rules.d/50-marathon-deckard.rules) \
+            "$APORTS/$aport/50-marathon-deckard.rules"; then
+            echo "ok   meizu20: Deckard Polkit start rule matches the device package"
+        else
+            bad "meizu20: Deckard Polkit start rule is missing or differs from the device package"
         fi
     fi
 done

@@ -116,7 +116,7 @@ Page {
                 width: parent.width
                 label: qsTr("Password")
                 placeholderText: page.remoteOn ? qsTr("New password") : label
-                description: !page.passwordOk && (text !== "" || !page.remoteOn) ? qsTr("At least 8 characters") : page.remoteOn ? qsTr("Type a new password and save it to change it") : qsTr("You log in as %1 with this password. Change it if you like.").arg(page.user)
+                description: !page.passwordOk && (text !== "" || !page.remoteOn) ? qsTr("At least 8 characters") : page.remoteOn ? qsTr("The current password stays active. Enter and save a new one to change it.") : qsTr("You log in as %1 with this password. Change it if you like.").arg(page.user)
                 errorHighlight: text !== "" && !page.passwordOk
                 inputMethodHints: Qt.ImhNoPredictiveText | Qt.ImhNoAutoUppercase | Qt.ImhSensitiveData
                 EnterKey.iconSource: "image://theme/icon-m-enter-close"

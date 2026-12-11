@@ -31,6 +31,9 @@ use crate::night_light::{self, Plan, Schedule};
 use crate::{eink, flashlight, log};
 use marathon_eink::Waveform;
 
+#[path = "display_light.rs"]
+mod light;
+
 #[cxx_qt::bridge(namespace = "marathon")]
 pub mod qobject {
     #[namespace = ""]
@@ -42,7 +45,7 @@ pub mod qobject {
     extern "RustQt" {
         #[qobject]
         #[qproperty(bool, available, READ, CONSTANT)]
-        #[qproperty(bool, light_available, cxx_name = "lightAvailable", READ, CONSTANT)]
+        #[qproperty(bool, light_available, cxx_name = "lightAvailable", READ, NOTIFY)]
         #[qproperty(
             bool,
             proximity_available,
@@ -270,6 +273,7 @@ pub struct DisplayRust {
     keyboards_lit: bool,
     keyboard_presses: u64,
     sensors: Option<Sender<(bool, bool)>>,
+    ambient_sensor: Option<Sender<bool>>,
     accelerometer: Option<Sender<bool>>,
     rotation_wanted: bool,
     android_rotation: u32,
@@ -321,6 +325,7 @@ impl Default for DisplayRust {
             keyboards_lit: false,
             keyboard_presses: 0,
             sensors: None,
+            ambient_sensor: None,
             accelerometer: None,
             rotation_wanted: false,
             android_rotation: 0,
@@ -493,6 +498,30 @@ impl Display {
             rust.light_available = true;
             rust.proximity_available = channels.proximity.is_some();
             rust.sensors = Some(tx);
+        } else {
+            let (tx, rx) = async_channel::unbounded();
+            let qt = self.qt_thread();
+            io::each_system_bus(move |bus| {
+                let (qt, rx) = (qt.clone(), rx.clone());
+                async move {
+                    light::follow(&bus, &rx, &move |reading| {
+                        qt.queue(move |mut obj| match reading {
+                            light::Reading::Available(available) => {
+                                if obj.light_available != available {
+                                    set!(obj, light_available, light_available_changed, available);
+                                    obj.as_mut().rust_mut().smoothed_lux = None;
+                                    obj.as_mut().rust_mut().dwell = None;
+                                    obj.want_sensors();
+                                }
+                            }
+                            light::Reading::Lux(lux) => obj.lux(lux),
+                        })
+                        .ok();
+                    })
+                    .await;
+                }
+            });
+            self.as_mut().rust_mut().ambient_sensor = Some(tx);
         }
         crate::compass::start(Path::new(&iio_dir.to_string()));
         let (tx, rx) = async_channel::bounded(8);
@@ -506,6 +535,7 @@ impl Display {
         self.plan_night_light();
         let push = |obj: Pin<&mut Self>| ipc::signal("Display", "StateChanged", (state(&obj),));
         self.as_mut().on_auto_brightness_changed(push).release();
+        self.as_mut().on_light_available_changed(push).release();
         self.as_mut().on_rotation_locked_changed(push).release();
         self.as_mut().on_rotation_available_changed(push).release();
         self.as_mut().on_brightness_changed(push).release();
@@ -742,19 +772,15 @@ impl Display {
     }
 
     fn set_auto_brightness(mut self: Pin<&mut Self>, enabled: bool) {
-        // Off, and not settable, without a light sensor.
-        set!(
-            self,
-            auto_brightness,
-            auto_brightness_changed,
-            enabled && self.light_available
-        );
+        // Keep the preference while a D-Bus sensor is starting or restarting.
+        set!(self, auto_brightness, auto_brightness_changed, enabled);
         self.want_sensors();
     }
 
     fn lux(mut self: Pin<&mut Self>, lux: i32) {
         set!(self, ambient_light, ambient_light_changed, lux);
         if !self.auto_brightness
+            || !self.screen_on
             || self.nightshade
             || self
                 .manual_at
@@ -964,13 +990,12 @@ impl Display {
     /// a call wants it; the accelerometer while a lit screen shows an app
     /// that may rotate.
     fn want_sensors(&self) {
+        let want_light = self.auto_brightness && self.screen_on && !self.nightshade;
         if let Some(sensors) = &self.sensors {
-            sensors
-                .try_send((
-                    self.auto_brightness && self.screen_on && !self.nightshade,
-                    self.proximity_wanted,
-                ))
-                .ok();
+            sensors.try_send((want_light, self.proximity_wanted)).ok();
+        }
+        if let Some(sensor) = &self.ambient_sensor {
+            sensor.try_send(want_light).ok();
         }
         if let Some(accelerometer) = &self.accelerometer {
             accelerometer
@@ -1469,10 +1494,18 @@ async fn sensors(
 trait SensorProxy {
     fn claim_accelerometer(&self) -> zbus::Result<()>;
     fn release_accelerometer(&self) -> zbus::Result<()>;
+    fn claim_light(&self) -> zbus::Result<()>;
+    fn release_light(&self) -> zbus::Result<()>;
     #[zbus(property)]
     fn has_accelerometer(&self) -> zbus::Result<bool>;
     #[zbus(property)]
     fn accelerometer_orientation(&self) -> zbus::Result<String>;
+    #[zbus(property)]
+    fn has_ambient_light(&self) -> zbus::Result<bool>;
+    #[zbus(property)]
+    fn light_level_unit(&self) -> zbus::Result<String>;
+    #[zbus(property)]
+    fn light_level(&self) -> zbus::Result<f64>;
 }
 
 fn orientation(proxy: &str) -> Option<&'static str> {
