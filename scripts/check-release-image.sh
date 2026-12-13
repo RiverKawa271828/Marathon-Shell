@@ -9,8 +9,8 @@
 #     (MARATHON_DEV_SSH_KEY was empty);
 #   - no NetworkManager connection is baked in;
 #   - /sbin/init is systemd;
-#   - the Meizu 20 image uses the PAS-only blacklist override and the
-#     Marathon Wi-Fi device dependency and the Deckard start rule;
+#   - the Meizu 20 image uses the PAS-only blacklist override, the
+#     PHY-based WoWLAN unit and the Deckard start rule;
 #   - every file SHA256SUMS lists is a regular file beside it, not a
 #     symlink, and matches its hash;
 #   - each APORT named is installed at the pkgver-pkgrel of its APKBUILD in
@@ -102,13 +102,13 @@ for aport in "$@"; do
             bad "meizu20: root firmware blacklist must retain the vendor entries except qcom_q6v5_pas"
         fi
 
-        wowlan=$(cat_img /usr/lib/systemd/system/meizu-wowlan.service)
-        if grep -Fxq 'After=sys-subsystem-net-devices-wlp1s0.device' <<< "$wowlan" &&
-            grep -Fxq 'Wants=sys-subsystem-net-devices-wlp1s0.device' <<< "$wowlan" &&
-            ! grep -qE '^(After|Wants|Requires)=.*sys-subsystem-net-devices-wlan0\.device' <<< "$wowlan"; then
-            echo "ok   meizu20: WoWLAN waits for wlp1s0"
+        wowlan="$APORTS/$aport/meizu-wowlan.service"
+        if cmp -s <(cat_img /usr/lib/systemd/system/meizu-wowlan.service) \
+            "$wowlan" &&
+            ! grep -Eq '^[[:space:]]*[^#;[:space:]][^=]*=.*sys-subsystem-net-devices-.*\.device' "$wowlan"; then
+            echo "ok   meizu20: WoWLAN unit matches the device package and has no netdev dependency"
         else
-            bad "meizu20: expecting WoWLAN to wait for wlp1s0 without a wlan0 dependency"
+            bad "meizu20: WoWLAN unit must match the device package and have no netdev dependency"
         fi
 
         if cmp -s <(cat_img /usr/share/polkit-1/rules.d/50-marathon-deckard.rules) \
