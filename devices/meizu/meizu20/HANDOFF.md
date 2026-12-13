@@ -1028,5 +1028,14 @@ Deckard r68 → r70，独立检出和构建钉子均为 `030a7999`。Android 基
 Deckard Bridge 和 Container 共 124 项测试通过，含私有 D-Bus 集成测试。
 蜂窝重试、电源回归、10 台设备清单和三个构建目标的两阶段矩阵检查通过。
 候选提交 `d942ab0c0` 已推送，[云端构建 49134163295](https://github.com/RiverKawa271828/Marathon-Shell/actions/runs/49134163295) 已取消。
-下一轮按[移植流程](BRINGUP.md#current-workflow)完成设备改动后，与 Marathon 新版一起构建，
-再真机复验设置向导、Android 缩放及触控。
+
+**下轮入口。** 设备仍运行 `26121102`，用户报告的开机基线为 32 秒。
+按[移植流程](BRINGUP.md#current-workflow)，先从 Nura 设备包 r115/r116 移植
+Mic1/Mic2 双单声道和已验证的听筒保护链工作点，核对 WoWLAN 的设备依赖。
+CSPL 校准哨兵修复已在设备包 r11。此前对照确认了 UCM 差异，移植改动
+留待下轮提交。设备改动和 Marathon 新版用同一次候选构建。
+
+用户刷机，验收首次设置自动息屏、手动熄屏与唤醒、32 秒开机基线、Android
+缩放/触控/键盘，以及应用层两路录音和听筒。记录镜像版本、结果和剩余问题，
+已通过的项目从活跃待办撤下。Nura 全新镜像的 RTC/电源键唤醒与整机审计
+在 Nura 装机窗口完成。
