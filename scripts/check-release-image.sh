@@ -9,8 +9,8 @@
 #     (MARATHON_DEV_SSH_KEY was empty);
 #   - no NetworkManager connection is baked in;
 #   - /sbin/init is systemd;
-#   - the Meizu 20 image uses the PAS-only blacklist override, the
-#     PHY-based WoWLAN unit and the Deckard start rule;
+#   - the Meizu 20 image uses the PAS/IPA blacklist override, carrier APN
+#     profiles, the PHY-based WoWLAN unit and the Deckard start rule;
 #   - every file SHA256SUMS lists is a regular file beside it, not a
 #     symlink, and matches its hash;
 #   - each APORT named is installed at the pkgver-pkgrel of its APKBUILD in
@@ -93,14 +93,23 @@ for aport in "$@"; do
     if [ "$have" = "$want" ]; then echo "ok   package: $aport $have"; else bad "package: $aport is '${have:-not installed}', its aport is $want"; fi
     if [ "$aport" = device-meizu-meizu20-marathon ]; then
         vendor_blacklist=$(cat_img /usr/lib/modprobe.d/no-firmware.conf |
-            awk '$1 == "blacklist" && $2 != "qcom_q6v5_pas" { print $2 }' | sort -u)
+            awk '$1 == "blacklist" && $2 != "qcom_q6v5_pas" && $2 != "ipa" { print $2 }' | sort -u)
         root_blacklist=$(cat_img /etc/modprobe.d/no-firmware.conf |
             awk '$1 == "blacklist" { print $2 }' | sort -u)
         if [ -n "$vendor_blacklist" ] && [ "$root_blacklist" = "$vendor_blacklist" ]; then
-            echo "ok   meizu20: PAS-only firmware blacklist override"
+            echo "ok   meizu20: PAS/IPA firmware blacklist override"
         else
-            bad "meizu20: root firmware blacklist must retain the vendor entries except qcom_q6v5_pas"
+            bad "meizu20: root firmware blacklist must retain the vendor entries except qcom_q6v5_pas and ipa"
         fi
+
+        for profile in meizu-mobile-data-cbnet.nmconnection meizu-mobile-data-cmnet.nmconnection; do
+            if cmp -s <(cat_img "/usr/lib/NetworkManager/system-connections/$profile") \
+                "$APORTS/$aport/$profile"; then
+                echo "ok   meizu20: $profile matches the device package"
+            else
+                bad "meizu20: $profile is missing or differs from the device package"
+            fi
+        done
 
         wowlan="$APORTS/$aport/meizu-wowlan.service"
         if cmp -s <(cat_img /usr/lib/systemd/system/meizu-wowlan.service) \

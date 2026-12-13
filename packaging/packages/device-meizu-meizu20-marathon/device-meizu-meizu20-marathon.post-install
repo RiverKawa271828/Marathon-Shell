@@ -20,24 +20,49 @@
 # `modprobe -c`). Shadowing instead of deleting keeps apk's file audit
 # clean and survives mkinitfs reinstalls.
 #
-# Keep the other mkinitfs 3.12.9 blacklist entries effective. On the
-# repaired Marathon root (2026-12-11), releasing PAS alone brought
-# ADSP up at 3.4s, SSC through the accel barrier at 30.8s, and the
-# MEIZU20 ALSA card up on the first bind attempt.
+# IPA also needs rootfs coldplug. With IPA blocked, ModemManager sees
+# the QMI control port but cannot create a modem without rmnet_ipa0.
+# Keep the vendor file used by mkinitfs and the other rootfs exclusions.
 if [ -d /etc/modprobe.d ]; then
 	cat > /etc/modprobe.d/no-firmware.conf << 'SHADOW'
 # device-meizu-meizu20-marathon: shadow of mkinitfs's no-firmware.conf
-# with the qcom_q6v5_pas entry dropped (see the overlay post-install).
+# with the qcom_q6v5_pas and ipa entries dropped.
 # Everything else stays exactly as mkinitfs shipped it.
 blacklist ath11k
 blacklist btintel
 blacklist btqca
 blacklist btusb
-blacklist ipa
 blacklist venus_core
 SHADOW
 	chmod 644 /etc/modprobe.d/no-firmware.conf
 fi
+
+# NetworkManager can save an editable copy of the old Broadnet profile
+# under /etc. That copy otherwise wins over the corrected vendor keyfile.
+for profile in /etc/NetworkManager/system-connections/*.nmconnection; do
+	[ -f "$profile" ] && [ ! -L "$profile" ] || continue
+	grep -qxF 'uuid=30e37ba8-54b4-4df5-953d-9570be1d05c8' "$profile" || continue
+	grep -qxF 'apn=cbnet' "$profile" || continue
+	if grep -q '^sim-operator-id=' "$profile" &&
+		! grep -qxF 'sim-operator-id=46015' "$profile"; then
+		continue
+	fi
+	if grep -qxF 'autoconnect=false' "$profile" &&
+		grep -qxF 'sim-operator-id=46015' "$profile"; then
+		continue
+	fi
+	tmp=$(mktemp "${profile%/*}/.meizu20-apn.XXXXXX") || exit 1
+	if ! sed -e '/^autoconnect=/d' -e '/^sim-operator-id=/d' \
+		-e '/^\[connection\]$/a autoconnect=false' \
+		-e '/^\[gsm\]$/a sim-operator-id=46015' "$profile" > "$tmp" ||
+		! grep -qxF 'autoconnect=false' "$tmp" ||
+		! grep -qxF 'sim-operator-id=46015' "$tmp" ||
+		! mv -f "$tmp" "$profile"; then
+		unlink "$tmp"
+		exit 1
+	fi
+done
+
 # Reload the units/rules this overlay lays down. Best-effort: the image
 # build chroot has no running systemd.
 if [ -x /bin/systemctl ]; then

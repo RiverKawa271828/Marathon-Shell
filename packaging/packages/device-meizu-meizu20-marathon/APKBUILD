@@ -28,12 +28,11 @@
 # mesa is Alpine's stock (no fork): this is a freedreno/Adreno device and
 # the fork's only functional patch is panfrost/Q25-specific (jolla posture;
 # the fork stays in the tree for the Q25 and the MP01).
-# post-install also shadows mkinitfs's no-firmware.conf out of the rootfs
-# modprobe config (see that file) - it deny-lists qcom_q6v5_pas, which
-# killed the PAS remoteprocs on the first flash.
+# The install hooks shadow mkinitfs's no-firmware.conf in the rootfs
+# modprobe config to allow both the PAS remoteprocs and IPA to probe.
 pkgname=device-meizu-meizu20-marathon
 pkgver=1.0.0
-pkgrel=12
+pkgrel=14
 pkgdesc="Meizu 20 Marathon session, UI profile and hardware services"
 url="https://github.com/RiverKawa271828/Marathon-Shell"
 arch="aarch64"
@@ -67,7 +66,7 @@ depends="
 	geoclue
 	"
 makedepends="build-base pkgconf libqmi-dev glib-dev"
-install="$pkgname.post-install"
+install="$pkgname.post-install $pkgname.post-upgrade"
 source="device-profile.conf meizu20-shell-session meizu20-eglfs-kms.json
  greetd-meizu20.toml 50-meizu20-session.conf 60-meizu20-watchdog.conf
  50-device-meizu-meizu20-marathon.preset
@@ -352,8 +351,8 @@ e5f0783b40cb7d304ff3da2ed5f7f9a658029c2c0a91976ad08fe9b9447b0c022aba174707f5cb6d
 877a424cd96715ee647c0324755c66a72068a9293f549303e37d1f907fdf6c0ff35e98691a847823481a605e534d93e61dc8086160de3b1cc6716aa91ae31704  meizu20-tftp-root.conf
 93733153b93ad2d1149f26841978e38360189a29565899d24c578e91e99192d99c0add9a25697ce32db418c8bb1269db1f19c7a1f6c736da215be0f5b174abc5  meizu20-sensors-tempjson.conf
 5dc53b91982133aeca9ada87d7c827671e2c30544220389f5463e3030b77f9699a3176aef1f9d551e8e11e206b8ff1b6622c231bdecc50c5a7d554c132b863bc  meizu20-gnss.conf
-7702f75e6a88b9b35c2baf258b9e662b92cda5e19fca8cc8d0f71452527ea1ef0729964ba565bf28403159bf17fe104875c2600c35ee92e7370354b20df73958  meizu-mobile-data-cbnet.nmconnection
-b5669206e6fea637c770351e8f2de2e9325a5541fab86e9f2f314118b8fef3dbfc266f3e78ea9c1d11be1740baa1e6958c91543ba4e91553dfa653eb7e2caf5a  meizu-mobile-data-cmnet.nmconnection
+2a9c895f56580d1f53a1eace3ab4a119c7cd2e36e680477fdad034a9632bf71e882d688a968b91d60d1c3cb2a73a50fe023c45dc2ad259b2bce12cc3fef4c4b5  meizu-mobile-data-cbnet.nmconnection
+ab556bdc88163e3ccbc560f2a35d97feb85166b39cb82e4a44d20517dba2021d399f0d17f1066abf7beb0d396ed936144963c20910fcacbc450a0819c8567b89  meizu-mobile-data-cmnet.nmconnection
 b7e623d6332a909a5e19f15177b3cf92e64e9d60f779a7a5ba4956a3b19a92ca891a71514bd2f549c05e53aec70884cba872d1a3f4af4dbe15dbfe89d138d860  meizu-gnss-xtra.c
 4900c9c0bfbe824e417518cffd01f540c6356c3f67df56600651753a260eb817d4fc3bc39b11c1bb22bb3071ff7d4f9f1bfb3a295a89f242f0068b9f9760f9fb  meizu-gnss-qrtr-wait.service
 f404181990492046fbd5bf63328829ba5783106190d0eaa31d53b5097307df76a9b2661ffa93475a81765069248378c49bafb490a45e046f3a6e04e097514b7a  meizu-gnss-xtra.service
