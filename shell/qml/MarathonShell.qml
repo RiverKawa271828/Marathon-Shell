@@ -1064,10 +1064,10 @@ Item {
         // blank the screen immediately.
         readonly property int effectiveInterval: SettingsManagerCpp ? SettingsManagerCpp.screenTimeout : defaultIntervalMs
 
-        readonly property bool armed: effectiveInterval > 0 && Display.screenOn && !SessionStore.isLocked && !AlarmManagerCpp.hasActiveAlarm
+        readonly property bool armed: SettingsManagerCpp.firstRunComplete && effectiveInterval > 0 && Display.screenOn && !SessionStore.isLocked && !AlarmManagerCpp.hasActiveAlarm
 
         // restart() on activity would start a timer whose `running` binding
-        // says no ("Never", locked, screen off) and break that binding for
+        // says no (setup, "Never", locked, screen off) and break that binding for
         // good, so every start and reset goes through rearm().
         function rearm() {
             if (armed)
@@ -2517,6 +2517,7 @@ Item {
 
         anchors.fill: parent
         z: Constants.zIndexLockScreen
+        idleEnabled: SettingsManagerCpp.firstRunComplete
         comboLength: comboEntry.combo.length
         onIdleExpired: reason => nightshade.idle(reason)
         onUnlockAccepted: {
@@ -2806,7 +2807,8 @@ Item {
                     if (Power.hasActiveCalls)
                         return;
                     Display.turnScreenOn("charger");
-                    chargerWakeOff.restart();
+                    if (SettingsManagerCpp.firstRunComplete)
+                        chargerWakeOff.restart();
                 }
                 chargingOverlay.show(true, Power.batteryLevel);
             }
