@@ -2,8 +2,8 @@
 
 **Status: bring-up.** Marathon has booted on the device. The owner reported
 32 seconds on image `26121102`. See the [handoff](HANDOFF.md) for test
-results and open issues. The December 14 candidate build was cancelled.
-The next build will combine the port fixes and the updated Marathon source.
+results and open issues. The next candidate combines Shell `r603`, Deckard
+`r70`, and the Meizu overlay `1.0.0-r12`.
 
 ## Current workflow
 
@@ -23,6 +23,24 @@ The next build will combine the port fixes and the updated Marathon source.
    boot time, and Android scaling, touch and keyboard in the updated image.
    Record the tested image and observed results in the handoff. Remove
    completed items from the active queue after device acceptance.
+
+## Overlay r12 acceptance
+
+The overlay ports the mixer controls from Nura `1717e13a`. Mic1 and Mic2
+each mirror their selected DMIC to both capture channels at the existing
+gain. Earpiece uses RCV `375/3`, the same gain as RCV in the stereo speaker
+route. The `r11` calibration fix remains in the protection path.
+
+- Record from each input in a PipeWire client with the same external sound
+  source and distance. Both channels should carry the selected mic, and a
+  mono recording should retain its level relative to either channel.
+- Start reference speech at low stream volume on the earpiece. Verify the
+  `375/3` mixer values, `Protection` firmware and `DSP_TX1` path, then
+  compare intelligibility with the r10 baseline.
+- From a cold boot, check that `meizu-wowlan.service` enables `magic-packet`
+  on `phy0` and that the session reaches the desktop near the 32-second
+  baseline. Verify Wi-Fi association and address after s2idle. The service
+  allows up to 30 seconds for PHY startup without a netdev dependency.
 
 ## Original port design
 
