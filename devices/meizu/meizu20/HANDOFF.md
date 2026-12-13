@@ -1027,5 +1027,6 @@ Deckard r68 → r70，独立检出和构建钉子均为 `030a7999`。Android 基
 
 Deckard Bridge 和 Container 共 124 项测试通过，含私有 D-Bus 集成测试。
 蜂窝重试、电源回归、10 台设备清单和三个构建目标的两阶段矩阵检查通过。
-当前为本地源码候选，待构建镜像并
-真机复验设置向导、Android 缩放及触控。
+候选提交 `d942ab0c0` 已推送，[云端构建 49134163295](https://github.com/RiverKawa271828/Marathon-Shell/actions/runs/49134163295) 已取消。
+下一轮按[移植流程](BRINGUP.md#current-workflow)完成设备改动后，与 Marathon 新版一起构建，
+再真机复验设置向导、Android 缩放及触控。

@@ -1,18 +1,35 @@
-# Meizu 20 (m2381) — Marathon bring-up plan
+# Meizu 20 (m2381) — Marathon bring-up
 
-> 2026-12-05: the boot-chain plan changed — nura's Mu firmware now provides
-> the standard UEFI boot menu + command line + initrd itself (ESP
-> `\nura\boot.conf`, `root=UUID`). Marathon is flashed as a whole-device
-> image for now; see BOOT-CHAINS.md and NEXT-SESSION-UEFI.md.
+**Status: bring-up.** Marathon has booted on the device. The owner reported
+32 seconds on image `26121102`. See the [handoff](HANDOFF.md) for test
+results and open issues. The December 14 candidate build was cancelled.
+The next build will combine the port fixes and the updated Marathon source.
 
+## Current workflow
 
-**Status: planning. No Marathon kernel or image has booted on this phone
-yet.** Everything below is either a fact measured on the device by the
+1. Follow the [upstream porting checklist](../../../docs/DEVICE_OVERLAYS.md#checklist-adding-a-new-device).
+   Put Meizu-specific settings in the device manifest or overlay, and shared
+   SM8550 defaults in the SoC manifest. Prefer runtime detection for hardware
+   the Shell can probe. Generate the device profile from the manifests.
+2. Before building, run `python3 tools/devices/devices.py check` and
+   `python3 scripts/ci/check-power-regressions.py`, plus tests for the parts
+   changed that round. Build through `scripts/build-meizu20-image.sh` or its
+   CI device target and verify the release gate, build commit and checksums.
+3. Meizu uses the [Mu-Silicium ESP and root image pair](../../../docs/install/MEIZU20.md#how-the-phone-boots).
+   Use the matched images from the same build, with the existing Mu firmware.
+4. Use the [upstream smoke tests](../../../docs/RELEASING.md#5-device-test-over-the-air-from-a-local-feed)
+   where the hardware supports them. On Meizu, also verify fresh setup across
+   the automatic screen timeout, manual power-key blank and wake, the cold
+   boot time, and Android scaling, touch and keyboard in the updated image.
+   Record the tested image and observed results in the handoff. Remove
+   completed items from the active queue after device acceptance.
+
+## Original port design
+
+The following baseline was assembled from measurements by the
 [nura-meizu-m2381](https://github.com/RiverKawa271828/nura-meizu-m2381)
 project (postmarketOS + Plasma Mobile, kernel 7.3.0-rc6, 2026-12-04 state)
-or a consequence of Marathon's own device model. The nura facts are not
-Marathon results: treat the port as unproven until the checklist at the end
-has run on the phone.
+and Marathon's device model. Use the handoff for current device results.
 
 The device is a good candidate. It already boots mainline Linux through a
 standard UEFI chain, and it has a working DRM/KMS panel driver, touch,
@@ -304,7 +321,10 @@ its algorithm table does not contain every compressor at first use. nura
 uses `lzo-rle`; Marathon's `zram-generator.conf` asks for `lz4`. On this
 kernel, either load the lz4 module before zram or use `lzo-rle`.
 
-## Bring-up checklist
+## Original bring-up checklist
+
+This sequence records the original bring-up plan. Use the current workflow
+above and the handoff for acceptance of new candidates.
 
 ### Phase 0 — safety
 

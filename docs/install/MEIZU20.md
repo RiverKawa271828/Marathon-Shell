@@ -87,7 +87,8 @@ and nothing else, and reboots. `--root-only` re-flashes userdata only
 
 See the [current comparison with Nura](../../devices/meizu/meizu20/HANDOFF.md#与-nura-的对齐盘点2026-12-11)
 for device evidence and remaining checks, and
-[`BRINGUP.md`](../../devices/meizu/meizu20/BRINGUP.md) for the test phases.
+the [current bring-up workflow](../../devices/meizu/meizu20/BRINGUP.md#current-workflow)
+for the build and device checks.
 
 ## Diagnostics
 

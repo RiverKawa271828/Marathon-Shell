@@ -1,8 +1,3 @@
-# DRAFT: rename to devices/meizu/meizu20/device.toml once the overlay
-# (packaging/packages/device-meizu-meizu20-marathon), the build wrapper and
-# the flash script exist. Not read by tools/devices/devices.py while the
-# name ends in .proposed.
-#
 # The phone is the Meizu 20, board codename m2381. The postmarketOS device
 # name (and so the manifest id) is meizu-meizu20; keep the two distinct.
 schema = 1
@@ -15,9 +10,8 @@ soc = "sm8550"
 status = "bring-up"
 package = "device-meizu-meizu20-marathon"
 
-# A wrapper assembles the ESP and the root image outside mkosi; till then
-# the nura scripts do the same job by hand. Bootloader "none" means mkosi
-# builds the root alone.
+# mkosi builds the root alone. The device wrapper assembles the matching
+# ESP for Mu-Silicium.
 [build]
 target = "meizu-meizu20"
 wrapper = "scripts/build-meizu20-image.sh"
@@ -25,16 +19,16 @@ flash = "scripts/flash/flash-meizu20.sh"
 bootloader = "none"
 
 # Mu-Silicium is the platform firmware in boot_b. It loads
-# \EFI\BOOT\BOOTAA64.EFI from the 100 MiB ESP in recovery_a, passes no
-# command line and no initramfs, and supplies the device tree from its own
-# FV. The first image keeps that contract: the root is /dev/sda22 and the
-# ESP holds an EFI-stub kernel, not systemd-boot/UKI.
+# \EFI\BOOT\BOOTAA64.EFI from the 100 MiB ESP in recovery_a. Mu reads the
+# main command line and initramfs from \nura\boot.conf, and supplies the DTB
+# from its firmware volume. The rescue entry uses the kernel's built-in
+# command line.
 [boot]
 method = "uefi"
 partition_table = "gpt"
 loader = "Mu-Silicium m2381Pkg (boot_b)"
 
-# nura's mainline fork; its built-in command line names root=/dev/sda22.
+# Nura's mainline fork. The main entry uses the root image's UUID.
 [kernel]
 package = "linux-meizu-meizu20"
 version = "7.3.0_rc6"
