@@ -126,6 +126,11 @@ dsp_is() {	# $1 amp, $2 ctl suffix, $3 expected byte string
 		| grep -q ": values=$3"
 }
 
+be4() {	# $1 decimal -> MSB-first byte string as amixer prints it
+	printf "0x%02x,0x%02x,0x%02x,0x%02x" \
+		$(($1 >> 24 & 255)) $(($1 >> 16 & 255)) $(($1 >> 8 & 255)) $(($1 & 255))
+}
+
 # Stock "DSP Set" write: cache only, any time.  Kernel applies at boot.
 dsp_set_cal() {	# $1 amp, $2 CAL_R decimal, $3 CAL_CHECKSUM decimal
 	amixer -c 0 cset "name=$1 DSP Set CAL_AMBIENT" 30 >/dev/null 2>&1 || return 1
@@ -362,8 +367,8 @@ while [ $i -lt 20 ]; do
 		amp=${spec%%:*}
 		rdec=${spec#*:}
 		cdec=$((rdec + 1))
-		rbytes=$(printf "0x%08x" "$rdec")
-		cbytes=$(printf "0x%08x" "$cdec")
+		rbytes=$(be4 "$rdec")
+		cbytes=$(be4 "$cdec")
 		sel=$(amixer -c 0 cget "name=$amp DSP1 Protection cd CAL_R_SELECTED" 2>/dev/null \
 			| grep "^  : values")
 		if [ -n "$sel" ] && ! echo "$sel" | grep -q ": values=$rbytes"; then
