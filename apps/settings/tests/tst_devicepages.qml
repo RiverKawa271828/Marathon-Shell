@@ -438,8 +438,14 @@ TestCase {
         const s = open("battery");
         compare(child(s.page, "levelLabel").text, "80%");
         compare(child(s.page, "statusLabel").text, "Discharging");
+        compare(child(s.page, "voltageItem").value, "3.87 V");
+        compare(child(s.page, "currentItem").label, "Current");
+        compare(child(s.page, "currentItem").value, "173 mA");
+        compare(child(s.page, "powerItem").value, "0.67 W");
+        verify(!child(s.page, "temperatureItem").visible);
         Power.isCharging = true;
         compare(child(s.page, "statusLabel").text, "Charging");
+        compare(child(s.page, "currentItem").label, "Charging current");
         compare(findChild(s.page, "saverSwitch"), null);
         const profile = child(s.page, "profileCombo");
         compare(profile.currentIndex, 1);
@@ -528,5 +534,25 @@ TestCase {
         const apps = pushed(s.app, capture);
         compare(apps.objectName, "speedKeyApps");
         compare(apps.letter, "f");
+    }
+
+    function test_speedKeysOpenAndroidApps() {
+        AndroidApps.apps = [
+            {
+                id: "deckard.org.example.aardvark",
+                pkg: "org.example.aardvark",
+                name: "Aardvark"
+            }
+        ];
+        Settings.speedKeys = {};
+        const s = open("speedkeys");
+        child(s.page, "assignSpeedKey").clicked(null);
+        const capture = pushed(s.app, s.page);
+        keyClick(Qt.Key_A);
+        const apps = pushed(s.app, capture);
+        child(apps, "speedKeyApp-deckard.org.example.aardvark").clicked(null);
+        compare(Settings.speedKeys.a, "deckard.org.example.aardvark");
+        compare(s.page.nameOf("deckard.org.example.aardvark"), "Aardvark");
+        AndroidApps.reset();
     }
 }

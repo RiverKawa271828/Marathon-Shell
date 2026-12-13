@@ -19,6 +19,7 @@
 #include "src/components/windowtextureitem.h"
 #include "src/wayland/idleinhibit.h"
 #include "marathon-shell-native/src/device.cxxqt.h"
+#include "src/services/inputitemgeometry.h"
 #include "src/services/processtree.h"
 #include "marathon-shell-native/src/desktop.cxxqt.h"
 #include <QDebug>
@@ -1390,19 +1391,21 @@ qreal WaylandCompositor::nativeScale() const {
     return m_nativeClientScale->scale();
 }
 
-void WaylandCompositor::setNativeScale(qreal scale) {
-    qInfo() << "[WaylandCompositor] Native client scale" << scale;
+void WaylandCompositor::setNativeScale(qreal scale, qreal containerScale) {
+    qInfo() << "[WaylandCompositor] Native client scale" << scale << "container" << containerScale;
     m_nativeClientScale->setScale(scale);
+    m_nativeClientScale->setContainerScale(containerScale);
+}
+
+qreal WaylandCompositor::clientScale(QWaylandSurface *surface) const {
+    return surface && surface->client() ?
+        m_nativeClientScale->scaleFor(surface->client()->client()) :
+        1.0;
 }
 
 bool WaylandCompositor::isFirstParty(QWaylandSurface *surface) const {
     return surface && surface->client() &&
         m_nativeClientScale->isFirstParty(surface->client()->client());
-}
-
-bool WaylandCompositor::usesNativeScale(QWaylandSurface *surface) const {
-    return surface && surface->client() &&
-        !m_nativeClientScale->isFirstParty(surface->client()->client());
 }
 
 void WaylandCompositor::cancelTouch(QQuickItem *item) {
@@ -1554,6 +1557,7 @@ void WaylandCompositor::handleTextInputBound(wl_client *client) {
 
 void WaylandCompositor::handleTextInputSurfaceEnabled(QWaylandSurface *surface) {
     m_textInputSurfaces.insert(surface);
+    InputItemGeometry::refresh(m_window);
     if (defaultSeat() && surface == defaultSeat()->keyboardFocus())
         emit nativeTextInputPanelRequested(true);
 }

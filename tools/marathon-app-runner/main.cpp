@@ -794,6 +794,8 @@ int main(int argc, char *argv[]) {
             return ctrl;
         });
     qmlRegisterType<marathon::platform::StorageInfo>("MarathonOS.Settings", 1, 0, "StorageInfo");
+    qmlRegisterType<marathon::platform::BatteryDetails>("MarathonOS.Settings", 1, 0,
+                                                        "BatteryDetails");
     qmlRegisterType<marathon::platform::TimeZoneList>("MarathonOS.Settings", 1, 0, "TimeZoneList");
 
     // The Pilot app's client of pilotd, made when its QML first reads it.
@@ -871,6 +873,7 @@ int main(int argc, char *argv[]) {
         "NavigationRouter",
         exposeClient<marathon::platform::Navigation>(ctx, "NavigationService", false));
     exposeClient<marathon::platform::Haptics>(ctx, "HapticService");
+    qmlRegisterType<marathon::platform::WifiCode>("Marathon.Platform", 1, 0, "WifiCode");
 
     marathon::platform::Notifications *notifications = nullptr;
     if (hasPerm("notifications")) {
