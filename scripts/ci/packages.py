@@ -101,11 +101,13 @@ def git_tree(path):
 def source_paths(name):
     labels, paths, _, _ = GROUPS[name]
     if paths is None:
-        # The shell builds from the whole checkout but packaging/ (its
-        # builder among it).
+        # The Shell stages the checkout, but only these scripts and COMMON
+        # build its APKs. Image validation, flashing and test scripts do not
+        # affect the packaged binaries.
         top = subprocess.run(["git", "ls-tree", "--name-only", "HEAD"], capture_output=True,
                              text=True, check=True).stdout.split()
-        paths = [p for p in top if p not in (".github", "packaging")]
+        paths = [LIB + "build-marathon-shell-apk.sh", "scripts/ci/in-fedora.sh"]
+        paths += [p for p in top if p not in (".github", "packaging", "scripts")]
     return COMMON + [f"packaging/packages/{label}" for label in labels] + paths
 
 
