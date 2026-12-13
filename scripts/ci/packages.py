@@ -84,6 +84,11 @@ ONLY = {"linux-mt6858": JOLLA, "libfprint": JOLLA, "tensorflow-lite": JOLLA, "sm
 # What every group builds through, beside its own builder.
 COMMON = ["scripts/build-image.sh", LIB + "setup-trees.sh", LIB + "check-host.sh",
           LIB + "check-build-storage.sh"]
+# The Shell release builder stores the runtime APKs. abuild puts README.md
+# and docs/ in the -doc subpackage, which that builder does not copy out.
+# Tests are disabled, and device profiles are built by the device groups.
+SHELL_NON_INPUTS = {".github", "packaging", "scripts", "README.md", "docs",
+                    "tests", "devices", "socs"}
 
 
 def groups_for(device):
@@ -107,7 +112,7 @@ def source_paths(name):
         top = subprocess.run(["git", "ls-tree", "--name-only", "HEAD"], capture_output=True,
                              text=True, check=True).stdout.split()
         paths = [LIB + "build-marathon-shell-apk.sh", "scripts/ci/in-fedora.sh"]
-        paths += [p for p in top if p not in (".github", "packaging", "scripts")]
+        paths += [p for p in top if p not in SHELL_NON_INPUTS]
     return COMMON + [f"packaging/packages/{label}" for label in labels] + paths
 
 
