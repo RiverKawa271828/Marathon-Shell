@@ -64,6 +64,7 @@ depends="
 	curl
 	alsa-ucm-conf
 	geoclue
+	meizu20-tools
 	"
 makedepends="build-base pkgconf libqmi-dev glib-dev"
 install="$pkgname.post-install $pkgname.post-upgrade"

@@ -180,7 +180,7 @@ jobs:
               gate_pkgs=(linux-meizu-meizu20 libcamera marathon-shell pacific shipwright-reef keel-silica
                 device-meizu-meizu20-marathon device-meizu-meizu20 firmware-meizu-meizu20
                 modemmanager-meizu20 iio-sensor-proxy-meizu20 hexagonrpcd-meizu20 tqftpserv-meizu20
-                deckard marathon-base-config postmarketos-ui-marathon)
+                deckard marathon-base-config postmarketos-ui-marathon meizu20-tools)
               ;;
             zinwa-q25)
               out="$RUNNER_TEMP/mb/q25"; root_ext=".ext4"
