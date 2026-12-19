@@ -22,6 +22,11 @@ options="!check net"
 
 build() {
 	cargo build --manifest-path crates/Cargo.toml --profile release-unwind --locked -p keel-mcp
+	# crossdirect's cargo shim passes an explicit --target, so the binary can
+	# land under target/<triple>/ instead of target/; normalize for package()
+	if [ ! -f crates/target/release-unwind/keel-mcp ]; then
+		mv crates/target/*/release-unwind/keel-mcp crates/target/release-unwind/keel-mcp
+	fi
 }
 
 package() {

@@ -17,17 +17,16 @@ license="Apache-2.0 AND LGPL-2.1-or-later AND MPL-2.0"
 depends="
 	bubblewrap
 	keel-silica
-	marathon-shell>=1.0.0-r530
+	marathon-shell
 	$pkgname-webview=$pkgver-r$pkgrel
 	qt6-qtdeclarative
 	qt6-qtpositioning
-	wpewebkit>=2.54.0-r1
+	wpewebkit
 	xdg-dbus-proxy
 	"
 makedepends="
 	bash
 	cargo
-	clang
 	cmake
 	curl
 	keel-silica-dev
@@ -50,6 +49,8 @@ subpackages="$pkgname-webview:webview"
 options="!check net"
 
 build() {
+	# cc shim dies in ccache triplet resolution; gcc shim is the proven path
+	export CC=gcc CXX=g++
 	local p=apps/pacific
 	cmake -S $p/webview -B build-webview -G Ninja \
 		-DCMAKE_BUILD_TYPE=Release \
@@ -64,6 +65,23 @@ build() {
 	export QMAKE=/usr/lib/qt6/bin/qmake
 	# The web view's types, so more of the UI compiles to C++.
 	export PACIFIC_WEBVIEW_QML_DIR="$builddir/build-webview/qml"
+
+	# crossdirect runs cargo build scripts as x86_64, and bindgen-based
+	# ones would dlopen libclang from the aarch64 buildroot and die
+	# relocating. cargo's [env] scopes LIBCLANG_PATH to the processes
+	# cargo spawns (the x86_64 scripts). Never LD_LIBRARY_PATH here: it
+	# also reaches aarch64 binaries under qemu (buildroot gcc via the cc
+	# crate) and kills them relocating /native libs. libclang's own
+	# libLLVM resolves via its rpath (probe-verified). Same story as
+	# marathon-shell.
+	if [ -d /native/usr/lib/llvm23/lib ]; then
+		mkdir -p "$builddir/.cargo"
+		cat > "$builddir/.cargo/config.toml" <<-EOF
+		[env]
+		LIBCLANG_PATH = "/native/usr/lib/llvm23/lib"
+		EOF
+	fi
+
 	cargo build --release --locked --manifest-path $p/app/Cargo.toml
 
 	# Adblock resources and filter lists, pinned in core/data/versions.env:

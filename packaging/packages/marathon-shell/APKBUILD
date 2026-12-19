@@ -2,10 +2,12 @@
 # Maintainer: Patrick Quinn <patrick@jquinn.com>
 pkgname=marathon-shell
 pkgver=1.0.0
-pkgrel=600
+pkgrel=605
 pkgdesc="Marathon Shell - Modern Wayland compositor with Qt6/QML"
 url="https://github.com/patrickjquinn/Marathon-Shell"
-arch="aarch64"
+# x86_64 needed in the field: pacific depends on marathon-shell and its
+# cargo-triggered native-chroot mega-install must resolve it
+arch="aarch64 x86_64"
 license="Apache-2.0 AND GPL-3.0-or-later"
 depends="
 	mimalloc2
@@ -66,7 +68,7 @@ depends="
 	gst-plugins-good
 	iw
 	libcap-utils
-	keel-silica>=0.1.0-r21
+	keel-silica
 	marathon-icon-theme
 	zstd
 	"
@@ -87,7 +89,6 @@ makedepends="
 	qt6-qtspeech-dev
 	hunspell-dev
 	pipewire-dev
-	clang-dev
 	wayland-dev
 	wayland-protocols
 	mesa-dev
@@ -152,7 +153,31 @@ prepare() {
 
 build() {
 	cd "$builddir"
+	# cmake's default compiler probe picks cc, whose crossdirect shim dies
+	# inside ccache's triplet resolution; the gcc shim is the proven path
+	export CC=gcc CXX=g++
 	rm -rf build build-apps build-dmabuf
+
+	# crossdirect runs cargo build scripts as x86_64 (rustc.sh's native
+	# branch), but bindgen-based ones dlopen libclang from /usr — the
+	# buildroot, i.e. aarch64 — and die relocating (unsupported
+	# relocation type 1026). cargo's [env] table is the only safe
+	# injection point: cargo itself runs aarch64 under qemu, so a global
+	# LD_LIBRARY_PATH=/native would kill every aarch64 binary in the
+	# chroot; [env] applies only to the processes cargo spawns. NB: only
+	# LIBCLANG_PATH here, never LD_LIBRARY_PATH: cargo also spawns
+	# aarch64 binaries (buildroot gcc under qemu via the cc crate), and
+	# /native in their loader path kills them with spurious relocation
+	# errors (liblzma). Probe-verified: bindgen generates bindings with
+	# LIBCLANG_PATH alone — alpine's libclang carries an rpath to its
+	# own llvm lib dir, so its libLLVM resolves without loader help.
+	if [ -d /native/usr/lib/llvm23/lib ]; then
+		mkdir -p crates/.cargo
+		cat > crates/.cargo/config.toml <<-EOF
+		[env]
+		LIBCLANG_PATH = "/native/usr/lib/llvm23/lib"
+		EOF
+	fi
 
 	# Disable QML cache to reduce memory usage during build
 	export QML_DISABLE_DISK_CACHE=1
@@ -280,7 +305,14 @@ package() {
 	# via /dev/uinput so the QEMU automation harness can drive real
 	# evdev events into libinput → the Wayland compositor, instead of
 	# the virtio-tablet "mouse" path which mis-tests touch gestures.
-	install -Dm755 crates/target/release/marathon-touchctl \
+	# crossdirect's cargo shim appends --target=$CHOST to bare cargo
+	# calls, putting the binary under crates/target/$CHOST/release/;
+	# its flatten-to-target/release tail runs after an exec, so it is
+	# dead code and never happens. Native builds (no shim) get plain
+	# target/release/. Try both.
+	local _touch="crates/target/release/marathon-touchctl"
+	[ -f "$_touch" ] || _touch="crates/target/$CHOST/release/marathon-touchctl"
+	install -Dm755 "$_touch" \
 		"$pkgdir/usr/bin/marathon-touchctl"
 
 	# OOM-score pinning sidecar (PWR-2). The shell needs oom_score_adj

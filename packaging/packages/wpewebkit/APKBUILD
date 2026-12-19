@@ -4,6 +4,12 @@
 # and feature set Pacific's engine uses (shoal/pacific/engine/build/
 # atlantic-wpe-features.cmake), with its patches: Atlantic's stack and
 # Pacific's own (shoal/pacific/engine/build/patches, as pacific-*.patch).
+# OptionsWPE.cmake's BubblewrapSandboxChecks needs the xdg-dbus-proxy
+# executable at build time, which abuild only installs when it also
+# installs depends= (the podman pipeline's abuild -r does, pmbootstrap
+# does not). This note lives here because indented comment lines directly
+# above makedepends= confuse pmbootstrap's APKBUILD parser (it then reads
+# makedepends as empty) — keep that line clean.
 pkgname=wpewebkit
 pkgver=2.54.4
 pkgrel=0
@@ -45,6 +51,7 @@ makedepends="
 	wayland-dev
 	wayland-protocols
 	woff2-dev
+	xdg-dbus-proxy
 	"
 subpackages="$pkgname-dev"
 source="https://wpewebkit.org/releases/wpewebkit-$pkgver.tar.xz

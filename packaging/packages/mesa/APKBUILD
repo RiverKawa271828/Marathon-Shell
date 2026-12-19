@@ -3,6 +3,16 @@
 # KMS handle is asked for, which on the Zinwa Q25's mediatek-drm (32-bit
 # DMA, no IOMMU) bounced every client buffer through swiotlb. pkgrel stays
 # above Alpine's builds of 26.2.8 so apk takes this one.
+# Meizu 20 note (2026-12-09): the fork's only functional patch is
+# panfrost/Q25-specific, so that image consumes Alpine's stock mesa
+# directly (the jolla posture) — no fork, no version race.
+# rust in makedepends is unconditional: mesa 26.x runs meson
+# add_languages('rust') before the rusticl branch, and rust-bindgen is
+# wanted by the same configure step. clang-dev is needed too: the clc
+# component links clang-cpp/clangBasic. Keep comments away from the
+# makedepends= line: indented comments directly above it make pmbootstrap's
+# APKBUILD parser read the list as empty, and hash-prefixed lines INSIDE
+# the quoted list become literal dependencies for abuild.
 # Contributor: David Heidelberg <david@ixit.cz>
 maintainer="Patrick Quinn <patrick@jquinn.com>"
 pkgname=mesa
@@ -32,7 +42,7 @@ depends_dev="
 	libxshmfence-dev
 	"
 makedepends="
-	$depends_dev
+		$depends_dev
 	binutils
 	bison
 	cbindgen
@@ -43,6 +53,8 @@ makedepends="
 	flex
 	gettext
 	glslang-dev
+	clang-dev
+	libclc-dev
 	libdisplay-info-dev
 	libtool
 	libva-dev
@@ -59,6 +71,9 @@ makedepends="
 	py3-ply
 	py3-yaml
 	python3
+	rust
+	rust-bindgen
+	spirv-llvm-translator-dev
 	vulkan-loader-dev
 	wayland-dev
 	wayland-protocols
@@ -233,6 +248,49 @@ build() {
 		export CXXFLAGS="$CXXFLAGS -mtls-dialect=gnu"
 		;;
 	esac
+
+	# The build looks NATIVE to abuild here (aarch64 buildroot, compilers
+	# shimmed out by crossdirect), so no cross file exists that could
+	# teach meson about rust targets. meson invokes rustc directly, never
+	# cargo, so crossdirect's rustc.sh sees no --target and per its
+	# contract compiles the whole rust subtree for the NATIVE arch:
+	# libnak_rs.a came out x86_64 (EM: 62) and the aarch64 ld refused it
+	# at the libvulkan_nouveau.so link. Wrap rustc in PATH instead:
+	# proc-macros stay untargeted (they must be loadable by the x86_64
+	# rustc that actually runs), everything else gets --target and lands
+	# in rustc.sh's target branch (native-speed rustc, --sysroot=/usr for
+	# the aarch64 std). meson's -C linker=cc used to override the shim's
+	# rust-qemu-linker there (last -C wins; cc dies relocating /native
+	# libs under qemu) — fixed in the chroot's crossdirect rustc.sh by
+	# putting user args BEFORE the shim's -Clinker (HANDOFF has the
+	# re-apply note), so this wrapper needs no arg surgery: busybox ash
+	# may re-expand "$@" under set -- appends and hang meson's probe.
+	# The whole proc-macro DEPENDENCY subtree must also stay native: the
+	# macro compiles for x86_64 and E0461s on any aarch64 rlib of its
+	# deps, so syn/quote/proc_macro2/unicode_ident/paste/compiler_proc
+	# are exempted by --crate-name, not crate-type (they are plain
+	# libs). Everything else (nak_rs, rustc_hash, rusticl) is a target
+	# artifact. Patterns are exact " --crate-name X " token matches:
+	# unanchored substrings false-positive on "--extern X=" references
+	# elsewhere in the same command line (bit nil/staticlib via paste).
+	# Dispatch replayed against the real captured rustc command lines.
+	if [ -x /native/usr/lib/crossdirect/aarch64/rustc ]; then
+		_rustwrap="$srcdir/rustc-target-wrap"
+		mkdir -p "$_rustwrap"
+		cat > "$_rustwrap/rustc" <<-EOF
+			#!/bin/sh
+			case " \$* " in
+			*" --crate-type proc-macro "*|*" --crate-type=proc-macro "*)
+				exec /native/usr/lib/crossdirect/aarch64/rustc "\$@" ;;
+			*" --crate-name nak_ir_proc "*|*" --crate-name compiler_proc "*|*" --crate-name syn "*|*" --crate-name quote "*|*" --crate-name proc_macro2 "*|*" --crate-name unicode_ident "*|*" --crate-name paste "*)
+				exec /native/usr/lib/crossdirect/aarch64/rustc "\$@" ;;
+			esac
+			exec /native/usr/lib/crossdirect/aarch64/rustc --target aarch64-alpine-linux-musl "\$@"
+		EOF
+		chmod +x "$_rustwrap/rustc"
+		PATH="$_rustwrap:$PATH"
+		export PATH
+	fi
 
 	PATH="$PATH:/usr/lib/llvm$_llvmver/bin" \
 	abuild-meson \
