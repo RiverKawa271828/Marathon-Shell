@@ -1959,12 +1959,18 @@ int main(int argc, char *argv[]) {
         QObject::connect(settingsManager, &marathon::Settings::filterMobileFriendlyAppsChanged,
                          &app, rescanDesktopApps);
 
-        // Waydroid writes and removes its apps' entries here while it runs.
+        // Watch package-installed desktop entries as well as Waydroid's user entries.
         const QString userApps = QDir::homePath() + QStringLiteral("/.local/share/applications");
         QDir().mkpath(userApps);
-        auto *userAppsWatcher = new QFileSystemWatcher({userApps}, &app);
-        QObject::connect(userAppsWatcher, &QFileSystemWatcher::directoryChanged, userAppsDebounce,
-                         qOverload<>(&QTimer::start));
+        auto *desktopAppsWatcher = new QFileSystemWatcher(
+            {QStringLiteral("/usr/share/applications"),
+             QStringLiteral("/usr/local/share/applications"), userApps},
+            &app);
+        QObject::connect(desktopAppsWatcher, &QFileSystemWatcher::directoryChanged, userAppsDebounce,
+                         [userAppsDebounce]() {
+                             marathon::desktop::forget_icons();
+                             userAppsDebounce->start();
+                         });
         QObject::connect(userAppsDebounce, &QTimer::timeout, &app, rescanDesktopApps);
 
         // The Store writes which Flathub apps fit a phone here (replaced
