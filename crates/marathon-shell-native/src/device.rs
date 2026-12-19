@@ -161,11 +161,7 @@ impl Values {
 
     pub fn panel_orientation(&self) -> String {
         let o = self.text("MARATHON_PANEL_ORIENTATION", "PANEL_ORIENTATION", "none");
-        if o == "kms" {
-            o
-        } else {
-            "none".to_owned()
-        }
+        if o == "kms" { o } else { "none".to_owned() }
     }
 
     /// The LED that warms a front light, which the night light drives.
@@ -199,6 +195,16 @@ impl Values {
 
     pub fn navigation_keys(&self) -> bool {
         self.flag("MARATHON_NAVIGATION_KEYS", "NAVIGATION_KEYS", false)
+    }
+
+    pub fn torch_leds(&self) -> Option<String> {
+        self.get("MARATHON_TORCH_LEDS", "TORCH_LEDS")
+    }
+
+    pub fn torch_level(&self) -> i32 {
+        self.number("MARATHON_TORCH_LEVEL", "TORCH_LEVEL", 255, |n| {
+            (1..=255).contains(n)
+        })
     }
 
     /// The vibrator's strength in percent of full; 0 is no vibrator.
