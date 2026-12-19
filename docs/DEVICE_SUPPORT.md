@@ -61,6 +61,7 @@ what is the device's own:
 | PINE64 PinePhone | `pine64/pinephone` | `pine64-pinephone` | `device-pine64-pinephone-marathon` | `sun50i-a64`: Mali-400, lima GLES2 | `linux-postmarketos-allwinner-marathon` 6.18, `u-boot-pinephone-marathon` | working: boots to OOBE and the shell |
 | Raspberry Pi 5 / CM5 | `raspberry/pi5` | `raspberry-pi5` | `device-raspberry-pi5-marathon` | `bcm2712`: v3d | `linux-rpi-marathon` 6.12.85 | bring-up: base for the CM5 layer; bare-board HDMI not validated |
 | QEMU aarch64 | `qemu/aarch64` | `qemu-aarch64` | none (base image only) | `qemu-virt`: virtio-gpu-gl (virgl) | upstream | working: developer simulator |
+| Meizu 20 (m2381) | `meizu/meizu20` | `meizu-meizu20` | `device-meizu-meizu20-marathon` | `sm8550`: Adreno 740, Freedreno | `linux-meizu-meizu20` 7.3-rc | fork bring-up, boots on hardware |
 | OnePlus 6 | `oneplus/enchilada` | `oneplus-enchilada` | `device-oneplus-enchilada-marathon` | `sdm845`: Adreno 630 | `linux-marathon` (SDM845) | dormant: kept, not maintained or tested |
 
 ### Zinwa Q25, Jolla Phone (2026), Minimal Phone MP01
@@ -124,6 +125,19 @@ or on VNC `127.0.0.1:5905`; SSH on port 2233. The default panel is 720x1440
 (fastboot) still exist, and `packaging/devices/` holds its kernel-config
 fragment, but the overlay has not changed since the 2026-09 merge and recent
 images are untested.
+
+### Meizu 20 (m2381) — fork bring-up
+
+The fork's image `26121302` passed the owner's boot and desktop smoke
+test. The GN5 autofocus update, three-camera capture, and suspend and Wi-Fi
+recovery still need acceptance on a complete image. The build takes the
+shared phone and Android layers and a Meizu hardware overlay. The phone
+boots through Mu firmware in `boot_b`, an ESP in `recovery_a`, and ext4
+in `userdata`.
+
+See [install and recovery](install/MEIZU20.md) for firmware and image checks
+and the [device checklist](../devices/meizu/meizu20/BRINGUP.md) for test
+coverage.
 
 ## Adding a device
 

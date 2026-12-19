@@ -12,20 +12,20 @@ class = "phone"
 package = "device-meizu-meizu20-marathon"
 
 [capabilities]
-carrier = false
-luks = false
-boot_counting = false
-ota = "generic"
-plymouth = false
+carrier = false # Marathon uses an ext4 root directly on userdata.
+luks = false # This layout has no separate encrypted home.
+boot_counting = false # The Mu layout has no root slot counting.
+ota = "generic" # The overlay disables automatic image updates during bring-up.
+plymouth = false # Mu starts the boot chain with its existing handover.
 splash = "animated"
-eink = false
+eink = false # The panel is AMOLED.
 deckard = true
 modem = true
 gnss = true
 camera = true
-nfc = false
-keyboard = false
-trackpad = false
+nfc = false # NFC is outside the current acceptance set.
+keyboard = false # No built-in keyboard.
+trackpad = false # No built-in trackpad.
 
 # mkosi builds the root alone. The device wrapper assembles the matching
 # ESP for Mu-Silicium.

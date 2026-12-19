@@ -3,7 +3,7 @@
 # The hardware services carry over from nura's device-meizu-meizu20
 # (r107) - the bring-up history and the live-safety rules (880000.i2c
 # lethal, the drivers_autoprobe serialization family, ADSP ordering)
-# live in nura's APKBUILD comments and devices/meizu/meizu20/NURA-NOTES.md.
+# live in nura's APKBUILD comments and devices/meizu/meizu20/BRINGUP.md.
 # Deliberately NOT carried: the PulseAudio drop-ins (meizu20-spk-mono.pa,
 # spk-default autostart, pulseaudio-no-x11), the Plasma bits (ddcutilrc,
 # i2c uaccess for powerdevil, PAM stubs, xwayland, torch-mirror for the

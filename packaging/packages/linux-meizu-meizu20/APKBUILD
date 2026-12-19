@@ -9,7 +9,7 @@
 # Marathon adds the GN5 lens binding and enables the DW9768 driver on top of
 # the Nura kernel and config.
 #
-# Boot chain (see devices/meizu/meizu20/BOOT-CHAINS.md): Mu-Silicium in boot_b
+# Boot chain (see docs/install/MEIZU20.md): Mu-Silicium in boot_b
 # reads \nura\boot.conf from the ESP (recovery_a), hands the kernel its command
 # line as LoadOptions and the initramfs via EFI_LOAD_FILE2. CONFIG_CMDLINE
 # below is the rescue fallback for boot paths that pass no LoadOptions; it

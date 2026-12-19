@@ -13,6 +13,10 @@
 
 ---
 
+This independent fork carries the Meizu 20 (m2381) port. See the
+[install guide](docs/install/MEIZU20.md) for firmware and image inputs and
+the [bring-up checklist](devices/meizu/meizu20/BRINGUP.md) for the tested status.
+
 Marathon Shell is the compositor, shell and app platform of Marathon OS, a
 touch-first Linux phone OS built on postmarketOS. One Qt 6 process is both
 the Wayland compositor and the shell UI. Marathon's own apps are written
@@ -182,6 +186,7 @@ Flatpaks from Flathub through `marathon-store-handler`.
 | HackberryPi CM5 | `scripts/build-hackberry-cm5-image.sh` | Raspberry Pi CM5 with a 720x720 panel and a physical keyboard. The test device for Android apps and the scrolling work. Layers `device-hackberrypi-cm5-marathon` on the Pi 5 base. Flash with `scripts/flash/flash-hackberry-cm5.sh`. |
 | Raspberry Pi 5 / CM5 | `scripts/build-image.sh raspberry-pi5` | Base port without the HackberryPi enclosure. |
 | QEMU aarch64 | `scripts/build-qemu-image.sh` | Developer simulator with GL (virgl). |
+| Meizu 20 (m2381) | `scripts/build-meizu20-image.sh` | Fork bring-up. Marathon boots on the phone with paired Mu firmware, ESP and ext4 root. See [install and recovery](docs/install/MEIZU20.md). |
 | OnePlus 6 (enchilada) | `scripts/build-oneplus6-image.sh` | Dormant: the overlay is kept but not maintained or tested. |
 
 Each device is described by `devices/<vendor>/<codename>/device.toml`, which
