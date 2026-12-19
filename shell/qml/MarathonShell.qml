@@ -1171,14 +1171,13 @@ Item {
         // on a positive interval — otherwise selecting "Never" would
         // blank the screen immediately.
         readonly property int screenTimeout: SettingsManagerCpp ? SettingsManagerCpp.screenTimeout : defaultIntervalMs
-        // Setup is read, not glanced at: it blanks after ten minutes at the soonest.
+        // Setup stays visible until the user finishes or presses the power key.
         readonly property bool inSetup: SettingsManagerCpp && !SettingsManagerCpp.firstRunComplete
-        readonly property int effectiveInterval: inSetup && screenTimeout > 0 ? Math.max(screenTimeout, 600000) : screenTimeout
 
-        readonly property bool armed: effectiveInterval > 0 && Display.screenOn && (!SessionStore.isLocked || inSetup) && !AlarmManagerCpp.hasActiveAlarm
+        readonly property bool armed: !inSetup && screenTimeout > 0 && Display.screenOn && !SessionStore.isLocked && !AlarmManagerCpp.hasActiveAlarm
 
         // restart() on activity would start a timer whose `running` binding
-        // says no ("Never", locked, screen off) and break that binding for
+        // says no (setup, "Never", locked, screen off) and break that binding for
         // good, so every start and reset goes through rearm().
         function rearm() {
             if (armed)
@@ -1195,7 +1194,7 @@ Item {
                 idleDimTimer.restart();
         }
 
-        interval: effectiveInterval > 0 ? effectiveInterval : defaultIntervalMs
+        interval: screenTimeout > 0 ? screenTimeout : defaultIntervalMs
         repeat: false
         onArmedChanged: rearm()
         Component.onCompleted: rearm()
@@ -1241,7 +1240,7 @@ Item {
         property bool dimmed: false
 
         readonly property real dimFraction: 0.25
-        readonly property int dimAdvanceMs: Math.min(30000, idleScreenTimer.effectiveInterval / 3)
+        readonly property int dimAdvanceMs: Math.min(30000, idleScreenTimer.screenTimeout / 3)
 
         function dim() {
             if (dimmed || !SystemControlStore || !Display.screenOn)
@@ -1268,7 +1267,7 @@ Item {
     Timer {
         id: idleDimTimer
 
-        readonly property int effectiveInterval: Math.max(5000, idleScreenTimer.effectiveInterval - dimState.dimAdvanceMs)
+        readonly property int effectiveInterval: Math.max(5000, idleScreenTimer.screenTimeout - dimState.dimAdvanceMs)
 
         interval: effectiveInterval
         // Only run when the main screen-off timer is armed AND we
@@ -2977,7 +2976,8 @@ Item {
                     if (Power.hasActiveCalls)
                         return;
                     Display.turnScreenOn("charger");
-                    chargerWakeOff.restart();
+                    if (SettingsManagerCpp.firstRunComplete)
+                        chargerWakeOff.restart();
                 }
                 chargingOverlay.show(true, Power.batteryLevel);
             }

@@ -54,6 +54,7 @@ TestCase {
         lockScreen.fingerprintMissed = false;
         pad.enabled = false;
         pad.clicks = 0;
+        lockScreen.idleEnabled = true;
         lockScreen.swipeProgress = 0;
         lockScreen.opacity = 1;
         SessionStore.isLocked = false;
@@ -554,6 +555,21 @@ TestCase {
         lockScreen.resetIdleTimer();
         tryVerify(() => Display.offReasons.length === 1, 1000);
         compare(Display.offReasons[0], "lock-screen idle timer (100ms)");
+        SettingsManagerCpp.screenTimeout = 0;
+    }
+
+    function test_idleBlankResumesAfterSetup() {
+        // A manual wake can leave the session locked behind setup.
+        lockScreen.idleEnabled = false;
+        SessionStore.isLocked = true;
+        SettingsManagerCpp.screenTimeout = 100;
+        Display.offReasons = [];
+        lockScreen.resetIdleTimer();
+        wait(300);
+        compare(Display.offReasons.length, 0);
+
+        lockScreen.idleEnabled = true;
+        tryVerify(() => Display.offReasons.length === 1, 1000);
         SettingsManagerCpp.screenTimeout = 0;
     }
 

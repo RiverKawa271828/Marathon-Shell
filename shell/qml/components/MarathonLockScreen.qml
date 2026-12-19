@@ -44,10 +44,11 @@ Item {
     readonly property real quickButtonSize: tallLayout ? Silica.Theme.itemSizeLarge : Silica.Theme.itemSizeSmall
     // Settings → Screen Timeout; 0 ("Never") disarms idleTimer.
     property int idleTimeoutMs: (typeof SettingsManagerCpp !== 'undefined' && SettingsManagerCpp.screenTimeout > 0) ? SettingsManagerCpp.screenTimeout : 30000
+    property bool idleEnabled: true
     // Woken and not unlocked, the screen goes off this long after the wake
     // or the last use of the lock screen.
     property int glanceMs: 10000
-    // First-run setup, locked until it ends: the shell's own idle timer covers it.
+    // First-run setup stays visible until it ends or the power key is pressed.
     property bool inSetup: false
     signal unlockRequested
     // The dissolve after acceptUnlock() is done: unlock without asking again.
@@ -174,7 +175,7 @@ Item {
         // — same logic as MarathonShell.idleScreenTimer. Otherwise a 0
         // interval fires every tick and blanks the lock screen immediately.
         // Locked covers the PIN pad, which hides the lock screen.
-        readonly property bool armed: (lockScreen.visible || SessionStore.isLocked) && !lockScreen.inSetup && Display.screenOn && !Display.nightshade && !AlarmManagerCpp.hasActiveAlarm && (typeof SettingsManagerCpp === 'undefined' || SettingsManagerCpp.screenTimeout > 0)
+        readonly property bool armed: lockScreen.idleEnabled && (lockScreen.visible || SessionStore.isLocked) && !lockScreen.inSetup && Display.screenOn && !Display.nightshade && !AlarmManagerCpp.hasActiveAlarm && (typeof SettingsManagerCpp === 'undefined' || SettingsManagerCpp.screenTimeout > 0)
 
         function rearm() {
             if (armed)
