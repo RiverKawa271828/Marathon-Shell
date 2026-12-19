@@ -50,6 +50,80 @@ class Check(unittest.TestCase):
     def test_tree_is_valid(self):
         self.assertEqual(self.errors(), [])
 
+    def test_capability_left_undeclared(self):
+        self.edit("socs/mt6789.toml", "gnss = true\n", "")
+        self.assertError("capabilities gnss are not declared")
+
+    def test_deckard_without_marathon_android(self):
+        self.edit("devices/jolla/jp2601/device.toml", "deckard = true", "deckard = false")
+        self.assertError("depends on marathon-android but capabilities.deckard = false")
+
+    def test_eink_with_the_animated_splash(self):
+        self.edit("devices/minimal/mp01/device.toml", 'splash = "static-eink"\n', "")
+        self.assertError('an e-paper device takes splash = "static-eink"')
+
+    def test_eink_without_its_splash_argument(self):
+        self.edit("packaging/packages/device-minimal-mp01/kernel-cmdline.conf", "plymouth.splash=marathon-epaper\n", "")
+        self.assertError("lacks plymouth.splash=marathon-epaper")
+
+    def test_splash_scale_follows_the_panels_density(self):
+        self.edit("devices/purism/librem5/device.toml", "diagonal_in = 5.7", "diagonal_in = 15.6")
+        self.assertError("the boot splash's 2x rule (upright from 1200 lines) gets this 720x1440")
+
+    def test_turned_panel_without_the_boot_framebuffer_orientation(self):
+        self.edit("packaging/packages/device-minimal-mp01/kernel-cmdline.conf",
+                  "video=Unknown-1:panel_orientation=left_side_up\n", "")
+        self.assertError("lacks video=Unknown-1:panel_orientation=left_side_up")
+
+    def test_boot_framebuffer_orientation_follows_the_dt(self):
+        self.edit("packaging/packages/device-minimal-mp01/kernel-cmdline.conf",
+                  "panel_orientation=left_side_up", "panel_orientation=right_side_up")
+        self.assertError("lacks video=Unknown-1:panel_orientation=left_side_up")
+
+    def test_turned_panel_without_a_dt_rotation(self):
+        self.edit("packaging/packages/linux-minimal-mp01/mp01-0015-arm64-dts-mediatek-Add-the-Minimal-Phone-MP01.patch",
+                  "+\t\trotation = <270>;\n", "+\n")
+        self.assertError("device tree turns its panel by [], not one rotation")
+
+    def test_overlay_relists_the_base(self):
+        self.edit("packaging/packages/device-pine64-pinephone-marathon/APKBUILD",
+                  "\tmarathon-phone\n", "\tmarathon-phone\n\tmarathon-shell\n")
+        self.assertError("depends on marathon-shell, which the base already brings")
+
+    def test_class_takes_only_its_layer(self):
+        self.edit("devices/purism/librem5/device.toml", 'class = "phone"', 'class = "handheld"')
+        self.assertError("class 'handheld' must not take marathon-phone")
+
+    def test_carrier_without_the_encrypted_home(self):
+        self.edit("devices/minimal/mp01/device.toml", "luks = true", "luks = false")
+        self.assertError("a carrier device takes the encrypted /home")
+
+    def test_an_enclosure_brings_its_capabilities_to_the_board_target(self):
+        caps = devices.Tree(self.root).target_capabilities("raspberry-pi5")
+        self.assertTrue(caps["deckard"])
+        self.assertEqual(caps["ota"], "pi")
+
+    def test_carrier_conf_names_the_device_layer_only_for_a_split_build(self):
+        tree = devices.Tree(ROOT)
+        self.assertNotIn("CARRIER_LAYER", tree.render_carrier("minimal-mp01"))
+        self.assertIn("CARRIER_LAYER=minimal-mp01-device\n", tree.render_carrier("minimal-mp01", layers=True))
+        self.assertEqual(devices.main(["carrier", "--layers", "jolla-jp2601"]), 1)
+
+    def test_layer_without_the_kernel(self):
+        self.edit("devices/zinwa/q25/device.toml", '    "linux-zinwa-q25",\n', "")
+        self.assertError("layer.packages must carry the device's own packages: ['linux-zinwa-q25']")
+
+    def test_layer_package_with_no_aport(self):
+        self.edit("devices/minimal/mp01/device.toml", '    "mp01-kernel-modules",\n', '    "mp01-kernel-modulez",\n')
+        self.assertError("layer.packages: mp01-kernel-modulez is no aport or subpackage")
+
+    def test_new_port_scaffolds_a_manifest_and_overlay(self):
+        self.assertEqual(devices.new_port(self.root, "acme/rocket"), 0)
+        self.assertTrue((self.root / "devices/acme/rocket/device.toml").is_file())
+        overlay = (self.root / "packaging/packages/device-acme-rocket-marathon/APKBUILD").read_text()
+        self.assertIn('depends="device-acme-rocket marathon-phone"', overlay)
+        self.assertEqual(devices.new_port(self.root, "acme/rocket"), 1)
+
     def test_msaa_on_a_stack_that_cannot(self):
         self.edit("devices/purism/librem5/device.toml", "[profile]\n", "[profile]\ngpu_msaa = 4\n")
         self.assertError("can't do MSAA")

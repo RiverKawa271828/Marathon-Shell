@@ -17,10 +17,12 @@ TestCase {
         id: storeStub
         QtObject {
             property var notes: []
+            property int nextId: 1
             property int saves: 0
             function save(next) {
                 notes = next;
                 saves++;
+                return true;
             }
         }
     }
@@ -69,6 +71,23 @@ TestCase {
         findChild(page, "bodyField").text = "  \n ";
         page.commit();
         compare(store.saves, 0);
+    }
+
+    function test_emptiedNoteIsDeletedOnLeaving() {
+        const store = createTemporaryObject(storeStub, this);
+        const page = createTemporaryObject(pageComponent, this, {
+            store: store,
+            noteId: -1
+        });
+        const body = findChild(page, "bodyField");
+        body.text = "See you soo";
+        tryCompare(store, "saves", 1, 3000);
+        body.text = "";
+        wait(1200);
+        compare(store.saves, 1);
+        compare(store.notes[0].content, "See you soo");
+        page.leave();
+        compare(store.notes.length, 0);
     }
 
     function test_openingDoesNotSave() {

@@ -1,0 +1,12 @@
+[Unit]
+Description=Mark the slot LK booted successful
+Requires=boot-complete.target
+After=boot-complete.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/libexec/marathon/marathon-carrier-slot-success
+
+[Install]
+WantedBy=graphical.target

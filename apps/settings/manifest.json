@@ -7,7 +7,7 @@
   "entryPoint": "SettingsApp.qml",
   "icon": "assets/icon.svg",
   "author": "Marathon OS",
-  "dbus": { "talk": ["org.marathonos.Deckard", "org.ofono.mms", "org.freedesktop.impl.portal.PermissionStore"] },
+  "dbus": { "talk": ["org.marathonos.Deckard", "org.ofono.mms", "org.marathonos.Telephony", "org.freedesktop.impl.portal.PermissionStore"] },
   "permissions": ["system", "network", "storage"],
   "permissionReasons": {
     "system": "Changes device settings such as Wi-Fi, display, sound and default apps",
@@ -136,6 +136,11 @@
       "description": "Hold a letter on the home screen to open an app",
       "keywords": ["speed keys", "shortcuts", "hold letter", "keyboard shortcuts", "launch apps"]
     },
+    "keyremap": {
+      "title": "Key remapping",
+      "description": "Give a key another key's job, an app or an action",
+      "keywords": ["key remapping", "remap keys", "key mapping", "keyboard shortcuts", "flashlight key"]
+    },
     "assistkey": {
       "title": "Assistant key",
       "description": "What the key between the volume keys does",
@@ -161,6 +166,11 @@
       "description": "What apps may use, and the in-use indicator",
       "keywords": ["permissions", "privacy", "camera", "microphone", "location", "contacts", "calendar", "files", "allow", "deny", "revoke", "in-use indicator"]
     },
+    "adblock": {
+      "title": "Ad blocking",
+      "description": "Block ads, trackers and scam sites in every app",
+      "keywords": ["ad blocker", "adblock", "ads", "adverts", "trackers", "tracking", "adaway", "dns", "hosts", "allow site", "scam", "malware"]
+    },
     "accounts": {
       "title": "Accounts",
       "description": "Accounts that sync contacts and calendars",
@@ -185,6 +195,11 @@
       "title": "Special access",
       "description": "All files, installing apps, alarms and more for Android apps",
       "keywords": ["special access", "all files", "install unknown apps", "alarms", "unrestricted battery", "notification access", "usage access", "display over other apps", "picture in picture", "accessibility", "device admin", "android"]
+    },
+    "pilot": {
+      "title": "Pilot",
+      "description": "Turn the assistant on or off",
+      "keywords": ["pilot", "assistant", "ai"]
     },
     "hiddenapps": {
       "title": "Hidden apps",

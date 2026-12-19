@@ -148,7 +148,7 @@ The Settings page shows:
 | `unsupported` | no sysupdate host target (single-root image) or no `IMAGE_VERSION` |
 | `idle` / `checking` / `upToDate` | checked every 6 h (first check 30 s after start) and from the pull-down menu |
 | `available` | version, download size and notes from the AppStream catalog; "Download and install" |
-| `downloading` | `Job.Progress`, with Cancel |
+| `downloading` | the shell's download, then `Job.Progress` of the install from it, with Cancel |
 | `readyToReboot` | installed; "Restart now" goes through logind |
 | `rolledBack` | an image the shell installed in an earlier boot is on disk but not running, so it failed its health check |
 | `error` | the sysupdated error, e.g. a signature failure |
@@ -236,7 +236,24 @@ so `MARATHON_OTA_URL` ends in `/releases/download/<channel>` and the
 transfers' `@MARATHON_OTA_URL@/%M_%W_%w/` lands in the release for the
 phone's own image id, unchanged from a plain web server. GitHub answers each
 download with a 302 to its object store; systemd-pull, and the shell's
-AppStream fetch (ureq), follow it. Pages cannot serve these: it refuses files
+AppStream fetch (ureq), follow it. The store's URLs are signed with a key
+that lasts an hour, and it ends any download still open when the key
+rotates. systemd-pull cannot resume, so the shell downloads the payloads
+itself (`updates/fetch.rs`): into `~/.cache/marathon-updates` with
+`SHA256SUMS` and its signature, resuming with a `Range` request from the
+feed URL (a fresh redirect, a fresh key) after every cut, and checking each
+payload's checksum. `marathon-update-channel local` then points the
+transfers' `[Source] Path=` at that directory (`file://`, in
+`/run/sysupdate.d`), sysupdated installs from it, verifying the signature
+as before, and `marathon-update-channel apply` puts the feed back (#483).
+An install that stops part way leaves sysupdate's `.sysupdate.partial.*`
+file, and sysupdate then skips that version without finishing it, so the
+shell runs `marathon-update-channel vacuum` before each install and after a
+failed one; the next check starts clean (#541). `systemd-sysupdate update`
+run by hand still downloads through systemd-pull, which fails at the key
+rotation on a slow link; install from Settings or the Hub instead.
+Transfers whose sources are not one http(s) directory are left to
+systemd-pull. Pages cannot serve these: it refuses files
 over 100 MB, and sysupdate fetches `SHA256SUMS` and the payloads from one
 base URL.
 
@@ -445,7 +462,8 @@ copy-on-write images as files in `/data`.
 3. systemd-boot boots the newest `marathon-q25` entry with tries left,
    renaming it `+2-1`, `+1-2`, `+0-3` (U-Boot has `CONFIG_FAT_WRITE` and
    renames files). Once `q25-boot-check` passes (greetd and the GPU guard
-   active), `q25-boot-bless` drops the counter. An entry at `+0-3` sorts
+   active, and the shell drawing on the panel's own DRM driver, steady for
+   20 s past a minute of uptime), `q25-boot-bless` drops the counter. An entry at `+0-3` sorts
    last and the fallback boots; Settings shows the version as rolled back,
    and it is never armed again.
 
@@ -560,6 +578,8 @@ carrier until removed by hand.
 | PinePhone | U-Boot (our `u-boot-pinephone-marathon` fork) `boot.scr` | no | same as the Librem 5; we already build its U-Boot, so `CONFIG_BOOTCOUNT_LIMIT` is in reach |
 | Raspberry Pi 5 / HackberryPi CM5 | Pi firmware → `autoboot.txt` (`tryboot_a_b=1`) → the slot's FAT boot partition → mkinitfs → ext4 root slot by GPT label | yes, with `MARATHON_IMAGE_LAYOUT=ab` (GPT) | validated on the HackberryPi 2026-10-17 ([results](#hackberrypi-validation)). One failed trial falls back; each version gets two |
 | Zinwa Q25 | U-Boot (lk) → systemd-boot on the nested-GPT ESP → carrier initramfs → root file `q25.rootfs_file=` | yes, every image ([Zinwa Q25](#zinwa-q25)) | on-device validation; systemd-boot's counter renames on this U-Boot are unproven |
+| Jolla Phone (2026) | LK → U-Boot in `boot_b` → systemd-boot on the ESP inside `userdata` → carrier initramfs → root file | yes, every image (`marathon-carrier`, `packaging/ota/carrier`) | developer feed `test/jolla-jp2601_marathon_edge` is published; no stable release yet |
+| Minimal Phone MP01 | LK → U-Boot in `boot_b` → systemd-boot on the ESP inside `userdata` → carrier initramfs → root file | yes: boot-counted entries, blessed by `marathon-carrier-boot-bless` (the firmware has no EFI variables) | no published feed yet; U-Boot updates from the root wait on #540 |
 | OnePlus 6 | Android boot.img → U-Boot → EFI | untested | the EFI path should work as on QEMU; needs a device |
 
 `AB_DEVICES` in `mkosi-configure.py` (`qemu-aarch64`, `raspberry-pi5`), with

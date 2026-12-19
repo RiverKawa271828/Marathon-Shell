@@ -88,6 +88,7 @@ Page {
     SilicaFlickable {
         anchors.fill: parent
         contentHeight: column.height + Theme.paddingLarge
+        trackpadSelects: true
 
         PullDownMenu {
             objectName: "androidPulley"
@@ -187,7 +188,7 @@ Page {
                     enabled: !page.app.isProtected
                     Component.onCompleted: refresh()
                     onClicked: {
-                        if (Permissions.setPermission(page.appId, modelData, !checked))
+                        if (Permissions.setPermission(page.appId, modelData, !checked, true))
                             checked = !checked;
                     }
 

@@ -8,6 +8,8 @@ layout(std140, binding = 0) uniform buf {
     float qt_Opacity;
     // 1 while the panel is in its fast waveform: two levels.
     float binary;
+    // 1 for the frame a level off that a settle shows first (einkNudgeMs).
+    float nudge;
 };
 
 layout(binding = 1) uniform sampler2D source;
@@ -26,14 +28,17 @@ float threshold(vec2 frag) {
 }
 
 // The frame as the e-paper panel can show it: grey, on its 16 levels, or
-// black and white while it draws with the fast waveform. Exact levels
-// pass unchanged; what lies between is dithered, not rounded.
+// black and white while it draws with the fast waveform. At rest a grey
+// rounds to its nearest level: a dither between neighbouring levels shows
+// on the panel as a dot pattern over fills and text edges.
 void main()
 {
     // Premultiplied: where nothing is drawn, the paper shows.
     vec4 c = texture(source, qt_TexCoord0);
     float y = dot(c.rgb + vec3(1.0 - c.a), vec3(0.299, 0.587, 0.114));
     float t = threshold(gl_FragCoord.xy);
-    float g = binary > 0.5 ? step(t, y) : floor(y * 15.0 + t) / 15.0;
+    float g = binary > 0.5 ? step(t, y) : floor(y * 15.0 + 0.5) / 15.0;
+    if (nudge > 0.5)
+        g += g < 0.5 ? 1.0 / 15.0 : -1.0 / 15.0;
     fragColor = vec4(vec3(g), 1.0) * qt_Opacity;
 }

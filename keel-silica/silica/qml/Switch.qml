@@ -80,22 +80,26 @@ SilicaMouseArea {
 
             opacity: switchItem.enabled ? 1.0 : Theme.opacityLow
             color: highlighted ? switchItem.palette.highlightColor
-                               : dimmed ? switchItem.palette.primaryColor
-                                        : Theme.lightPrimaryColor
+                               : !switchItem.checked ? switchItem.palette.primaryColor
+                                        : switchItem.palette.colorScheme === Theme.DarkOnLight ? switchItem.palette.highlightColor : Theme.lightPrimaryColor
             backgroundColor: switchItem.checked || switchItem.busy ? switchItem.palette.backgroundGlowColor : "transparent" // Modified by Shipwright for Qt 6: qualified
             anchors.horizontalCenter: parent.horizontalCenter
-            dimmed: !switchItem.checked // Modified by Shipwright for Qt 6: qualified
+            // Marathon: off is a ring of light, on a lit dot: a shape apart, not only a brightness.
+            dimmed: false
+            ring: switchItem.checked ? 0.0 : 0.36
+            radius: switchItem.checked ? 0.22 : 0.05
             falloffRadius: switchItem.checked ? defaultFalloffRadius // Modified by Shipwright for Qt 6: qualified
-                                   : (switchItem.palette.colorScheme === Theme.LightOnDark ? 0.075 : 0.1)
+                                   : (switchItem.palette.colorScheme === Theme.LightOnDark ? 0.04 : 0.018)
             Behavior on falloffRadius {
-                NumberAnimation { duration: switchItem.busy ? 450 : 50; easing.type: Easing.InOutQuad } // Modified by Shipwright for Qt 6: qualified
+                NumberAnimation { duration: Theme.reduceMotion ? 0 : switchItem.busy ? 450 : 50; easing.type: Easing.InOutQuad } // Modified by Shipwright for Qt 6: qualified; by Marathon: Theme.reduceMotion
             }
             // KLUDGE: Behavior and State don't play well together
             // http://qt-project.org/doc/qt-5/qtquick-statesanimations-behaviors.html
             // force re-evaluation of brightness when returning to default state
-            brightness: { return 1.0 }
+            // On a light ambience the stippled falloff reads as grit, not light: fainter there.
+            brightness: { return switchItem.checked ? 1.0 : (switchItem.palette.colorScheme === Theme.DarkOnLight ? 0.22 : 0.35) }
             Behavior on brightness {
-                NumberAnimation { duration: switchItem.busy ? 450 : 50; easing.type: Easing.InOutQuad } // Modified by Shipwright for Qt 6: qualified
+                NumberAnimation { duration: Theme.reduceMotion ? 0 : switchItem.busy ? 450 : 50; easing.type: Easing.InOutQuad } // Modified by Shipwright for Qt 6: qualified; by Marathon: Theme.reduceMotion
             }
         }
         Icon {
@@ -110,6 +114,8 @@ SilicaMouseArea {
                 target: indicator
                 brightness: busyTimer.brightness
                 dimmed: false
+                ring: 0.0
+                radius: 0.22
                 falloffRadius: busyTimer.falloffRadius
                 opacity: 1.0
             }
@@ -120,7 +126,7 @@ SilicaMouseArea {
             property real brightness: Theme.opacityLow
             property real falloffRadius: 0.075
 
-            running: switchItem.busy && Qt.application.active // Modified by Shipwright for Qt 6: qualified
+            running: switchItem.busy && Qt.application.active && !Theme.reduceMotion // Modified by Shipwright for Qt 6: qualified; by Marathon: still under Theme.reduceMotion
             interval: 500
             repeat: true
             onRunningChanged: {

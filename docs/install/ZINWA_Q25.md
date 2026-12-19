@@ -20,8 +20,8 @@ connection.
 ## What you need
 
 - A PC running Linux (x86-64 or ARM64) with Python 3.9 or later, `git`,
-  `zstd` and an internet connection. On Debian or Ubuntu:
-  `sudo apt install python3-venv git zstd`. Windows and macOS are not
+  `zstd`, GnuPG's `gpgv` and an internet connection. On Debian or Ubuntu:
+  `sudo apt install python3-venv git zstd gpgv`. Windows and macOS are not
   supported.
 - About 3 GB of free disk space: 1.9 GB for the download and 0.6 GB for the
   backup of the phone.
@@ -66,8 +66,10 @@ The first time, it offers to set up
 phone's download mode, in a folder of its own
 (`~/.local/share/marathon/q25-install`). Answer `y`.
 
-It then downloads the newest Marathon release for the Q25 and checks it
-against the release's checksums. It asks you to type `erase`, then tells you
+It then downloads the newest Marathon release for the Q25, checks that its
+checksums are signed by Marathon's update key (the one phones trust for
+updates), and checks the files against them. It refuses a release whose
+signature is missing or wrong. It asks you to type `erase`, then tells you
 how to put the phone into download mode:
 
 1. **Plug the USB cable into the phone** and leave it in.
@@ -201,6 +203,22 @@ them, and they have to match the rest of the phone's firmware (one phone's
 two slots can carry different versions). So the installer reads `lk_a` from
 the phone, replaces only its first part with U-Boot, byte for byte as
 `gimme-uboot.py` does, and writes the result to both slots.
+
+### The phone's own modem software
+
+The modem image (`md1img`), the IMS daemons that texts and VoLTE calls need
+(on `vendor`, with libraries from `system`) and the GNSS image (in
+`vendor`'s `libmnl.so`) are MediaTek's, so Marathon takes them from the
+phone's Android partitions, which it leaves alone. An Android update, or
+another system installed into Android's other slot, can overwrite them, so on
+its first start Marathon copies them once, from one slot whose modem image,
+`vendor` and `system` are the same build, to its own storage, and never reads
+Android's partitions again ([mt6789-ims.md](../hardware/mt6789-ims.md)).
+
+Before it writes anything, the installer checks that one slot holds them. If
+neither does, it says what is wrong with each slot and asks before it goes
+on: without them the phone has no texts or VoLTE calls, or no mobile network
+at all, and Settings > Mobile network says so.
 
 ### Download mode and mtkclient
 

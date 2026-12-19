@@ -121,10 +121,66 @@ TestCase {
         compare(findChild(s.page, "wallpaperButton"), null);
     }
 
+    // A drag along a slider's groove, as a finger does it.
+    function drag(slider, from, to) {
+        const x = f => slider.leftMargin + f * slider._grooveWidth;
+        const y = slider.height / 2;
+        waitForRendering(slider);
+        mousePress(slider, x(from), y);
+        wait(20);
+        for (let i = 1; i <= 10; ++i) {
+            mouseMove(slider, x(from + (to - from) * i / 10), y);
+            wait(20);
+        }
+        mouseRelease(slider, x(to), y);
+        wait(20);
+    }
+
+    // A slider the user has dragged still follows the system: the volume
+    // keys, Quick Settings, automatic brightness.
+    function test_slidersFollowTheSystemAfterADrag() {
+        let s = open("display");
+        const brightness = child(s.page, "brightnessSlider");
+        drag(brightness, 0.2, 0.7);
+        verify(Display.brightness > 0.6, "dragged to " + Display.brightness);
+        Display.brightness = 0.1;
+        compare(brightness.value, 10);
+        child(s.page, "nightLightSwitch").clicked(null);
+        const warmth = child(s.page, "nightLightWarmth");
+        drag(warmth, 0.2, 0.7);
+        Display.nightLightTemperature = 2700;
+        compare(warmth.value, 100);
+
+        s = open("sound");
+        const volume = child(s.page, "volumeSlider");
+        drag(volume, 0.2, 0.7);
+        verify(Audio.volume > 0.6, "dragged to " + Audio.volume);
+        Audio.volume = 0.1;
+        compare(volume.value, 10);
+        Audio.streams.append({
+            streamId: 7,
+            appName: "Music",
+            volume: 0.5,
+            muted: false
+        });
+        const stream = child(s.page, "streamVolumeSlider");
+        let flick = stream.parent;
+        while (flick.contentY === undefined)
+            flick = flick.parent;
+        waitForRendering(s.page);
+        flick.contentY = flick.contentHeight - flick.height;
+        drag(stream, 0.2, 0.7);
+        verify(Audio.streams.get(0).volume > 0.6, "dragged to " + Audio.streams.get(0).volume);
+        Audio.streams.setProperty(0, "volume", 0.1);
+        compare(stream.value, 10);
+    }
+
     function test_nightLight() {
         const s = open("display");
+        verify(!child(s.page, "nightLightWarmth").enabled);
         child(s.page, "nightLightSwitch").clicked(null);
         verify(Display.nightLightEnabled);
+        verify(child(s.page, "nightLightWarmth").enabled);
 
         const warmth = child(s.page, "nightLightWarmth");
         compare(warmth.value, 61);
@@ -153,6 +209,18 @@ TestCase {
         pick(schedule, 1);
         compare(Display.nightLightSchedule, "sunset");
         verify(!from.visible);
+    }
+
+    // On a schedule Night light is off between its hours; its warmth stays settable.
+    function test_nightLightWarmthOnSchedule() {
+        const s = open("display");
+        const warmth = child(s.page, "nightLightWarmth");
+        verify(!warmth.enabled);
+        pick(child(s.page, "nightLightSchedule"), 1);
+        compare(Display.nightLightSchedule, "sunset");
+        verify(!Display.nightLightEnabled);
+        verify(warmth.enabled);
+        compare(warmth.label, "Warmth");
     }
 
     // A warm front light: the same warmth, as a share of the warm LEDs.
@@ -509,6 +577,37 @@ TestCase {
         Settings.trackpadNaturalScroll = true;
     }
 
+    function test_trackpadSpeed() {
+        Settings.trackpadMode = "gesture";
+        Settings.trackpadSpeed = 3;
+        const s = open("trackpad");
+        const speed = child(s.page, "trackpadSpeed");
+        verify(speed.visible);
+        compare(speed.value, 3);
+        compare(speed.valueText, "Normal");
+        speed.value = 2;
+        compare(Settings.trackpadSpeed, 2);
+        compare(speed.valueText, "Slower");
+        Settings.trackpadMode = "mouse";
+        verify(!speed.visible);
+        Settings.trackpadMode = "gesture";
+        Settings.trackpadSpeed = 3;
+    }
+
+    function test_trackpadAndroidArrows() {
+        Settings.trackpadMode = "gesture";
+        const s = open("trackpad");
+        const arrows = child(s.page, "trackpadAndroidArrows");
+        verify(arrows.visible);
+        verify(!arrows.checked);
+        arrows.clicked(null);
+        verify(Settings.trackpadAndroidArrows);
+        Settings.trackpadMode = "mouse";
+        verify(!arrows.visible);
+        Settings.trackpadMode = "gesture";
+        Settings.trackpadAndroidArrows = false;
+    }
+
     function test_navigationBarSwitch() {
         const s = open("display");
         const bar = child(s.page, "navigationBarSwitch");
@@ -553,6 +652,68 @@ TestCase {
         child(apps, "speedKeyApp-deckard.org.example.aardvark").clicked(null);
         compare(Settings.speedKeys.a, "deckard.org.example.aardvark");
         compare(s.page.nameOf("deckard.org.example.aardvark"), "Aardvark");
+        AndroidApps.reset();
+    }
+
+    function test_keyRemapCapturedKeyToAction() {
+        Settings.keyRemaps = {};
+        const s = open("keyremap");
+        child(s.page, "addKeyRemap").clicked(null);
+        const capture = pushed(s.app, s.page);
+        compare(capture.objectName, "keyRemapCapture");
+        tryCompare(Settings, "keyCapture", true);
+        Settings.keyCaptured(100);
+        const targets = pushed(s.app, s.page);
+        compare(targets.objectName, "keyRemapTargets");
+        compare(targets.code, 100);
+        verify(!Settings.keyCapture);
+        child(targets, "keyRemapTarget-action:flashlight").clicked(null);
+        compare(Settings.keyRemaps["100"], "action:flashlight");
+        verify(child(s.page, "keyRemap-100") !== null);
+    }
+
+    function test_keyRemapPressAnotherKey() {
+        Settings.keyRemaps = {
+            "100": "action:flashlight"
+        };
+        const s = open("keyremap");
+        child(s.page, "keyRemap-100").clicked(null);
+        const targets = pushed(s.app, s.page);
+        child(targets, "keyRemapTargetList").positionViewAtEnd();
+        child(targets, "keyRemapTarget-press").clicked(null);
+        const capture = pushed(s.app, targets);
+        compare(capture.forCode, 100);
+        tryCompare(Settings, "keyCapture", true);
+        Settings.keyCaptured(100);
+        compare(Settings.keyRemaps["100"], "action:flashlight");
+        Settings.keyCaptured(1);
+        compare(Settings.keyRemaps["100"], "key:1");
+    }
+
+    function test_keyRemapToAppAndBack() {
+        AndroidApps.apps = [
+            {
+                id: "deckard.org.example.aardvark",
+                pkg: "org.example.aardvark",
+                name: "Aardvark"
+            }
+        ];
+        Settings.keyRemaps = {
+            "41": "key:1"
+        };
+        const s = open("keyremap");
+        child(s.page, "keyRemap-41").clicked(null);
+        const targets = pushed(s.app, s.page);
+        child(targets, "keyRemapTarget-app").clicked(null);
+        const apps = pushed(s.app, targets);
+        compare(apps.objectName, "keyRemapApps");
+        child(apps, "keyRemapApp-deckard.org.example.aardvark").clicked(null);
+        compare(Settings.keyRemaps["41"], "app:deckard.org.example.aardvark");
+        child(s.page, "keyRemap-41").clicked(null);
+        const again = pushed(s.app, s.page);
+        child(again, "keyRemapTarget-none").clicked(null);
+        compare(Object.keys(Settings.keyRemaps).length, 0);
+        Settings.keyRemaps = {};
         AndroidApps.reset();
     }
 }

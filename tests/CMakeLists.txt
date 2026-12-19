@@ -27,6 +27,8 @@ add_test(NAME Lint_DevInit COMMAND sh ${CMAKE_SOURCE_DIR}/tests/lint/check-dev-i
 
 # The modem's suspend hook (marathon-base-config) against stub mmcli/systemctl
 add_test(NAME Script_ModemSleep COMMAND sh ${CMAKE_SOURCE_DIR}/tests/packaging/test-modem-sleep.sh ${CMAKE_SOURCE_DIR}/packaging/packages/marathon-base-config/marathon-modem-sleep)
+# The Wi-Fi country from the time zone (marathon-base-config) against a stub iw
+add_test(NAME Script_WifiCountry COMMAND sh ${CMAKE_SOURCE_DIR}/tests/packaging/test-wifi-country.sh ${CMAKE_SOURCE_DIR}/packaging/packages/marathon-base-config/marathon-wifi-country)
 
 # The splash's "Finishing update…" after an OS update (marathon-plymouth-theme)
 add_test(NAME Script_UpdateSplash COMMAND sh ${CMAKE_SOURCE_DIR}/tests/packaging/test-update-splash.sh ${CMAKE_SOURCE_DIR}/packaging/packages/marathon-plymouth-theme/marathon-update-splash)
@@ -35,6 +37,8 @@ add_test(NAME Script_UpdateSplash COMMAND sh ${CMAKE_SOURCE_DIR}/tests/packaging
 add_test(NAME Script_DataKey COMMAND sh ${CMAKE_SOURCE_DIR}/tests/packaging/test-data-key.sh ${CMAKE_SOURCE_DIR}/tools/marathon-data-key/marathon-data-key)
 # The fingerprint helper against fake fprintd tools
 add_test(NAME Script_Fingerprint COMMAND sh ${CMAKE_SOURCE_DIR}/tests/packaging/test-fingerprint.sh ${CMAKE_SOURCE_DIR}/tools/marathon-fingerprint/marathon-fingerprint)
+# The device CLI (scripts/marathon) against stub ssh, scp and sshpass
+add_test(NAME Script_MarathonCli COMMAND sh ${CMAKE_SOURCE_DIR}/tests/packaging/test-marathon-cli.sh ${CMAKE_SOURCE_DIR}/scripts/marathon)
 
 # Reef links Keel's SailfishApp, which only keel-silica-dev provides.
 find_path(_KEEL_SAILFISHAPP sailfishapp.h PATHS /usr/include/keel/sailfishapp NO_DEFAULT_PATH)
@@ -50,6 +54,14 @@ add_test(NAME Rust_PacificCore COMMAND cargo test --workspace --locked
     WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}/apps/pacific/core)
 add_test(NAME Rust_PacificApp COMMAND cargo test --workspace --locked
     WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}/apps/pacific/app)
+
+# Marathon Flash's desktop app, its own workspace on GPUI. CI's flash-gui
+# job runs it; here it is opt-in, as it builds GPUI.
+option(MARATHON_FLASH_GUI_TESTS "Run marathon-flash-gui's tests (builds GPUI)" OFF)
+if(MARATHON_FLASH_GUI_TESTS)
+    add_test(NAME Rust_FlashGui COMMAND cargo test --workspace --locked
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}/crates/marathon-flash-gui)
+endif()
 
 # QML suites that need Keel's Silica: set KEEL_QML to a Keel build's qml dir,
 # or install keel-silica.
@@ -105,9 +117,12 @@ if(Python3_FOUND)
     add_test(NAME Q25_GpuPackaging COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/scripts/qemu/test_q25_gpu_packaging.py)
     add_test(NAME Q25_RootDiff COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/scripts/q25/test_q25_root_diff.py)
     add_test(NAME Q25_RootInstall COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/scripts/q25/test_q25_root_install.py)
+    add_test(NAME Q25_StockCopy COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/scripts/q25/test_q25_stock_copy.py)
+    add_test(NAME Phone_StockFirmware COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/scripts/device/test_stock_firmware.py)
     add_test(NAME Carrier_Hook COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/scripts/carrier/test_carrier_hook.py)
     add_test(NAME Carrier_UserdataImage COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/scripts/carrier/test_carrier_userdata_image.py)
     add_test(NAME Carrier_RootInstall COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/scripts/carrier/test_carrier_root_install.py)
+    add_test(NAME Carrier_BootCheck COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/scripts/carrier/test_carrier_boot_check.py)
     add_test(NAME Q25_GnssFrames COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/devices/zinwa/q25/gnss/test_mtk_gnss_frames.py)
     # Alpine has no systemd-tmpfiles; CI runs this on its Ubuntu host as well.
     find_program(SYSTEMD_TMPFILES_EXECUTABLE systemd-tmpfiles)
@@ -121,6 +136,10 @@ if(Python3_FOUND)
     add_test(NAME Ota_Publish COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/scripts/ota/test_marathon_ota.py)
     add_test(NAME Ota_PiInitramfsHooks COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/scripts/ota/test_pi_hooks.py)
     add_test(NAME Ota_PiFactoryReset COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/scripts/ota/test_factory_reset.py)
+    # The system image and device layers (docs/design/SYSTEM_DEVICE_SPLIT.md)
+    add_test(NAME Layers_Split COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/scripts/layers/test_marathon_layer.py)
+    add_test(NAME Ota_UpdateChannel COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/marathon-update-channel/test_update_channel.py)
     # Which build of a package an image holds, and putting CI's builds in place
     add_test(NAME Ci_ApkIdentity COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/scripts/ci/test_apk_identity.py)
+    add_test(NAME Ci_ClaimGroup COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/scripts/ci/test_claim_group.py)
 endif()

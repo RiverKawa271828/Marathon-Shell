@@ -423,6 +423,7 @@ Rectangle {
     Timer {
         id: autoShiftTimer
 
+        objectName: "autoShiftTimer"
         interval: 80
         onTriggered: {
             if (!keyboard.capsLock && keyboard.currentWord === "" && keyboard.lastTyped === "")
@@ -497,8 +498,8 @@ Rectangle {
                 anchors.fill: parent
                 anchors.margins: 0
                 visible: keyboard.currentLayout === "qwerty"
-                shifted: keyboard.shifted
-                capsLock: keyboard.capsLock
+                shifted: visible && keyboard.shifted
+                capsLock: visible && keyboard.capsLock
                 onKeyClicked: function (text) {
                     keyboard.handleKeyPress(text);
                 }
@@ -551,8 +552,8 @@ Rectangle {
                 anchors.fill: parent
                 anchors.margins: 0
                 visible: keyboard.currentLayout === "email"
-                shifted: keyboard.shifted
-                capsLock: keyboard.capsLock
+                shifted: visible && keyboard.shifted
+                capsLock: visible && keyboard.capsLock
                 onKeyClicked: function (text) {
                     keyboard.handleKeyPress(text);
                 }
@@ -582,8 +583,8 @@ Rectangle {
                 anchors.fill: parent
                 anchors.margins: 0
                 visible: keyboard.currentLayout === "url"
-                shifted: keyboard.shifted
-                capsLock: keyboard.capsLock
+                shifted: visible && keyboard.shifted
+                capsLock: visible && keyboard.capsLock
                 onKeyClicked: function (text) {
                     keyboard.handleKeyPress(text);
                 }
@@ -691,8 +692,8 @@ Rectangle {
                 anchors.fill: parent
                 anchors.margins: 0
                 visible: keyboard.currentLayout === "terminal"
-                shifted: keyboard.shifted
-                capsLock: keyboard.capsLock
+                shifted: visible && keyboard.shifted
+                capsLock: visible && keyboard.capsLock
                 onKeyClicked: function (text) {
                     keyboard.handleKeyPress(text);
                 }
@@ -722,8 +723,8 @@ Rectangle {
                 anchors.fill: parent
                 anchors.margins: 0
                 visible: keyboard.currentLayout === "dynamic"
-                shifted: keyboard.shifted
-                capsLock: keyboard.capsLock
+                shifted: visible && keyboard.shifted
+                capsLock: visible && keyboard.capsLock
                 onKeyClicked: function (text) {
                     keyboard.handleKeyPress(text);
                 }
@@ -744,6 +745,9 @@ Rectangle {
                 }
                 onLanguageSwitchClicked: {
                     keyboard.showLanguageSelector = !keyboard.showLanguageSelector;
+                }
+                onCursorStep: function (direction) {
+                    keyboard.moveCursor(direction);
                 }
             }
             KeyboardTouch {

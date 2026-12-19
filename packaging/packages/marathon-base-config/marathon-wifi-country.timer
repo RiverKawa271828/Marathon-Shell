@@ -1,0 +1,9 @@
+[Unit]
+Description=Follow time zone changes with the Wi-Fi country
+
+[Timer]
+OnTimezoneChange=yes
+Unit=marathon-wifi-country.service
+
+[Install]
+WantedBy=timers.target

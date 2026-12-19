@@ -23,6 +23,10 @@ inputs:
 runs:
   using: composite
   steps:
+    # A run that finds no build claims the group and builds it; one that
+    # finds another run's claim waits for that run's build instead, for
+    # 2 h at most (the longest group takes ~100 min) so the 350 min job
+    # still has time to build.
     - name: Look up the store
       id: store
       shell: bash
@@ -30,17 +34,14 @@ runs:
         GH_TOKEN: ${{ github.token }}
         GROUP: ${{ inputs.group }}
         HEAVY: ${{ inputs.heavy }}
+        REBUILD: ${{ inputs.rebuild }}
       run: |
         asset="$GROUP-$(python3 scripts/ci/packages.py key "$GROUP").tar"
         echo "asset=$asset" >> "$GITHUB_OUTPUT"
         if [ "$HEAVY" = true ] || [ "$GROUP" = marathon-shell ]; then
           echo "cache=true" >> "$GITHUB_OUTPUT"
         fi
-        if [ "${{ inputs.rebuild }}" != true ] &&
-            gh release view ci-packages --json assets --jq '.assets[].name' | grep -qxF "$asset"; then
-          echo "::notice::$GROUP: $asset is in the store, not building"
-          echo "hit=true" >> "$GITHUB_OUTPUT"
-        fi
+        ASSET="$asset" scripts/ci/claim-group
 
     - name: Free disk
       if: steps.store.outputs.hit != 'true' && inputs.heavy == 'true'
@@ -81,13 +82,61 @@ runs:
         esac
         ls -la "$RUNNER_TEMP/apks"
 
+    # GitHub answers 429 often (commit archives of large trees, raw files),
+    # and abuild's wget does not retry: fetch the sources with retries into
+    # the distfiles abuild looks in (MARATHON_APK_WORK_DIR).
+    - name: Fetch the sources
+      id: fetch
+      if: steps.store.outputs.hit != 'true'
+      shell: bash
+      env:
+        LABELS: ${{ inputs.labels }}
+        DEVICE: ${{ inputs.device }}
+      run: |
+        dist="$RUNNER_TEMP/mb/apkwork/distfiles"
+        aports=$(bash scripts/build-image.sh "$DEVICE" --plan | awk '$3 ~ /build-aport-apk.sh$/ { print $2 }')
+        for l in $LABELS; do
+          f=packaging/packages/$l/APKBUILD
+          grep -qxF "$l" <<< "$aports" || continue
+          # shellcheck disable=SC1090,SC2034,SC2086,SC2154 # $source is the APKBUILD's list
+          for src in $( (set +u; srcdir=/; . "$f" >/dev/null 2>&1; printf '%s\n' $source) |
+              grep -E '(^|::)https?://'); do
+            url=${src#*::}
+            name=${src%%::*}
+            [ "$name" != "$src" ] || name=${url##*/}
+            mkdir -p "$dist"
+            if curl -sSfL -o "$dist/$name" --retry 10 --retry-delay 30 --retry-all-errors "$url"; then
+              echo "dir=/mb/apkwork" >> "$GITHUB_OUTPUT"
+            else
+              rm -f "$dist/$name"
+              echo "::warning::$l: could not fetch $url"
+            fi
+          done
+        done
+
+    # The compiler caches live in the ci-ccache release, the newest per group:
+    # Actions' 10 GB cache is full of ci.yml's and evicted them.
     - name: Restore the compiler cache
       if: steps.store.outputs.hit != 'true' && steps.store.outputs.cache == 'true'
-      uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
-      with:
-        path: ${{ runner.temp }}/mb/ccache
-        key: ccache-${{ inputs.group }}-${{ github.run_id }}-${{ github.run_attempt }}
-        restore-keys: ccache-${{ inputs.group }}-
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        GROUP: ${{ inputs.group }}
+      run: |
+        dir="$RUNNER_TEMP/mb/ccache"
+        mkdir -p "$dir"
+        asset=$(gh release view ci-ccache --json assets --jq "[.assets[] | select(.state == \"uploaded\")
+          | select(.name | test(\"^ccache-$GROUP-[0-9]+\\\\.tar$\"))] | sort_by(.createdAt) | last | .name // empty") || asset=""
+        if [ -z "$asset" ]; then
+          echo "::notice::$GROUP: no compiler cache yet"
+        elif gh release download ci-ccache -p "$asset" -O - | tar -x -C "$dir"; then
+          echo "$GROUP: compiler cache $asset, $(du -sh "$dir" | cut -f1)"
+        else
+          echo "::warning::$GROUP: could not fetch $asset; building cold"
+          find "$dir" -mindepth 1 -delete
+        fi
+        # Under the 2 GiB a release asset may hold.
+        echo "max_size = 1800M" > "$dir/ccache.conf"
 
     - name: Build
       if: steps.store.outputs.hit != 'true'
@@ -96,15 +145,17 @@ runs:
         CI_APKS_DIR: ${{ runner.temp }}/apks
         MARATHON_ONLY_PACKAGES: ${{ inputs.labels }}
         MARATHON_CCACHE_DIR: ${{ steps.store.outputs.cache == 'true' && '/mb/ccache' || '' }}
+        MARATHON_APK_WORK_DIR: ${{ steps.fetch.outputs.dir }}
         BUILD_DEVICE: ${{ inputs.device }}
       run: |
         start=$(date +%s)
         scripts/ci/in-fedora.sh '
-          export CCACHE_MAXSIZE=4G
+          export SCCACHE_CACHE_SIZE=1800M
           bash packaging/pipeline-patches/bootstrap.sh /mb
           pkgs=/mb/duranium/mkosi.packages
           mkdir -p $pkgs /mb/out
           cp /apks/*.apk $pkgs/ 2>/dev/null || true
+          bash scripts/ci/alpine-compat.sh $pkgs
           ls $pkgs > /mb/before
           bash scripts/build-image.sh '"$BUILD_DEVICE"' --packages-only
           cd $pkgs
@@ -114,13 +165,6 @@ runs:
         echo "::notice::${{ inputs.group }}: built in $(( $(date +%s) - start ))s"
         [ -z "$MARATHON_CCACHE_DIR" ] || sudo chown -R "$(id -u):$(id -g)" "$RUNNER_TEMP/mb/ccache"
 
-    - name: Save the compiler cache
-      if: steps.store.outputs.hit != 'true' && steps.store.outputs.cache == 'true'
-      uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
-      with:
-        path: ${{ runner.temp }}/mb/ccache
-        key: ccache-${{ inputs.group }}-${{ github.run_id }}-${{ github.run_attempt }}
-
     - name: Add to the store
       if: steps.store.outputs.hit != 'true'
       shell: bash
@@ -129,10 +173,34 @@ runs:
         ASSET: ${{ steps.store.outputs.asset }}
       run: |
         sudo mv "$RUNNER_TEMP/mb/out/group.tar" "$RUNNER_TEMP/$ASSET"
-        # Another device's run may build the same group and upload it first;
-        # the same name is the same inputs.
-        if ! gh release upload ci-packages "$RUNNER_TEMP/$ASSET" --clobber; then
-          gh release view ci-packages --json assets --jq '.assets[] | select(.state == "uploaded") | .name' |
-            grep -qxF "$ASSET"
-          echo "::notice::$ASSET: another run put it in the store"
+        gh release upload ci-packages "$RUNNER_TEMP/$ASSET" --clobber
+
+    - name: Release the claim
+      if: always() && steps.store.outputs.claim != ''
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        CLAIM: ${{ steps.store.outputs.claim }}
+      run: gh release delete-asset ci-packages "$CLAIM" -y
+
+    - name: Save the compiler cache
+      if: steps.store.outputs.hit != 'true' && steps.store.outputs.cache == 'true'
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        GROUP: ${{ inputs.group }}
+      run: |
+        asset="ccache-$GROUP-$GITHUB_RUN_ID.tar"
+        tar -cf "$RUNNER_TEMP/$asset" -C "$RUNNER_TEMP/mb/ccache" .
+        size=$(stat -c %s "$RUNNER_TEMP/$asset")
+        echo "$GROUP: compiler cache $((size >> 20)) MiB"
+        if [ "$size" -ge $((2047 << 20)) ]; then
+          echo "::warning::$GROUP: the compiler cache is over 2 GiB; not saved"
+        elif gh release upload ci-ccache "$RUNNER_TEMP/$asset" --clobber; then
+          old=$(gh release view ci-ccache --json assets --jq '.assets[].name' |
+            grep -E "^ccache-$GROUP-[0-9]+\.tar$" | grep -vxF "$asset") || true
+          for o in $old; do gh release delete-asset ci-ccache "$o" -y || true; done
+        else
+          echo "::warning::$GROUP: could not save the compiler cache"
         fi
+        rm -f "$RUNNER_TEMP/$asset"

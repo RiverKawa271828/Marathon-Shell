@@ -76,6 +76,10 @@ mod ffi {
         cutout_y: i32,
         cutout_width: i32,
         cutout_height: i32,
+        /// E-paper: ms a settle back from fast shows every pixel a grey
+        /// level off before the true frame, so pixels unchanged since the
+        /// fast frame are driven again; 0 is off.
+        eink_nudge_ms: i32,
     }
 
     #[namespace = "marathon::device"]
@@ -197,6 +201,28 @@ impl Values {
         self.flag("MARATHON_NAVIGATION_KEYS", "NAVIGATION_KEYS", false)
     }
 
+    /// The vibrator's strength in percent of full; 0 is no vibrator.
+    pub fn haptics_strength(&self) -> u16 {
+        self.number("MARATHON_HAPTICS_STRENGTH", "HAPTICS_STRENGTH", 100, |n| {
+            *n <= 100
+        })
+    }
+
+    /// The longest a touch-feedback pulse plays, in ms; 0 is no limit.
+    pub fn haptics_max_ms(&self) -> u16 {
+        self.number("MARATHON_HAPTICS_MAX_MS", "HAPTICS_MAX_MS", 0, |_| true)
+    }
+
+    /// E-paper: how long the screen rests after use before it clears; 0 = never.
+    pub fn eink_idle_clear_ms(&self) -> u64 {
+        self.number(
+            "MARATHON_EINK_IDLE_CLEAR_MS",
+            "EINK_IDLE_CLEAR_MS",
+            4000,
+            |_| true,
+        )
+    }
+
     pub fn runner_size(&self) -> (i32, i32) {
         (
             self.number("MARATHON_APP_WIDTH", "RUNNER_WIDTH", 540, |n| *n > 0),
@@ -274,6 +300,7 @@ fn profile() -> Profile {
         cutout_y,
         cutout_width,
         cutout_height,
+        eink_nudge_ms: v.number("MARATHON_EINK_NUDGE_MS", "EINK_NUDGE_MS", 0, |n| *n >= 0),
     }
 }
 
@@ -341,6 +368,13 @@ fn eglfs_cards() -> Vec<std::path::PathBuf> {
         .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
         .and_then(|j| j["device"].as_str().map(std::path::PathBuf::from));
     if let Some(card) = configured {
+        // Headless eglfs renders on a render node; e-paper direct drive holds the card.
+        if card
+            .file_name()
+            .is_some_and(|n| n.to_string_lossy().starts_with("renderD"))
+        {
+            return vec![crate::epd::card()];
+        }
         return vec![card];
     }
     let mut cards: Vec<_> = std::fs::read_dir("/dev/dri")
@@ -441,6 +475,32 @@ mod tests {
         assert_eq!(
             values(&[("DISPLAY_CUTOUT", "notch")]).display_cutout(),
             [0; 4]
+        );
+    }
+
+    #[test]
+    fn haptics_strength_is_a_percentage() {
+        assert_eq!(values(&[]).haptics_strength(), 100);
+        assert_eq!(values(&[("HAPTICS_STRENGTH", "0")]).haptics_strength(), 0);
+        assert_eq!(values(&[("HAPTICS_STRENGTH", "30")]).haptics_strength(), 30);
+        assert_eq!(
+            values(&[("HAPTICS_STRENGTH", "150")]).haptics_strength(),
+            100
+        );
+        assert_eq!(values(&[]).haptics_max_ms(), 0);
+        assert_eq!(values(&[("HAPTICS_MAX_MS", "15")]).haptics_max_ms(), 15);
+    }
+
+    #[test]
+    fn eink_idle_clear_defaults_to_four_seconds() {
+        assert_eq!(values(&[]).eink_idle_clear_ms(), 4000);
+        assert_eq!(
+            values(&[("EINK_IDLE_CLEAR_MS", "0")]).eink_idle_clear_ms(),
+            0
+        );
+        assert_eq!(
+            values(&[("EINK_IDLE_CLEAR_MS", "soon")]).eink_idle_clear_ms(),
+            4000
         );
     }
 

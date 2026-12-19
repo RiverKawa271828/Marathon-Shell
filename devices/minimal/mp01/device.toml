@@ -8,7 +8,28 @@ name = "Minimal Phone MP01"
 manufacturer = "Minimal Company"
 soc = "mt6789"
 status = "bring-up"
+class = "phone"
 package = "device-minimal-mp01-marathon"
+
+[capabilities]
+carrier = true
+luks = true
+boot_counting = true
+ota = "carrier"
+splash = "static-eink"
+eink = true
+deckard = true
+# Not yet: q25-md1-owner hardcodes the Q25's memory map (README.md).
+modem = false
+# Not yet: its libmnl.so is another build whose L1 image offset is not found.
+gnss = false
+# Not yet: no mainline driver for either sensor.
+camera = false
+# Not yet: its enable shares GPIO12 with the panel; neard stays off until that is checked.
+nfc = false
+keyboard = true
+# None fitted; stock's arrows are the fingerprint sensor's.
+trackpad = false
 
 # mkosi builds the root alone; the wrapper puts it on the userdata carrier
 # beside an ESP made from the root's /boot, as for the Q25.
@@ -17,6 +38,21 @@ target = "minimal-mp01"
 wrapper = "scripts/build-minimal-mp01-image.sh"
 flash = "scripts/flash/flash-minimal-mp01.sh"
 bootloader = "none"
+
+# marathon-flash's install, as scripts/flash/flash-minimal-mp01.sh does
+# it from the stock LK's fastboot (FLASHING.md).
+[install]
+protocol = "fastboot"
+product = "Z10"
+set_active = "b"
+
+[[install.write]]
+partition = "userdata"
+file = "*.userdata.img"
+
+[[install.write]]
+partition = "boot_b"
+file = "boot-uboot-mp01.img"
 
 # The stock LK stays in lk_a/lk_b and loads a U-Boot packed as boot_b's
 # kernel (FLASHING.md); that much has run on the phone. U-Boot maps the
@@ -35,6 +71,17 @@ dtb = "mediatek/mt6789-minimal-mp01-vendor.dtb"
 package = "linux-minimal-mp01"
 version = "7.0.0"
 
+[layer]
+packages = [
+    "linux-minimal-mp01",
+    "mp01-kernel-modules",
+    "q25-connsys-firmware",
+    "mt6789-platform",
+    "device-minimal-mp01",
+    "device-minimal-mp01-marathon",
+    "marathon-carrier",
+]
+
 [display]
 panel = "Z10 e-paper (z10,eink,vdo) behind a Pango CPLD on i2c7 0x4b"
 interface = "dsi"
@@ -44,7 +91,7 @@ diagonal_in = 4.3
 # UI policy: stock Android's density (ro.sf.lcd_density), 1.125x.
 scale_dpi = 180
 quirks = [
-  "scanout is 800x600: the panel is mounted at 270 degrees (MTK_LCM_PHYSICAL_ROTATION); the DT's rotation = <270> gives the connector a panel orientation of left side up, which the shell turns the scene by (profile.panel_orientation)",
+  "scanout is 800x600: the panel is mounted at 270 degrees (MTK_LCM_PHYSICAL_ROTATION); the DT's rotation = <270> gives the connector a panel orientation of left side up, which the shell turns the scene by (profile.panel_orientation); the boot framebuffer Plymouth draws on first has no DT panel and takes it from video=Unknown-1:panel_orientation=left_side_up",
   "DSI data lanes 2 and 3 are crossed on the board: data-lanes = <1 2 4 3> (linux-minimal-mp01 mp01-0009 to 0012)",
   "visible grey levels and the CPLD's refresh modes (partial, full, clear) are unknown",
 ]
@@ -64,10 +111,10 @@ bluetooth = "CONNSYS"
 battery = "MT6366 coulomb counter; MT6375 charger and USB-C TCPC"
 nfc = "NXP PN8x (nxp,nxpnfc) on i2c3 0x28; its enable shares GPIO12 with the panel"
 cameras = "unknown: S5K3P3SP main, BF2553L front and a third sensor in the stock DT"
-sensors = []
+sensors = ["TDK ICM-4N607 accelerometer/gyroscope on SPI2, as an ICM-42607-P", "Voltafield AF6133E magnetometer on i2c1 0x0c (af8133j)", "TYHX HX32062S ambient light on i2c9 0x2b (hx32062se); its proximity LED does not light"]
 quirks = [
   "CPS4021 wireless charging receiver on i2c5 0x30",
-  "accelerometer, light and proximity sensors sit behind the SCP, not on the AP",
+  "stock runs the sensors from the SCP; their pads also reach the AP's SPI2, I2C1 and I2C9, which drive them instead",
 ]
 
 # The Q25's: same SoC and MT6631 A-die, and the MP01's stock vendor
@@ -90,3 +137,7 @@ panel_orientation = "kms"
 brightness_floor = 0.0
 # The warm half of the front light (PWM_1), which the night light drives.
 frontlight_warm = "/sys/class/leds/amber:frontlight"
+# A buzzy ERM on regulator-haptic: magnitude sets the LDO between the DT's
+# 2.8 and 3.3 V, so keep it at the bottom and every tap a short pulse.
+haptics_strength = 20
+haptics_max_ms = 15

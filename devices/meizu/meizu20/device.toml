@@ -8,7 +8,24 @@ name = "Meizu 20"
 manufacturer = "Meizu"
 soc = "sm8550"
 status = "bring-up"
+class = "phone"
 package = "device-meizu-meizu20-marathon"
+
+[capabilities]
+carrier = false
+luks = false
+boot_counting = false
+ota = "generic"
+plymouth = false
+splash = "animated"
+eink = false
+deckard = true
+modem = true
+gnss = true
+camera = true
+nfc = false
+keyboard = false
+trackpad = false
 
 # mkosi builds the root alone. The device wrapper assembles the matching
 # ESP for Mu-Silicium.

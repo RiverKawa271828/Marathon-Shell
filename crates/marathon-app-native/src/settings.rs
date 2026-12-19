@@ -76,9 +76,12 @@ pub mod qobject {
         #[qproperty(QString, app_sort_order, cxx_name = "appSortOrder", READ, WRITE = set_app_sort_order, NOTIFY)]
         #[qproperty(QString, assist_key_press, cxx_name = "assistKeyPress", READ, WRITE = set_assist_key_press, NOTIFY)]
         #[qproperty(QString, assist_key_hold, cxx_name = "assistKeyHold", READ, WRITE = set_assist_key_hold, NOTIFY)]
+        #[qproperty(bool, pilot_enabled, cxx_name = "pilotEnabled", READ, WRITE = set_pilot_enabled, NOTIFY)]
         #[qproperty(QString, privacy_switch, cxx_name = "privacySwitch", READ, WRITE = set_privacy_switch, NOTIFY)]
         #[qproperty(QString, trackpad_mode, cxx_name = "trackpadMode", READ, WRITE = set_trackpad_mode, NOTIFY)]
         #[qproperty(bool, trackpad_natural_scroll, cxx_name = "trackpadNaturalScroll", READ, WRITE = set_trackpad_natural_scroll, NOTIFY)]
+        #[qproperty(i32, trackpad_speed, cxx_name = "trackpadSpeed", READ, WRITE = set_trackpad_speed, NOTIFY)]
+        #[qproperty(bool, trackpad_android_arrows, cxx_name = "trackpadAndroidArrows", READ, WRITE = set_trackpad_android_arrows, NOTIFY)]
         #[qproperty(bool, show_navigation_bar, cxx_name = "showNavigationBar", READ, WRITE = set_show_navigation_bar, NOTIFY)]
         #[qproperty(i32, app_grid_columns, cxx_name = "appGridColumns", READ, WRITE = set_app_grid_columns, NOTIFY)]
         #[qproperty(bool, search_native_apps, cxx_name = "searchNativeApps", READ, WRITE = set_search_native_apps, NOTIFY)]
@@ -86,6 +89,8 @@ pub mod qobject {
         #[qproperty(bool, show_notification_badges, cxx_name = "showNotificationBadges", READ, WRITE = set_show_notification_badges, NOTIFY)]
         #[qproperty(QMap_QString_QVariant, app_notification_settings, cxx_name = "appNotificationSettings", READ, WRITE = set_app_notification_settings, NOTIFY)]
         #[qproperty(QMap_QString_QVariant, speed_keys, cxx_name = "speedKeys", READ, WRITE = set_speed_keys, NOTIFY)]
+        #[qproperty(QMap_QString_QVariant, key_remaps, cxx_name = "keyRemaps", READ, WRITE = set_key_remaps, NOTIFY)]
+        #[qproperty(bool, key_capture, cxx_name = "keyCapture", READ, WRITE = set_key_capture, NOTIFY)]
         #[qproperty(bool, show_frequent_apps, cxx_name = "showFrequentApps", READ, WRITE = set_show_frequent_apps, NOTIFY)]
         #[qproperty(QMap_QString_QVariant, default_apps, cxx_name = "defaultApps", READ, WRITE = set_default_apps, NOTIFY)]
         #[qproperty(bool, first_run_complete, cxx_name = "firstRunComplete", READ, WRITE = set_first_run_complete, NOTIFY)]
@@ -107,6 +112,11 @@ pub mod qobject {
         #[qsignal]
         #[cxx_name = "dateTimeChangeFailed"]
         fn date_time_change_failed(self: Pin<&mut Self>, reason: &QString);
+
+        /// The key pressed while `keyCapture` was on, by evdev code.
+        #[qsignal]
+        #[cxx_name = "keyCaptured"]
+        fn key_captured(self: Pin<&mut Self>, code: i32);
 
         #[cxx_name = "setUserScaleFactor"]
         fn set_user_scale_factor(self: Pin<&mut Settings>, value: f64);
@@ -184,12 +194,18 @@ pub mod qobject {
         fn set_assist_key_press(self: Pin<&mut Settings>, value: &QString);
         #[cxx_name = "setAssistKeyHold"]
         fn set_assist_key_hold(self: Pin<&mut Settings>, value: &QString);
+        #[cxx_name = "setPilotEnabled"]
+        fn set_pilot_enabled(self: Pin<&mut Settings>, value: bool);
         #[cxx_name = "setPrivacySwitch"]
         fn set_privacy_switch(self: Pin<&mut Settings>, value: &QString);
         #[cxx_name = "setTrackpadMode"]
         fn set_trackpad_mode(self: Pin<&mut Settings>, value: &QString);
         #[cxx_name = "setTrackpadNaturalScroll"]
         fn set_trackpad_natural_scroll(self: Pin<&mut Settings>, value: bool);
+        #[cxx_name = "setTrackpadSpeed"]
+        fn set_trackpad_speed(self: Pin<&mut Settings>, value: i32);
+        #[cxx_name = "setTrackpadAndroidArrows"]
+        fn set_trackpad_android_arrows(self: Pin<&mut Settings>, value: bool);
         #[cxx_name = "setShowNavigationBar"]
         fn set_show_navigation_bar(self: Pin<&mut Settings>, value: bool);
         #[cxx_name = "setAppGridColumns"]
@@ -204,6 +220,10 @@ pub mod qobject {
         fn set_app_notification_settings(self: Pin<&mut Settings>, value: &QMap_QString_QVariant);
         #[cxx_name = "setSpeedKeys"]
         fn set_speed_keys(self: Pin<&mut Settings>, value: &QMap_QString_QVariant);
+        #[cxx_name = "setKeyRemaps"]
+        fn set_key_remaps(self: Pin<&mut Settings>, value: &QMap_QString_QVariant);
+        #[cxx_name = "setKeyCapture"]
+        fn set_key_capture(self: Pin<&mut Settings>, value: bool);
         #[cxx_name = "setShowFrequentApps"]
         fn set_show_frequent_apps(self: Pin<&mut Settings>, value: bool);
         #[cxx_name = "setDefaultApps"]
@@ -356,9 +376,12 @@ properties! {
     app_sort_order: QString = QString::from("alphabetical"), "appSortOrder", app_sort_order_changed, set_app_sort_order(&QString);
     assist_key_press: QString = QString::from("camera"), "assistKeyPress", assist_key_press_changed, set_assist_key_press(&QString);
     assist_key_hold: QString = QString::from("pilot-voice"), "assistKeyHold", assist_key_hold_changed, set_assist_key_hold(&QString);
+    pilot_enabled: bool = true, "pilotEnabled", pilot_enabled_changed, set_pilot_enabled(bool);
     privacy_switch: QString = QString::from("microphone,camera,location"), "privacySwitch", privacy_switch_changed, set_privacy_switch(&QString);
     trackpad_mode: QString = QString::from("gesture"), "trackpadMode", trackpad_mode_changed, set_trackpad_mode(&QString);
     trackpad_natural_scroll: bool = true, "trackpadNaturalScroll", trackpad_natural_scroll_changed, set_trackpad_natural_scroll(bool);
+    trackpad_speed: i32 = 3, "trackpadSpeed", trackpad_speed_changed, set_trackpad_speed(i32);
+    trackpad_android_arrows: bool = false, "trackpadAndroidArrows", trackpad_android_arrows_changed, set_trackpad_android_arrows(bool);
     show_navigation_bar: bool = true, "showNavigationBar", show_navigation_bar_changed, set_show_navigation_bar(bool);
     app_grid_columns: i32, "appGridColumns", app_grid_columns_changed, set_app_grid_columns(i32);
     search_native_apps: bool = true, "searchNativeApps", search_native_apps_changed, set_search_native_apps(bool);
@@ -366,6 +389,8 @@ properties! {
     show_notification_badges: bool = true, "showNotificationBadges", show_notification_badges_changed, set_show_notification_badges(bool);
     app_notification_settings: QMap<QMapPair_QString_QVariant>, "appNotificationSettings", app_notification_settings_changed, set_app_notification_settings(&QMap<QMapPair_QString_QVariant>);
     speed_keys: QMap<QMapPair_QString_QVariant>, "speedKeys", speed_keys_changed, set_speed_keys(&QMap<QMapPair_QString_QVariant>);
+    key_remaps: QMap<QMapPair_QString_QVariant>, "keyRemaps", key_remaps_changed, set_key_remaps(&QMap<QMapPair_QString_QVariant>);
+    key_capture: bool, "keyCapture", key_capture_changed, set_key_capture(bool);
     show_frequent_apps: bool, "showFrequentApps", show_frequent_apps_changed, set_show_frequent_apps(bool);
     default_apps: QMap<QMapPair_QString_QVariant>, "defaultApps", default_apps_changed, set_default_apps(&QMap<QMapPair_QString_QVariant>);
     first_run_complete: bool, "firstRunComplete", first_run_complete_changed, set_first_run_complete(bool);
@@ -405,6 +430,14 @@ impl cxx_qt::Initialize for Settings {
             "DateTimeChangeFailed",
             |obj, (r,): (String,)| {
                 obj.date_time_change_failed(&QString::from(&r));
+            },
+        );
+        relay(
+            qt.clone(),
+            SETTINGS,
+            "KeyCaptured",
+            |obj, (code,): (i32,)| {
+                obj.key_captured(code);
             },
         );
         relay(

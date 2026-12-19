@@ -27,6 +27,7 @@ const pages = {
     updates: "UpdatesPage.qml",
     keyboard: "KeyboardPage.qml",
     speedkeys: "SpeedKeysPage.qml",
+    keyremap: "KeyRemapPage.qml",
     assistkey: "AssistKeyPage.qml",
     privacyswitch: "PrivacySwitchPage.qml",
     trackpad: "TrackpadPage.qml",
@@ -37,6 +38,7 @@ const pages = {
     hiddenapps: "HiddenAppsPage.qml",
     appsort: "AppLayoutPage.qml",
     themedapps: "ThemedAppsPage.qml",
+    pilot: "PilotPage.qml",
     store: "StorePage.qml",
     erase: "ErasePage.qml",
     developer: "DeveloperPage.qml",
@@ -44,7 +46,8 @@ const pages = {
     androidapps: "AndroidAppsPage.qml",
     androidaccess: "AndroidAccessListPage.qml",
     mms: "MmsPage.qml",
-    permissions: "PermissionsPage.qml"
+    permissions: "PermissionsPage.qml",
+    adblock: "AdBlockPage.qml"
 };
 
 // Routes that land on one row of their page, which the page scrolls to.
@@ -99,7 +102,7 @@ const sections = [
             { page: "datetime", title: qsTr("Date and time"), icon: "image://theme/icon-m-clock", keywords: "time zone timezone clock 24-hour 12-hour format city" },
             { page: "battery", title: qsTr("Battery"), icon: "image://theme/icon-m-battery", keywords: "power saver profile charging" },
             { page: "storage", title: qsTr("Storage"), icon: "image://theme/icon-m-storage", keywords: "disk space memory usage free" },
-            { page: "keyboard", title: qsTr("Keyboard"), icon: "image://theme/icon-m-keyboard", keywords: "language autocorrect predictions typing capitalize speed keys shortcuts launch apps" },
+            { page: "keyboard", title: qsTr("Keyboard"), icon: "image://theme/icon-m-keyboard", keywords: "language autocorrect predictions typing capitalize speed keys shortcuts launch apps remap remapping key mapping" },
             { page: "assistkey", title: qsTr("Assistant key"), icon: "image://theme/icon-m-keys", keywords: "button side key shortcut camera pilot voice talk convenience" },
             { page: "privacyswitch", title: qsTr("Privacy switch"), icon: "image://theme/icon-m-privacy", keywords: "slider side switch microphone camera location mute silent kill" },
             { page: "trackpad", title: qsTr("Trackpad"), icon: "image://theme/icon-m-gesture", keywords: "trackpad touchpad pointer mouse cursor scroll caret optical natural scrolling direction reverse invert" }
@@ -110,6 +113,7 @@ const sections = [
         entries: [
             { page: "security", title: qsTr("Security"), icon: "image://theme/icon-m-device-lock", keywords: "pin password lock fingerprint biometric encryption" },
             { page: "permissions", title: qsTr("App permissions"), icon: "image://theme/icon-m-privacy", keywords: "privacy camera microphone location contacts calendar files notifications android apps allow deny revoke" },
+            { page: "adblock", title: qsTr("Ad blocking"), icon: "image://theme/icon-m-adblock", keywords: "ad blocker adblock adblocker ads adverts advertising trackers tracking adaway pi-hole dns hosts allow site privacy scam malware" },
             { page: "accounts", title: qsTr("Accounts"), icon: "image://theme/icon-m-people", keywords: "carddav caldav sync nextcloud contacts calendar" }
         ]
     },
@@ -121,7 +125,8 @@ const sections = [
             { page: "hiddenapps", title: qsTr("Hidden apps"), icon: "image://theme/icon-m-hidden", keywords: "hide drawer" },
             { page: "appsort", title: qsTr("App grid"), icon: "image://theme/icon-m-app-grid", keywords: "grid columns icons layout filter desktop native search badges" },
             { page: "themedapps", title: qsTr("Themed apps"), icon: "image://theme/icon-m-ambience", keywords: "ambience theme colour color accent gtk gnome libadwaita kde qt android material flatpak" },
-            { page: "store", title: qsTr("App Store"), icon: "image://theme/icon-m-package", keywords: "store flathub f-droid fdroid sources phone mobile desktop automatic updates metered anti-features" }
+            { page: "store", title: qsTr("App Store"), icon: "image://theme/icon-m-package", keywords: "store flathub f-droid fdroid sources phone mobile desktop automatic updates metered anti-features" },
+            { page: "pilot", title: qsTr("Pilot"), icon: "image://theme/icon-m-chat", keywords: "assistant ai ask questions help talk voice" }
         ]
     },
     {
@@ -263,7 +268,6 @@ const tiles = [
     { id: "nightlight", label: qsTr("Night light"), desc: qsTr("Reduce blue light") },
     { id: "rotation", label: qsTr("Auto-rotate"), desc: qsTr("Turn the screen with the phone"), needs: "rotation" },
     { id: "autobrightness", label: qsTr("Auto-brightness"), desc: qsTr("Automatic brightness adjustment"), needs: "lightSensor" },
-    { id: "lowpower", label: qsTr("Battery saver"), desc: qsTr("Low power mode") },
     { id: "trackpad", label: qsTr("Trackpad pointer"), desc: qsTr("Switch the trackpad between scrolling and a pointer"), needs: "trackpad" },
     { id: "vibration", label: qsTr("Vibration"), desc: qsTr("Haptic feedback"), needs: "vibrator" },
     { id: "power", label: qsTr("Power menu"), desc: qsTr("Show power options") }
@@ -334,6 +338,30 @@ const trackpadModes = [
     { id: "mouse", title: qsTr("Pointer"), description: qsTr("Move a pointer around the screen. Press to click.") }
 ];
 
+// Settings > Ad blocking's choices (marathon-adblockd's modes).
+const adBlockModes = [
+    { id: "off", title: qsTr("Off"), description: qsTr("Nothing is blocked.") },
+    { id: "standard", title: qsTr("Standard"), description: qsTr("Ads, trackers, scams and malware. Sites and apps work as usual.") },
+    { id: "strict", title: qsTr("Strict"), description: qsTr("Blocks more trackers too. Now and then a site or app needs allowing.") }
+];
+
+function adBlockSummary(mode, domains, updating) {
+    const choice = adBlockModes.find(m => m.id === mode);
+    if (!choice || mode === "off")
+        return qsTr("Off");
+    if (domains === 0)
+        return updating ? qsTr("Downloading list") : qsTr("%1 · no list yet").arg(choice.title);
+    return choice.title;
+}
+
+// Why the list didn't download; with no list yet nothing is blocked.
+function adBlockProblem(problem, domains) {
+    if (problem === "")
+        return "";
+    const why = problem === "offline" ? qsTr("No internet connection.") : qsTr("The list couldn't be downloaded.");
+    return why + " " + (domains > 0 ? qsTr("The last list is still in use.") : qsTr("Nothing is blocked until it downloads."));
+}
+
 function trackpadModeTitle(id) {
     const mode = trackpadModes.find(m => m.id === id);
     return mode ? mode.title : "";
@@ -342,6 +370,19 @@ function trackpadModeTitle(id) {
 function assistKeyActionTitle(id) {
     const action = assistKeyActions.find(a => a.id === id);
     return action ? action.title : "";
+}
+
+// While Pilot is off its actions are neither offered nor done.
+function assistKeyChoices(pilotEnabled) {
+    return assistKeyActions.filter(a => pilotEnabled || !isPilotAction(a.id));
+}
+
+function assistKeyAction(id, pilotEnabled) {
+    return !pilotEnabled && isPilotAction(id) ? "none" : id;
+}
+
+function isPilotAction(id) {
+    return id === "pilot" || id === "pilot-voice";
 }
 
 const screenTimeouts = [
@@ -593,6 +634,16 @@ function androidAccessKind(kind) {
 }
 
 // MMS carrier settings (mmsd-tng). Its placeholders for "not set".
+// A phone number as the SIM can store it, as marathon-telephonyd checks it:
+// an optional +, then 3 to 20 digits among spaces, dashes, dots and brackets.
+function ownNumberValid(text) {
+    const t = String(text).trim();
+    if (!/^\+?[0-9 ().-]*$/.test(t))
+        return false;
+    const digits = t.replace(/[^0-9]/g, "").length;
+    return digits >= 3 && digits <= 20;
+}
+
 function mmsValue(value) {
     const v = String(value || "");
     return v === "http://mms.invalid" || v === "apn.invalid" || v === "NULL" ? "" : v;

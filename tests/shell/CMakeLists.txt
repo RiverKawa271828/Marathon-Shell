@@ -13,6 +13,12 @@ target_link_libraries(test_shell_keyrouting Qt6::Test Qt6::Core)
 target_include_directories(test_shell_keyrouting PRIVATE ${CMAKE_SOURCE_DIR}/shell/src/wayland)
 add_test(NAME Shell_KeyRouting COMMAND test_shell_keyrouting)
 
+# Settings > Keyboard > Key remapping: which keys may be mapped, and to what
+add_executable(test_shell_keyremap test_keyremap.cpp)
+target_link_libraries(test_shell_keyremap Qt6::Test Qt6::Core)
+target_include_directories(test_shell_keyremap PRIVATE ${CMAKE_SOURCE_DIR}/shell/src/wayland)
+add_test(NAME Shell_KeyRemap COMMAND test_shell_keyremap)
+
 # System back for native apps: the key per toolkit, and what counts as handled
 add_executable(test_shell_nativeback test_nativeback.cpp)
 target_link_libraries(test_shell_nativeback Qt6::Test Qt6::Core Qt6::Gui)
@@ -36,6 +42,12 @@ add_executable(test_shell_keelcover test_keelcover.cpp)
 target_link_libraries(test_shell_keelcover Qt6::Test Qt6::Core)
 target_include_directories(test_shell_keelcover PRIVATE ${CMAKE_SOURCE_DIR}/shell/src/wayland)
 add_test(NAME Shell_KeelCover COMMAND test_shell_keelcover)
+
+# A runner's arguments reach it literally; only a desktop Exec line meets a shell
+add_executable(test_shell_processcommand test_processcommand.cpp)
+target_link_libraries(test_shell_processcommand Qt6::Test Qt6::Core)
+target_include_directories(test_shell_processcommand PRIVATE ${CMAKE_SOURCE_DIR}/shell/src/wayland)
+add_test(NAME Shell_ProcessCommand COMMAND test_shell_processcommand)
 
 find_package(Qt6 REQUIRED COMPONENTS Gui DBus)
 
@@ -110,6 +122,15 @@ target_link_libraries(test_shell_touchdevices Qt6::Test Qt6::Core)
 target_include_directories(test_shell_touchdevices PRIVATE ${CMAKE_SOURCE_DIR}/shell/src)
 add_test(NAME Shell_TouchDevices COMMAND test_shell_touchdevices)
 
+# A touchscreen gone mid-touch: its touches end before Qt deletes it
+add_executable(test_shell_touchretire test_touchretire.cpp
+    ../../shell/src/services/touchretire.cpp)
+set_target_properties(test_shell_touchretire PROPERTIES AUTOMOC ON)
+target_link_libraries(test_shell_touchretire Qt6::Test Qt6::Gui Qt6::GuiPrivate Qt6::Quick Qt6::Qml)
+target_include_directories(test_shell_touchretire PRIVATE ${CMAKE_SOURCE_DIR}/shell/src)
+add_test(NAME Shell_TouchRetire COMMAND test_shell_touchretire)
+set_tests_properties(Shell_TouchRetire PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
 # Catalogs: loading, switching, and the locale and environment that follow
 add_executable(test_shell_translations test_translations.cpp
     ../../shell/src/services/translations.cpp)
@@ -123,10 +144,11 @@ add_test(NAME Shell_Translations COMMAND test_shell_translations)
 
 # The touch CPU boost's resting floor
 
-# Frame callbacks of hidden surfaces: about once a second
-add_executable(test_shell_hiddenframethrottle test_hiddenframethrottle.cpp)
-target_link_libraries(test_shell_hiddenframethrottle Qt6::Test Qt6::Core)
-add_test(NAME Shell_HiddenFrameThrottle COMMAND test_shell_hiddenframethrottle)
+# A swap stuck on a page flip that never completes: re-commit, then give up
+add_executable(test_shell_framewatchdog test_framewatchdog.cpp
+    ../../shell/src/wayland/framewatchdog.cpp)
+target_link_libraries(test_shell_framewatchdog Qt6::Test Qt6::Core)
+add_test(NAME Shell_FrameWatchdog COMMAND test_shell_framewatchdog)
 
 # NativeClientScale: the scale native apps get, and a client being told it
 find_package(Qt6 COMPONENTS WaylandCompositor)
@@ -326,6 +348,26 @@ add_test(NAME Shell_InputItemGeometry COMMAND test_shell_inputitemgeometry)
 set_tests_properties(Shell_InputItemGeometry PROPERTIES ENVIRONMENT
     "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software")
 
+# A trackpad swipe read whole: its axis, the thumb's lift, the flick after
+add_executable(test_shell_trackpadgesture
+    test_trackpadgesture.cpp
+    ../../shell/src/services/trackpadgesture.cpp
+)
+target_link_libraries(test_shell_trackpadgesture Qt6::Test)
+target_include_directories(test_shell_trackpadgesture PRIVATE ${CMAKE_SOURCE_DIR}/shell/src)
+add_test(NAME Shell_TrackpadGesture COMMAND test_shell_trackpadgesture)
+
+# The trackpad inside an app: steps as arrow keys, scrolling dropped while selecting
+find_package(Qt6 COMPONENTS Quick GuiPrivate)
+if(TARGET Qt6::Quick)
+    add_executable(test_shell_runnertrackpad test_runnertrackpad.cpp)
+    target_link_libraries(test_shell_runnertrackpad Qt6::Test Qt6::Quick Qt6::GuiPrivate)
+    target_include_directories(test_shell_runnertrackpad PRIVATE
+        ${CMAKE_SOURCE_DIR}/tools/marathon-app-runner)
+    add_test(NAME Shell_RunnerTrackpad COMMAND test_shell_runnertrackpad)
+    set_tests_properties(Shell_RunnerTrackpad PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+endif()
+
 # Focus alone never shows the keyboard over an Android app's editor
 add_executable(test_shell_focuskeyboard
     test_focuskeyboard.cpp
@@ -351,6 +393,19 @@ if(TARGET Qt6::WaylandCompositorPrivate AND WAYLAND_CLIENT_FOUND)
     add_test(NAME Shell_SharedClipboard COMMAND test_shell_sharedclipboard)
     set_tests_properties(Shell_SharedClipboard PROPERTIES ENVIRONMENT
         "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software")
+endif()
+
+# wl_touch times: a touch event's own, on CLOCK_MONOTONIC
+if(TARGET Qt6::WaylandCompositorPrivate AND WAYLAND_CLIENT_FOUND)
+    find_package(Qt6 COMPONENTS GuiPrivate QUIET)
+    add_executable(test_shell_eventtimetouch test_eventtimetouch.cpp)
+    target_link_libraries(test_shell_eventtimetouch
+        Qt6::Test Qt6::Gui Qt6::GuiPrivate Qt6::WaylandCompositor Qt6::WaylandCompositorPrivate
+        ${WAYLAND_CLIENT_LIBRARIES})
+    target_include_directories(test_shell_eventtimetouch PRIVATE ${CMAKE_SOURCE_DIR}/shell
+        ${WAYLAND_CLIENT_INCLUDE_DIRS})
+    add_test(NAME Shell_EventTimeTouch COMMAND test_shell_eventtimetouch)
+    set_tests_properties(Shell_EventTimeTouch PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 endif()
 
 # The Q25's Sym key is Ctrl for copy, paste, cut, select all and undo

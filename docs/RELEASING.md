@@ -54,9 +54,9 @@ A Marathon-Shell release carries the install image itself
 26112402 to 26120201 were added later and link to the image on
 marathon-updates instead.
 
-A Jolla install image is only the userdata partition. It boots on a phone
-whose `boot_b` already holds Marathon's U-Boot; no release ships that U-Boot
-or a guide for a stock phone yet.
+A Jolla install is the userdata image and `boot-uboot-jp2601.img`,
+Marathon's U-Boot as a boot image for `boot_b`. Releases up to 26121502
+carry only the userdata image.
 
 ## 1. Freeze
 
@@ -140,11 +140,24 @@ gh workflow run image.yml -R patrickjquinn/Marathon-Shell --ref main \
     -f device=jolla-jp2601 -f after=<newest IMAGE_VERSION a phone runs>
 ```
 
+Without `device` (or with `all`) the run builds every release device's
+image whose inputs changed since its last published image (pass
+`-f skip_unchanged=false` for all of them); `after` then applies to each.
+
 - **Packages.** They come from the `ci-packages` store, and a group that
   didn't change is not built again.
 - **The image job** runs the same release gate. Its `gate.txt` (in the
   `.SHA256SUMS` artifact) names the image, `IMAGE_VERSION` and commit.
-- **Download** the three artifacts with `gh run download <run> -n <name>`.
+- **Download** the three artifacts with `gh run download <run> -n <name>`
+  (four for the Jolla: `boot-uboot-jp2601.img` too).
+- **A developer image** for a test phone: `-f dev_ssh_key="$(cat ~/.ssh/id_ed25519.pub)"`
+  (the public key only) gives root and the user key-only SSH. Its artifacts
+  end in `-DEVELOPER` and its gate checks for that key instead of none.
+  Never release or publish one.
+- **The Minimal Phone MP01** (`-f device=minimal-mp01`) has no release lane
+  yet: build it with `dev_ssh_key`. It adds the sparse `.userdata.img` and
+  U-Boot's `boot-uboot-mp01.img` for `scripts/flash/flash-minimal-mp01.sh`
+  (`devices/minimal/mp01/FLASHING.md`).
 - **For `marathon-ota`,** unpack the root sparse under the feed's name:
 
 ```sh
@@ -213,10 +226,22 @@ Do all of this in one sitting, in this order:
    `check-feed` knows the Q25 and the Pi, not carrier devices.
 2. **Install release** on marathon-updates, `<device>/<v>`, as a
    **pre-release**: the `.userdata.img.zst`, the `.SHA256SUMS` (and for the
-   Q25 `u-boot-q25.bin` and `gimme-uboot.py`), and notes that say what's new.
+   Q25 `u-boot-q25.bin` and `gimme-uboot.py`, for the Jolla
+   `boot-uboot-jp2601.img`), and notes that say what's new. Then sign it:
+
+   ```sh
+   scripts/ota/marathon-ota sign-install --github patrickjquinn/marathon-updates \
+       --tag <device>/<v> --gnupghome ~/.marathon-secrets/ota/gnupg
+   ```
+
+   It checks every file of the release against the `.SHA256SUMS` and
+   GitHub's digest, adds `<name>.SHA256SUMS.gpg` signed with the OTA key,
+   and checks the served signature against `packaging/ota/marathon-ota.asc`.
+   `q25-install` and Marathon Flash refuse a release without it.
    `q25-install` skips pre-releases unless asked for one by `--release`.
 3. **Marathon-Shell release** `<device>-<v>`, also a **pre-release**, at the
-   frozen commit: the same files and notes, and how to install.
+   frozen commit: the same files, the `.SHA256SUMS.gpg` included, and notes,
+   and how to install.
 4. **Apps.** Package and catalogue:
 
    ```sh

@@ -10,8 +10,17 @@ function isoDate(d) {
     return d.getFullYear() + "-" + pad(d.getMonth() + 1) + "-" + pad(d.getDate());
 }
 
+// A synced event can span days; its end, all day or at midnight, is
+// exclusive.
+function spans(event, key) {
+    if (!event.endDate || key <= event.date)
+        return false;
+    return key < event.endDate || (key === event.endDate && !event.allDay && event.endTime !== "00:00");
+}
+
 function occursOn(event, day) {
-    if (event.date === isoDate(day))
+    const key = isoDate(day);
+    if (event.date === key || spans(event, key))
         return true;
     const recurring = event.recurring || "none";
     if (recurring === "none" || !event.date)
@@ -37,4 +46,22 @@ function forDay(events, day) {
             return a.allDay ? -1 : 1;
         return (a.time || "").localeCompare(b.time || "");
     });
+}
+
+// The next event from `now` within `days` days, with the day it falls on:
+// today's timed ones still to start, then each later day's in its order.
+// One already under way, from an earlier day, is not next.
+function next(events, now, days) {
+    const nowTime = pad(now.getHours()) + ":" + pad(now.getMinutes());
+    for (let i = 0; i < days; ++i) {
+        const day = new Date(now.getFullYear(), now.getMonth(), now.getDate() + i);
+        const key = isoDate(day);
+        const found = forDay(events, day).find(e => !(e.date !== key && spans(e, key)) && (i > 0 || (!e.allDay && (e.time || "") >= nowTime)));
+        if (found)
+            return {
+                event: found,
+                day: day
+            };
+    }
+    return null;
 }

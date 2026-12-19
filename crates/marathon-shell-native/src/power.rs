@@ -206,10 +206,7 @@ impl Auto {
     fn store(auto: Option<Self>) {
         let Some(file) = Self::file() else { return };
         let written = match auto {
-            Some(Self::Saver) => file
-                .parent()
-                .map_or(Ok(()), std::fs::create_dir_all)
-                .and_then(|()| std::fs::write(&file, "saver")),
+            Some(Self::Saver) => marathon_rt::fs::write_atomic(&file, b"saver"),
             Some(Self::Performance) | None => std::fs::remove_file(&file).or_else(|e| {
                 if e.kind() == std::io::ErrorKind::NotFound {
                     Ok(())
@@ -700,7 +697,7 @@ fn side_key(code: KeyCode) -> Option<&'static str> {
     match code {
         KeyCode::KEY_VOLUMEUP => Some("volumeUp"),
         KeyCode::KEY_VOLUMEDOWN => Some("volumeDown"),
-        KeyCode::KEY_ASSISTANT => Some("assist"),
+        KeyCode::KEY_ASSISTANT | KeyCode::KEY_VOICECOMMAND => Some("assist"),
         _ => None,
     }
 }
@@ -783,10 +780,9 @@ fn read_keys(qt: &Qt, path: &Path, mut device: evdev::Device) -> bool {
     {
         return false;
     }
-    if device
-        .supported_keys()
-        .is_some_and(|k| k.contains(KeyCode::KEY_ASSISTANT))
-    {
+    if device.supported_keys().is_some_and(|k| {
+        k.contains(KeyCode::KEY_ASSISTANT) || k.contains(KeyCode::KEY_VOICECOMMAND)
+    }) {
         HAS_ASSIST_KEY.store(true, std::sync::atomic::Ordering::Relaxed);
         state_changed();
     }
@@ -1645,6 +1641,7 @@ mod tests {
         assert!(reads(&[KeyCode::KEY_POWER], &[]));
         assert!(reads(&[KeyCode::KEY_A, KeyCode::KEY_VOLUMEDOWN], &[]));
         assert!(reads(&[KeyCode::KEY_ASSISTANT], &[]));
+        assert!(reads(&[KeyCode::KEY_VOICECOMMAND], &[]));
         assert!(reads(&[], &[SwitchCode::SW_LID]));
         assert!(reads(&[], &[SwitchCode::SW_MUTE_DEVICE]));
         assert!(!reads(
@@ -1663,7 +1660,7 @@ mod tests {
 }
 
 static POWER: OnceLock<cxx_qt::CxxQtThread<Power>> = OnceLock::new();
-// An input device has KEY_ASSISTANT: Settings offers the key's actions.
+// An input device has an assistant key: Settings offers the key's actions.
 static HAS_ASSIST_KEY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 // An input device has the privacy switch: Settings offers what it does.
 static HAS_PRIVACY_SWITCH: std::sync::atomic::AtomicBool =

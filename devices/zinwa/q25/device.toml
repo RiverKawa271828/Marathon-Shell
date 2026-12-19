@@ -7,7 +7,20 @@ name = "Zinwa Q25 Pro"
 manufacturer = "Zinwa"
 soc = "mt6789"
 status = "bring-up"
+class = "phone"
 package = "device-zinwa-q25-marathon"
+
+[capabilities]
+carrier = true
+luks = true
+boot_counting = true
+ota = "q25"
+deckard = true
+modem = true
+camera = true
+nfc = true
+keyboard = true
+trackpad = true
 
 # mkosi builds the root alone; the wrapper puts it on the userdata carrier
 # beside an ESP made from the root's /boot, and builds U-Boot for lk_a/lk_b.
@@ -16,6 +29,43 @@ target = "zinwa-q25"
 wrapper = "scripts/build-zinwa-q25-image.sh"
 flash = "scripts/flash/q25-install"
 bootloader = "none"
+
+# marathon-flash's install, as scripts/flash/q25-install does it through
+# mtkclient: back up, U-Boot into both lk slots, then userdata. The phone's
+# download agent takes one write per download-mode session (q25-install
+# falls back to that when it stops answering after a write), so the phone is
+# restarted into download mode between writes, 15 s off.
+[install]
+protocol = "mtk-da"
+hwcode = 0x1208
+writes_per_session = 1
+session_gap_secs = 15
+backup = [
+  "gpt", "preloader", "lk_a", "lk_b", "boot_a", "boot_b", "vendor_boot_a", "vendor_boot_b",
+  "init_boot_a", "init_boot_b", "dtbo_a", "dtbo_b", "vbmeta_a", "vbmeta_b", "vbmeta_system_a",
+  "vbmeta_system_b", "vbmeta_vendor_a", "vbmeta_vendor_b", "seccfg", "proinfo", "nvram", "nvdata",
+  "nvcfg", "protect1", "protect2", "persist",
+]
+# Marathon copies the modem software from one Android slot on its first
+# start (q25-modem's q25-stock-copy): the install asks first when neither
+# slot holds it.
+check_stock = true
+
+# U-Boot goes into both slots before userdata: only then can Android no
+# longer start and claim userdata.
+[[install.write]]
+partition = "lk_a"
+file = "u-boot-q25.bin"
+splice = "lk"
+
+[[install.write]]
+partition = "lk_b"
+file = "u-boot-q25.bin"
+splice = "lk"
+
+[[install.write]]
+partition = "userdata"
+file = "*.userdata.img.zst"
 
 # U-Boot (lk_a) boots systemd-boot from the nested-GPT ESP inside userdata.
 [boot]
@@ -34,6 +84,21 @@ dtb = "mediatek/mt8781-zinwa-q25.dtb"
 package = "linux-zinwa-q25"
 version = "7.0.0"
 
+[layer]
+packages = [
+    "linux-zinwa-q25",
+    "q25-kernel-modules",
+    "q25-connsys-firmware",
+    "q25-gnss-firmware",
+    "q25-modem",
+    "q25-gpu-render",
+    "mt6789-platform",
+    "device-zinwa-q25",
+    "device-zinwa-q25-marathon",
+]
+# U-Boot for lk_a, which build-zinwa-q25-image.sh writes into the root.
+paths = ["/usr/lib/q25"]
+
 [display]
 interface = "dsi"
 width = 720
@@ -51,8 +116,10 @@ gps = "unvalidated by this profile"
 wifi = "unvalidated by this profile"
 sensors = []
 
-# Copied from the phone's stock vendor partition at build time. The modem
-# image is copied from its md1img partition on first boot (q25-modem).
+# Copied from the phone's stock vendor partition at build time; at boot the
+# phone's own copies are served instead where they match the overlay's
+# stock-firmware.list. The modem image is copied from its md1img partition
+# to the carrier on first boot (q25-modem's q25-stock-copy).
 [[firmware]]
 package = "q25-connsys-firmware"
 version = "20261030"
@@ -63,8 +130,6 @@ force_dpi = 240
 # The true pitch, 720 px over the stock panel driver's 62 mm, for the
 # wl_output size: the DT gives the panel no size.
 panel_dpi = 295
-# ondemand ramps only past 95% load; schedutil follows the foreground uclamp.
-cpu_governor = "schedutil"
 # Level 1 of 20 (4.1 V bias), the stock minimum, stays clean.
 brightness_floor = 0.05
 # The bias floor (4.0 V) is still bright: the slider's bottom fifth dims the frame to 35%.
@@ -78,3 +143,6 @@ runner_pool = 2
 navigation_keys = true
 # Hold the convenience key and press a letter: its speed key, anywhere.
 speed_key = "assist"
+# gen4m takes a country change since linux-zinwa-q25 r87 (iw reg set
+# deadlocked before): set it from the time zone.
+wifi_country_from_timezone = true

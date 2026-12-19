@@ -5,8 +5,6 @@
 
 use std::collections::BTreeMap;
 use std::fs;
-use std::io::Write as _;
-use std::os::unix::fs::OpenOptionsExt as _;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::{Mutex, OnceLock};
@@ -103,15 +101,20 @@ pub mod qobject {
         #[qproperty(QString, app_sort_order, cxx_name = "appSortOrder", READ, WRITE = set_app_sort_order, NOTIFY)]
         #[qproperty(QString, assist_key_press, cxx_name = "assistKeyPress", READ, WRITE = set_assist_key_press, NOTIFY)]
         #[qproperty(QString, assist_key_hold, cxx_name = "assistKeyHold", READ, WRITE = set_assist_key_hold, NOTIFY)]
+        #[qproperty(bool, pilot_enabled, cxx_name = "pilotEnabled", READ, WRITE = set_pilot_enabled, NOTIFY)]
         #[qproperty(QString, privacy_switch, cxx_name = "privacySwitch", READ, WRITE = set_privacy_switch, NOTIFY)]
         #[qproperty(QString, trackpad_mode, cxx_name = "trackpadMode", READ, WRITE = set_trackpad_mode, NOTIFY)]
         #[qproperty(bool, trackpad_natural_scroll, cxx_name = "trackpadNaturalScroll", READ, WRITE = set_trackpad_natural_scroll, NOTIFY)]
+        #[qproperty(i32, trackpad_speed, cxx_name = "trackpadSpeed", READ, WRITE = set_trackpad_speed, NOTIFY)]
+        #[qproperty(bool, trackpad_android_arrows, cxx_name = "trackpadAndroidArrows", READ, WRITE = set_trackpad_android_arrows, NOTIFY)]
         #[qproperty(bool, show_navigation_bar, cxx_name = "showNavigationBar", READ, WRITE = set_show_navigation_bar, NOTIFY)]
         #[qproperty(i32, app_grid_columns, cxx_name = "appGridColumns", READ, WRITE = set_app_grid_columns, NOTIFY)]
         #[qproperty(bool, search_native_apps, cxx_name = "searchNativeApps", READ, WRITE = set_search_native_apps, NOTIFY)]
         #[qproperty(bool, show_notification_badges, cxx_name = "showNotificationBadges", READ, WRITE = set_show_notification_badges, NOTIFY)]
         #[qproperty(QMap_QString_QVariant, app_notification_settings, cxx_name = "appNotificationSettings", READ, WRITE = set_app_notification_settings, NOTIFY)]
         #[qproperty(QMap_QString_QVariant, speed_keys, cxx_name = "speedKeys", READ, WRITE = set_speed_keys, NOTIFY)]
+        #[qproperty(QMap_QString_QVariant, key_remaps, cxx_name = "keyRemaps", READ, WRITE = set_key_remaps, NOTIFY)]
+        #[qproperty(bool, key_capture, cxx_name = "keyCapture", READ, WRITE = set_key_capture, NOTIFY)]
         #[qproperty(bool, show_frequent_apps, cxx_name = "showFrequentApps", READ, WRITE = set_show_frequent_apps, NOTIFY)]
         #[qproperty(QMap_QString_QVariant, default_apps, cxx_name = "defaultApps", READ, WRITE = set_default_apps, NOTIFY)]
         #[qproperty(bool, first_run_complete, cxx_name = "firstRunComplete", READ, WRITE = set_first_run_complete, NOTIFY)]
@@ -217,12 +220,18 @@ pub mod qobject {
         fn set_assist_key_press(self: Pin<&mut Settings>, value: &QString);
         #[cxx_name = "setAssistKeyHold"]
         fn set_assist_key_hold(self: Pin<&mut Settings>, value: &QString);
+        #[cxx_name = "setPilotEnabled"]
+        fn set_pilot_enabled(self: Pin<&mut Settings>, value: bool);
         #[cxx_name = "setPrivacySwitch"]
         fn set_privacy_switch(self: Pin<&mut Settings>, value: &QString);
         #[cxx_name = "setTrackpadMode"]
         fn set_trackpad_mode(self: Pin<&mut Settings>, value: &QString);
         #[cxx_name = "setTrackpadNaturalScroll"]
         fn set_trackpad_natural_scroll(self: Pin<&mut Settings>, value: bool);
+        #[cxx_name = "setTrackpadSpeed"]
+        fn set_trackpad_speed(self: Pin<&mut Settings>, value: i32);
+        #[cxx_name = "setTrackpadAndroidArrows"]
+        fn set_trackpad_android_arrows(self: Pin<&mut Settings>, value: bool);
         #[cxx_name = "setShowNavigationBar"]
         fn set_show_navigation_bar(self: Pin<&mut Settings>, value: bool);
         #[cxx_name = "setAppGridColumns"]
@@ -235,6 +244,14 @@ pub mod qobject {
         fn set_app_notification_settings(self: Pin<&mut Settings>, value: &QMap_QString_QVariant);
         #[cxx_name = "setSpeedKeys"]
         fn set_speed_keys(self: Pin<&mut Settings>, value: &QMap_QString_QVariant);
+        #[cxx_name = "setKeyRemaps"]
+        fn set_key_remaps(self: Pin<&mut Settings>, value: &QMap_QString_QVariant);
+        #[cxx_name = "setKeyCapture"]
+        fn set_key_capture(self: Pin<&mut Settings>, value: bool);
+        /// The key the compositor took while `keyCapture` was on, by evdev code.
+        #[qinvokable]
+        #[cxx_name = "keyCaptured"]
+        fn key_captured(self: Pin<&mut Settings>, code: i32);
         #[cxx_name = "setShowFrequentApps"]
         fn set_show_frequent_apps(self: Pin<&mut Settings>, value: bool);
         #[cxx_name = "setDefaultApps"]
@@ -563,11 +580,17 @@ properties! {
     // The key between the volume keys: "camera", "pilot", "pilot-voice" or "none".
     assist_key_press: QString = QString::from("camera"), "keys/assistPress", "assistKeyPress", assist_key_press_changed, on_assist_key_press_changed, set_assist_key_press(&QString);
     assist_key_hold: QString = QString::from("pilot-voice"), "keys/assistHold", "assistKeyHold", assist_key_hold_changed, on_assist_key_hold_changed, set_assist_key_hold(&QString);
+    // Pilot, the assistant: off, it and the models it runs on stay stopped.
+    pilot_enabled: bool = true, "pilot/enabled", "pilotEnabled", pilot_enabled_changed, on_pilot_enabled_changed, set_pilot_enabled(bool);
     // The privacy switch: "silent", else what it cuts, of "microphone,camera,location".
     privacy_switch: QString = QString::from("microphone,camera,location"), "keys/privacySwitch", "privacySwitch", privacy_switch_changed, on_privacy_switch_changed, set_privacy_switch(&QString);
     // The keyboard's trackpad: "gesture" (scroll, caret, Enter) or "mouse" (pointer).
     trackpad_mode: QString = QString::from("gesture"), "keys/trackpadMode", "trackpadMode", trackpad_mode_changed, on_trackpad_mode_changed, set_trackpad_mode(&QString);
     trackpad_natural_scroll: bool = true, "keys/trackpadNaturalScroll", "trackpadNaturalScroll", trackpad_natural_scroll_changed, on_trackpad_natural_scroll_changed, set_trackpad_natural_scroll(bool);
+    // How far a swipe goes, 1 (least) to 5; 3 is TrackpadGesture's own tuning.
+    trackpad_speed: i32 = 3, "keys/trackpadSpeed", "trackpadSpeed", trackpad_speed_changed, on_trackpad_speed_changed, set_trackpad_speed(i32);
+    // In Android apps, swipes are the arrow pad (as a TV remote's), the press OK.
+    trackpad_android_arrows: bool = false, "keys/trackpadAndroidArrows", "trackpadAndroidArrows", trackpad_android_arrows_changed, on_trackpad_android_arrows_changed, set_trackpad_android_arrows(bool);
     // Shown at first, as setup teaches it; hidden from Settings where keys do its work.
     show_navigation_bar: bool = true, "ui/showNavigationBar", "showNavigationBar", show_navigation_bar_changed, on_show_navigation_bar_changed, set_show_navigation_bar(bool);
     app_grid_columns: i32 = 0, "apps/gridColumns", "appGridColumns", app_grid_columns_changed, on_app_grid_columns_changed, set_app_grid_columns(i32);
@@ -576,6 +599,10 @@ properties! {
     app_notification_settings: Map = Map::default(), "notifications/appSettings", "appNotificationSettings", app_notification_settings_changed, on_app_notification_settings_changed, set_app_notification_settings(&Map);
     // Hold a letter on the home screen to open its app: letter to app id.
     speed_keys: Map = speed_key_defaults(), "keys/speed", "speedKeys", speed_keys_changed, on_speed_keys_changed, set_speed_keys(&Map);
+    // Settings > Keyboard > Key remapping: evdev code to "key:<code>", "app:<id>" or "action:<name>".
+    key_remaps: Map = Map::default(), "keys/remap", "keyRemaps", key_remaps_changed, on_key_remaps_changed, set_key_remaps(&Map);
+    // The next key pressed is the Settings app's to map (KeyCaptured), not typed.
+    key_capture: bool = false, "", "keyCapture", key_capture_changed, on_key_capture_changed, set_key_capture(bool);
     show_frequent_apps: bool = false, "apps/showFrequentApps", "showFrequentApps", show_frequent_apps_changed, on_show_frequent_apps_changed, set_show_frequent_apps(bool);
     default_apps: Map = Map::default(), "", "defaultApps", default_apps_changed, on_default_apps_changed, set_default_apps(&Map);
     first_run_complete: bool = false, "system/firstRunComplete", "firstRunComplete", first_run_complete_changed, on_first_run_complete_changed, set_first_run_complete(bool);
@@ -597,6 +624,11 @@ properties! {
 }
 
 impl Settings {
+    fn key_captured(self: Pin<&mut Self>, code: i32) {
+        self.set_key_capture(false);
+        ipc::signal("Settings", "KeyCaptured", (code,));
+    }
+
     #[allow(clippy::unused_self, reason = "the property getter takes the object")]
     fn available_languages(&self) -> QList<QVariant> {
         qvariant::languages()
@@ -653,7 +685,6 @@ fn tiles() -> Vec<String> {
         "nightlight",
         "rotation",
         "autobrightness",
-        "lowpower",
         "trackpad",
         "vibration",
         "power",
@@ -905,22 +936,8 @@ fn file() -> PathBuf {
     dirs::config().join("marathon-os/Marathon Shell.conf")
 }
 
-/// As `QSaveFile`: a full new file, then a rename over the old one.
 fn write(text: &str) -> std::io::Result<()> {
-    let path = file();
-    if let Some(dir) = path.parent() {
-        fs::create_dir_all(dir)?;
-    }
-    let temp = path.with_extension("conf.new");
-    let mut out = fs::OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .mode(0o600)
-        .open(&temp)?;
-    out.write_all(text.as_bytes())?;
-    out.sync_all()?;
-    fs::rename(&temp, &path)
+    marathon_rt::fs::write_private(&file(), text.as_bytes())
 }
 
 impl Drop for SettingsRust {

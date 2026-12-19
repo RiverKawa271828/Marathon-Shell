@@ -164,7 +164,7 @@ TestCase {
         const network = child(info, "permission-network");
         network.clicked(null);
         verify(!network.checked);
-        compare(Permissions.calls, [["weather", "location", true], ["weather", "network", false]]);
+        compare(Permissions.calls, [["weather", "location", true, true], ["weather", "network", false, true]]);
     }
 
     function test_permissionSwitchRevertsOnFailure() {
@@ -173,7 +173,7 @@ TestCase {
         Permissions.fail = true;
         network.clicked(null);
         verify(network.checked);
-        compare(Permissions.calls.length, 1);
+        compare(Permissions.calls, [["weather", "network", false, true]]);
     }
 
     function test_permissionSwitchFollowsShellSignals() {
@@ -236,6 +236,30 @@ TestCase {
         verify(notes.checked);
         notes.clicked(null);
         compare(Settings.hiddenApps, []);
+    }
+
+    function test_pilotSwitch() {
+        const s = open("pilot");
+        const pilot = child(s.page, "pilotSwitch");
+        verify(pilot.checked);
+        compare(pilot.description, "Ask about anything on your phone, by holding the bar or the assistant key");
+        pilot.clicked(null);
+        verify(!Settings.pilotEnabled);
+        verify(!pilot.checked);
+        compare(pilot.description, "Ask about anything on your phone, by holding the bar or the assistant key");
+        pilot.clicked(null);
+        verify(Settings.pilotEnabled);
+    }
+
+    function test_assistKeyOffersPilotOnlyWhileOn() {
+        Settings.assistKeyHold = "pilot-voice";
+        const s = open("assistkey");
+        const hold = child(s.page, "assistHoldCombo");
+        compare(hold.currentIndex, 2);
+        Settings.pilotEnabled = false;
+        compare(s.page.actions.map(a => a.id), ["camera", "none"]);
+        tryCompare(hold, "currentIndex", 1);
+        compare(Settings.assistKeyHold, "pilot-voice");
     }
 
     function test_appLayout() {
@@ -317,7 +341,7 @@ TestCase {
         s.page.resetTiles();
         compare(Settings.enabledQuickSettingsTiles, Logic.defaultTiles);
         // The shell's top menu IDs, not Settings' own names.
-        compare(Logic.tiles.map(t => t.id), ["wifi", "cellular", "bluetooth", "airplane", "silent", "torch", "location", "hotspot", "nightlight", "rotation", "autobrightness", "lowpower", "trackpad", "vibration", "power"]);
+        compare(Logic.tiles.map(t => t.id), ["wifi", "cellular", "bluetooth", "airplane", "silent", "torch", "location", "hotspot", "nightlight", "rotation", "autobrightness", "trackpad", "vibration", "power"]);
         compare(Logic.defaultTiles, Logic.tiles.map(t => t.id));
     }
 

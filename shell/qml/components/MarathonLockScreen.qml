@@ -4,7 +4,6 @@ import MarathonOS.Shell 1.0
 import QtQuick
 import Sailfish.Silica 1.0 as Silica
 import Marathon.Silica 1.0 as Silica
-import "../core/Clock.js" as Clock
 
 Item {
     id: lockScreen
@@ -49,6 +48,8 @@ Item {
     // Woken and not unlocked, the screen goes off this long after the wake
     // or the last use of the lock screen.
     property int glanceMs: 10000
+    // First-run setup stays visible until it ends or the power key is pressed.
+    property bool inSetup: false
     signal unlockRequested
     // The dissolve after acceptUnlock() is done: unlock without asking again.
     signal unlockAccepted
@@ -92,8 +93,7 @@ Item {
         idleTimer.rearm();
     }
 
-    // Relative-time formatter for notifications.
-    // Returns 'now' / 'Nm' / 'Nh' / clock-time for older today.
+    // Relative-time formatter for notifications, as in the Hub.
     function relativeTime(ts) {
         if (!ts)
             return "";
@@ -107,7 +107,10 @@ Item {
         if (diff < 24 * 60 * 60 * 1000)
             //: Age of a notification in hours, e.g. 3h
             return qsTr("%1h").arg(Math.floor(diff / 3600000));
-        return Clock.format(new Date(ts), SettingsManagerCpp.timeFormat);
+        if (diff < 7 * 24 * 60 * 60 * 1000)
+            //: Age of a notification in days, e.g. 2d
+            return qsTr("%1d").arg(Math.floor(diff / 86400000));
+        return new Date(ts).toLocaleDateString(Qt.locale(), Locale.ShortFormat);
     }
 
     function openStack(appId) {
@@ -172,7 +175,7 @@ Item {
         // — same logic as MarathonShell.idleScreenTimer. Otherwise a 0
         // interval fires every tick and blanks the lock screen immediately.
         // Locked covers the PIN pad, which hides the lock screen.
-        readonly property bool armed: lockScreen.idleEnabled && (lockScreen.visible || SessionStore.isLocked) && Display.screenOn && !Display.nightshade && !AlarmManagerCpp.hasActiveAlarm && (typeof SettingsManagerCpp === 'undefined' || SettingsManagerCpp.screenTimeout > 0)
+        readonly property bool armed: lockScreen.idleEnabled && (lockScreen.visible || SessionStore.isLocked) && !lockScreen.inSetup && Display.screenOn && !Display.nightshade && !AlarmManagerCpp.hasActiveAlarm && (typeof SettingsManagerCpp === 'undefined' || SettingsManagerCpp.screenTimeout > 0)
 
         function rearm() {
             if (armed)
@@ -661,15 +664,14 @@ Item {
                                 }
                             }
 
-                            Silica.Label {
+                            NotificationPreview {
+                                objectName: "lockNoteBody"
                                 width: parent.width
                                 text: notifCard.body
                                 color: Silica.Theme.secondaryColor
                                 font.pixelSize: lockScreen.noteTextSize
-                                elide: Text.ElideRight
                                 maximumLineCount: 2
                                 wrapMode: Text.WordWrap
-                                visible: text.length > 0
                             }
 
                             Silica.Label {

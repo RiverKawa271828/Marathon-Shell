@@ -9,7 +9,22 @@ name = "Jolla Phone (2026)"
 manufacturer = "Jolla"
 soc = "mt6858"
 status = "bring-up"
+class = "phone"
 package = "device-jolla-jp2601-marathon"
+
+[capabilities]
+carrier = true
+luks = true
+boot_counting = true
+ota = "carrier"
+deckard = true
+modem = true
+# Not yet: not confirmed on the phone (BRINGUP.md).
+gnss = false
+camera = true
+nfc = true
+keyboard = false
+trackpad = false
 
 # mkosi builds the root alone; the wrapper puts it on the userdata carrier
 # beside an ESP made from the root's /boot, as for the Q25 and the MP01.
@@ -17,6 +32,21 @@ package = "device-jolla-jp2601-marathon"
 target = "jolla-jp2601"
 wrapper = "scripts/build-jolla-jp2601-image.sh"
 bootloader = "none"
+
+# marathon-flash's install, as docs/install/JOLLA_JP2601.md does it from
+# the stock LK's fastboot. Slot A keeps Sailfish's boot image.
+[install]
+protocol = "fastboot"
+product = "k6858v1_64"
+set_active = "b"
+
+[[install.write]]
+partition = "userdata"
+file = "*.userdata.img.zst"
+
+[[install.write]]
+partition = "boot_b"
+file = "boot-uboot-jp2601.img"
 
 # The stock LK stays in lk_a/lk_b and loads a mainline U-Boot packed in
 # boot_b (slot B); U-Boot maps userdata with blkmap and starts systemd-boot
@@ -86,3 +116,6 @@ display_cutout = "310,0,414,66"
 # 12 GB, as on the Q25: a warm spare runner with the media folders and one
 # without.
 runner_pool = 2
+# gen4m takes a country change since linux-mt6858 r63 (iw reg set
+# deadlocked before): set it from the time zone.
+wifi_country_from_timezone = true

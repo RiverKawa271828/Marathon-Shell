@@ -357,7 +357,7 @@ impl AppLifecycle1 {
                 "Category '{category}' not declared in manifest"
             )));
         }
-        ipc::on_gui(&self.qt, move |obj| obj.begin_claim(&app_id, &category)).await
+        ipc::on_gui(&self.qt, move |obj| obj.begin_claim(&app_id, &category)).await?
     }
 
     async fn end_background_task(
@@ -544,6 +544,33 @@ pub(super) fn runner_back(qt: Qt, app_id: String) {
         if !handled {
             qt.queue(move |obj| obj.runner_back_unhandled(&app_id)).ok();
         }
+    });
+}
+
+/// The runner opens the page's menu, or says it has none.
+pub(super) fn runner_menu(qt: Qt, app_id: String) {
+    io::spawn(async move {
+        let opened = call_runner(&app_id, "Menu", &())
+            .await
+            .ok()
+            .and_then(|m| m.body().deserialize::<bool>().ok())
+            .unwrap_or(false);
+        if !opened {
+            qt.queue(move |obj| obj.runner_menu_unhandled(&app_id)).ok();
+        }
+    });
+}
+
+/// A trackpad step: an app that cannot answer has moved nothing.
+pub(super) fn runner_step(qt: Qt, app_id: String, dx: i32, dy: i32) {
+    io::spawn(async move {
+        let result = call_runner(&app_id, "Step", &(dx, dy))
+            .await
+            .ok()
+            .and_then(|m| m.body().deserialize::<i32>().ok())
+            .unwrap_or(0);
+        qt.queue(move |obj| obj.runner_step_answered(&app_id, dx, dy, result))
+            .ok();
     });
 }
 

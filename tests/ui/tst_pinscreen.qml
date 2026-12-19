@@ -54,6 +54,13 @@ TestCase {
             pinScreen.handleInput(d);
     }
 
+    // With the navigation bar hidden (safeAreaBottom 0 here) the footer sits
+    // on the bottom edge, not above a bar that isn't there.
+    function test_footerSitsAboveOnlyAShownNavigationBar() {
+        const footer = findChild(pinScreen, "pinFooter");
+        compare(footer.y + footer.height, pinScreen.height - Constants.safeAreaBottom);
+    }
+
     function test_fourDigitPinSubmitsWithAccept() {
         type("1234");
         wait(200);
@@ -231,5 +238,28 @@ TestCase {
         verify(e.x + emergency.width > win.width * 3 / 4, "Emergency call at the right edge");
         verify(c.x + cancel.width < e.x, "apart");
         verify(c.y > zero.mapToItem(null, 0, 0).y + zero.height, "below the keypad");
+    }
+
+    function enterOnce(eink, how) {
+        MColors.eink = eink;
+        pinScreen.pin = "";
+        const key = findChild(pinScreen, "key0");
+        if (how === "touch") {
+            mousePress(key);
+            mouseRelease(key);
+        } else {
+            key.Accessible.pressAction();
+        }
+        compare(pinScreen.pin, "0", (eink ? "e-paper " : "") + how);
+    }
+
+    function test_eachWayAddsOneDigit() {
+        const wasEink = MColors.eink;
+        enterOnce(false, "touch");
+        enterOnce(false, "assistive");
+        enterOnce(true, "touch");
+        enterOnce(true, "assistive");
+        MColors.eink = wasEink;
+        pinScreen.pin = "";
     }
 }

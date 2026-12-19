@@ -23,6 +23,18 @@ QtObject {
     property real volume: 50
     property string hotspotSsid: ""
     property string hotspotPassword: ""
+    property var calls: []
+    function toggleWifi() {
+        calls = calls.concat(["wifi"]);
+        isWifiOn = !isWifiOn;
+    }
+    function toggleAutoBrightness() {
+        isAutoBrightnessOn = !isAutoBrightnessOn;
+    }
+    function toggleLowPowerMode() {
+        calls = calls.concat(["lowpower"]);
+        isLowPowerMode = !isLowPowerMode;
+    }
     function shown(id, actual) {
         return actual;
     }

@@ -11,10 +11,14 @@
 //! The state machine is `Machine`; one actor on the I/O thread drives it,
 //! sysupdated and the notifications, and hands Qt a view of it.
 
+mod fetch;
+
 use crate::i18n::fl;
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::pin::Pin;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use async_channel::{Receiver, Sender};
@@ -30,6 +34,7 @@ use zbus::names::InterfaceName;
 use zbus::{OwnedObjectPath, OwnedVariant as OwnedValue, Variant as Value};
 
 use crate::ipc::{self, value};
+use crate::network::NmProxy;
 use crate::notifications::NotificationsProxy;
 use crate::{clock, io, log, stored, variant};
 
@@ -114,6 +119,8 @@ const PROBE_WITHIN: Duration = Duration::from_secs(60);
 /// How long `NetworkManager` and `UPower` have to answer a property read.
 const PROPERTY_WITHIN: Duration = Duration::from_secs(5);
 const RESTART_HOURS: std::ops::Range<i32> = 2..5;
+/// `NetworkManager`'s `NM_STATE_CONNECTED_GLOBAL`.
+const NM_CONNECTED_GLOBAL: u32 = 70;
 /// Written by the carrier phones' `arm` when an installed root could not be
 /// made the next boot: `version=` and `reason=`.
 const ARM_FAILED: &str = "/run/marathon-update-arm-failed";
@@ -169,6 +176,8 @@ struct Conditions {
     /// `UPower`'s display device: percent and state, when it has a battery.
     battery: Option<(f64, u32)>,
     idle: bool,
+    /// `NetworkManager` says there is no internet.
+    offline: bool,
 }
 
 impl Conditions {
@@ -279,6 +288,8 @@ struct Machine {
     startup_pin: bool,
     /// Updates come from the test feed (marathon-update-channel).
     developer: bool,
+    /// An automatic check found the phone offline; it runs once online.
+    missed_check: bool,
     cancelled: String,
     effects: Vec<Effect>,
 }
@@ -433,6 +444,13 @@ impl Machine {
         } else {
             Effect::Probe
         });
+    }
+
+    fn auto_check(&mut self) {
+        self.missed_check = self.conditions.offline;
+        if !self.missed_check {
+            self.check_now();
+        }
     }
 
     /// The newer version on the server, or "".
@@ -608,6 +626,7 @@ enum Msg {
     Installing,
     Installed(Result<String, String>),
     AutoCheck,
+    Online,
     Window,
     Action(u32, String),
 }
@@ -711,6 +730,8 @@ struct Actor {
     notifier: Notifier,
     target: Option<OwnedObjectPath>,
     job: Option<OwnedObjectPath>,
+    /// Stops the download in flight.
+    cancel: Arc<AtomicBool>,
     shown: serde_json::Value,
     window: i64,
     withdraw: bool,
@@ -729,6 +750,7 @@ async fn run(qt: Qt, tx: Sender<Msg>, rx: Receiver<Msg>) {
         shown: None,
     };
     start_probe(&tx);
+    io::spawn(watch_online(tx.clone()));
     let checks = tx.clone();
     io::spawn(async move {
         loop {
@@ -745,6 +767,7 @@ async fn run(qt: Qt, tx: Sender<Msg>, rx: Receiver<Msg>) {
         notifier,
         target: None,
         job: None,
+        cancel: Arc::default(),
         shown: serde_json::Value::Null,
         window: 0,
         withdraw: false,
@@ -763,7 +786,13 @@ impl Actor {
     fn handle(&mut self, msg: Msg) {
         let m = &mut self.m;
         match msg {
-            Msg::CheckNow | Msg::AutoCheck => m.check_now(),
+            Msg::CheckNow => m.check_now(),
+            Msg::AutoCheck => m.auto_check(),
+            Msg::Online => {
+                if m.missed_check {
+                    m.auto_check();
+                }
+            }
             Msg::Install => m.install(),
             Msg::Cancel => m.cancel(),
             Msg::Reboot => m.reboot(),
@@ -833,11 +862,14 @@ impl Actor {
                 }),
                 Effect::Install => {
                     let actor = self.tx.clone();
+                    self.cancel = Arc::default();
+                    let cancel = Arc::clone(&self.cancel);
                     spawn(&self.tx, async move {
-                        Ok(Msg::Installed(install(&actor, &target).await))
+                        Ok(Msg::Installed(install(&actor, &target, cancel).await))
                     });
                 }
                 Effect::Cancel => {
+                    self.cancel.store(true, Ordering::Relaxed);
                     if let Some(path) = self.job.take() {
                         io::spawn(async move {
                             if let Err(e) = cancel(path).await {
@@ -911,6 +943,22 @@ impl Actor {
             self.qt
                 .queue(move |obj| obj.restart_window_changed(next))
                 .ok();
+        }
+    }
+}
+
+/// `Msg::Online` each time `NetworkManager` reaches the internet.
+async fn watch_online(tx: Sender<Msg>) {
+    let Ok(bus) = io::system_bus().await else {
+        return;
+    };
+    let Ok(nm) = NmProxy::new(&bus).await else {
+        return;
+    };
+    let mut states = nm.receive_state_changed().await;
+    while let Some(change) = states.next().await {
+        if change.get().await == Ok(NM_CONNECTED_GLOBAL) && tx.send(Msg::Online).await.is_err() {
+            break;
         }
     }
 }
@@ -1032,15 +1080,86 @@ async fn probe() -> Result<Msg, String> {
     Ok(Msg::Probed(Some(path), installed))
 }
 
-/// Acquire downloads the newest version into the free slots; Install then
-/// makes it the one booted next.
-async fn install(tx: &Sender<Msg>, target: &OwnedObjectPath) -> Result<String, String> {
-    job(tx, target, false).await?;
-    tx.send(Msg::Installing).await.ok();
-    job(tx, target, true).await
+/// The shell downloads the update into its cache, then Acquire copies the
+/// newest version from there into the free slots and Install makes it the
+/// one booted next. A feed the shell cannot fetch from, sysupdate downloads
+/// itself.
+async fn install(
+    tx: &Sender<Msg>,
+    target: &OwnedObjectPath,
+    cancel: Arc<AtomicBool>,
+) -> Result<String, String> {
+    let local = prefetch(tx, cancel).await?;
+    // sysupdate skips a version it holds part of, and won't finish it (#541).
+    vacuum().await;
+    let installed = async {
+        job(tx, target, false, if local.is_some() { 90 } else { 0 }).await?;
+        tx.send(Msg::Installing).await.ok();
+        job(tx, target, true, 0).await
+    }
+    .await;
+    if installed.is_err() {
+        vacuum().await;
+    }
+    if let Some(dir) = local {
+        if crate::security::run_helper(CHANNEL_HELPER, "apply", "").await != Some(0) {
+            log::warn("updates", "the update feed was not restored");
+        }
+        if installed.is_ok() {
+            std::fs::remove_dir_all(&dir).ok();
+        }
+    }
+    installed
 }
 
-async fn job(tx: &Sender<Msg>, target: &OwnedObjectPath, install: bool) -> Result<String, String> {
+async fn vacuum() {
+    if crate::security::run_helper(CHANNEL_HELPER, "vacuum", "").await != Some(0) {
+        log::warn("updates", "a part-installed update was not cleared");
+    }
+}
+
+/// Downloads the update into the cache and points sysupdate at it; None
+/// when sysupdate is to download it itself.
+async fn prefetch(tx: &Sender<Msg>, cancel: Arc<AtomicBool>) -> Result<Option<PathBuf>, String> {
+    // A feed left pointing at the cache by an interrupted install.
+    if crate::security::run_helper(CHANNEL_HELPER, "apply", "").await != Some(0) {
+        log::warn(
+            "updates",
+            "the update feed could not be set up; sysupdate downloads",
+        );
+        return Ok(None);
+    }
+    let os_release = ["/etc/os-release", "/usr/lib/os-release"]
+        .iter()
+        .find_map(|p| std::fs::read_to_string(p).ok())
+        .unwrap_or_default();
+    let dirs = fetch::TRANSFER_DIRS.map(Path::new);
+    let Some(feed) = fetch::feed(&dirs, &os_release) else {
+        return Ok(None);
+    };
+    let dir = marathon_rt::dirs::cache().join("marathon-updates");
+    let (progress, cache) = (tx.clone(), dir.clone());
+    blocking::unblock(move || {
+        fetch::fetch(&feed, &cache, &cancel, &|percent| {
+            progress.send_blocking(Msg::Progress(percent * 9 / 10)).ok();
+        })
+    })
+    .await?;
+    let path = dir.to_str().unwrap_or_default();
+    if crate::security::run_helper(CHANNEL_HELPER, "local", path).await != Some(0) {
+        return Err("The update service could not be pointed at the download".to_owned());
+    }
+    Ok(Some(dir))
+}
+
+/// Runs an Acquire or Install job; its progress is reported from `base`
+/// to 100.
+async fn job(
+    tx: &Sender<Msg>,
+    target: &OwnedObjectPath,
+    install: bool,
+    base: i32,
+) -> Result<String, String> {
     let bus = io::system_bus().await.map_err(text)?;
     let mut removed = ManagerProxy::new(&bus)
         .await
@@ -1070,7 +1189,8 @@ async fn job(tx: &Sender<Msg>, target: &OwnedObjectPath, install: bool) -> Resul
         match next {
             Err(Some(changed)) => {
                 if let Ok(percent) = changed.get().await {
-                    tx.send(Msg::Progress(i32::try_from(percent).unwrap_or(100)))
+                    let percent = i32::try_from(percent).unwrap_or(100);
+                    tx.send(Msg::Progress(base + percent * (100 - base) / 100))
                         .await
                         .ok();
                 }
@@ -1258,6 +1378,10 @@ async fn conditions(idle: bool) -> Conditions {
         .await
         .and_then(|v| u32::try_from(v).ok())
         .unwrap_or(0);
+    let offline = property(&bus, nm, "/org/freedesktop/NetworkManager", nm, "State")
+        .await
+        .and_then(|v| u32::try_from(v).ok())
+        .is_some_and(|state| state < NM_CONNECTED_GLOBAL);
     let (upower, device, iface) = (
         "org.freedesktop.UPower",
         "/org/freedesktop/UPower/devices/DisplayDevice",
@@ -1284,6 +1408,7 @@ async fn conditions(idle: bool) -> Conditions {
         metered,
         battery,
         idle,
+        offline,
     }
 }
 
@@ -1453,7 +1578,7 @@ impl Notifier {
                 .notify(
                     &fl!("update-app"),
                     self.id,
-                    "arrow-circle-up",
+                    "marathon-mark",
                     summary,
                     body,
                     actions,
@@ -1625,6 +1750,20 @@ mod tests {
         m.conditions.metered = 0;
         m.auto_install();
         assert_eq!(m.state, State::Downloading);
+    }
+
+    #[test]
+    fn an_automatic_check_waits_for_the_network() {
+        let mut m = idle();
+        m.conditions.offline = true;
+        m.auto_check();
+        assert_eq!(m.state, State::Idle);
+        assert_eq!(m.effects, Vec::<Effect>::new());
+        m.conditions.offline = false;
+        m.auto_check();
+        assert_eq!(m.state, State::Checking);
+        assert_eq!(m.effects, vec![Effect::Check]);
+        assert!(!m.missed_check);
     }
 
     #[test]

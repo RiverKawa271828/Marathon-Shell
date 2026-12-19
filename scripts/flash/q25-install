@@ -10,6 +10,7 @@ The phone is driven through MediaTek's download mode with mtkclient. Guide:
 docs/install/ZINWA_Q25.md.
 """
 import argparse
+import base64
 import contextlib
 import hashlib
 import json
@@ -18,6 +19,7 @@ import shutil
 import struct
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import urllib.request
@@ -27,6 +29,18 @@ from pathlib import Path
 RELEASES = 'https://api.github.com/repos/patrickjquinn/marathon-updates/releases'
 RELEASE_PREFIX = 'zinwa-q25/'
 USER_AGENT = 'marathon-q25-install'
+# packaging/ota/marathon-ota.asc: the key Marathon's updates are signed with.
+RELEASE_KEY = '''-----BEGIN PGP PUBLIC KEY BLOCK-----
+
+mDMEatN9aBYJKwYBBAHaRw8BAQdAohkhVhZ2kLSMUewGQtUjK5NciLEWzHl+C3bU
+97Q/cIK0LU1hcmF0aG9uIE9TIHVwZGF0ZXMgPHVwZGF0ZXNAdGhyaXZlbG9iYWwu
+Y29tPoiTBBMWCgA7FiEEQz0nPcLCcoWpZx1Cd8F3oEspVr0FAmrTfWgCGwMFCwkI
+BwICIgIGFQoJCAsCBBYCAwECHgcCF4AACgkQd8F3oEspVr24RwD/ZP14Lm85uP1G
+bOGPmtAMkzpPp5xZ0H/B8FdV0jA9nZEBAIPO0qXabKFzJJhXbFY8gfvklO3W+COL
+edw4JxNt1YQO
+=Sh49
+-----END PGP PUBLIC KEY BLOCK-----
+'''
 MTKCLIENT = 'mtkclient @ git+https://github.com/bkerler/mtkclient@a6a7147e92907b2017027ae404b84101444ee502'
 MTKCLIENT_DEPS = ('pyusb', 'pycryptodome', 'pycryptodomex', 'pyserial', 'colorama')
 DATA_HOME = Path(os.environ.get('XDG_DATA_HOME') or Path.home() / '.local/share')
@@ -216,6 +230,22 @@ def sha256_file(path):
     return h.hexdigest()
 
 
+def check_signature(sums, signature, key=RELEASE_KEY):
+    """SIGNATURE must be KEY's signature over the checksum list SUMS."""
+    if not signature.is_file():
+        raise Fail(f'{sums.name} has no signature ({signature.name}); it cannot be trusted')
+    if not shutil.which('gpgv'):
+        raise Fail('checking the release signature needs gpgv: install GnuPG (the gnupg package)')
+    body = key.split('\n\n', 1)[1].split('\n=', 1)[0]
+    with tempfile.TemporaryDirectory() as d:
+        keyring = Path(d) / 'release-key.gpg'
+        keyring.write_bytes(base64.b64decode(''.join(body.split())))
+        ok = subprocess.run(['gpgv', '--keyring', str(keyring), str(signature), str(sums)],
+                            capture_output=True, check=False).returncode == 0
+    if not ok:
+        raise Fail(f'{sums} is not signed by Marathon\'s release key: do not install it')
+
+
 def pick_release(releases, tag=None):
     """The newest zinwa-q25/* release (or TAG) with an install image, U-Boot and checksums."""
     for r in sorted(releases, key=lambda r: r.get('published_at') or '', reverse=True):
@@ -228,7 +258,10 @@ def pick_release(releases, tag=None):
         image = sorted(n for n in assets if n.endswith('.userdata.img.zst'))
         sums = sorted(n for n in assets if n.endswith('SHA256SUMS'))
         if image and sums and 'u-boot-q25.bin' in assets:
-            return name, assets[image[-1]], assets[sums[-1]], assets['u-boot-q25.bin']
+            signature = assets.get(sums[-1] + '.gpg')
+            if signature is None:
+                raise Fail(f'{name} has no signature for its checksums; it cannot be trusted')
+            return name, assets[image[-1]], assets[sums[-1]], assets['u-boot-q25.bin'], signature
     raise Fail(f'no {tag or "Zinwa Q25 install"} release with an image, U-Boot and checksums at {RELEASES}')
 
 
@@ -260,16 +293,20 @@ def fetch(url, dest, size, ui, label):
 def download_release(ui, cache, tag):
     with urllib.request.urlopen(urllib.request.Request(RELEASES, headers={'User-Agent': USER_AGENT}),
                                 timeout=60) as r:
-        name, image, sums, uboot = pick_release(json.load(r), tag)
+        name, image, sums, uboot, signature = pick_release(json.load(r), tag)
     ui.step(f'Release {name}')
     d = cache / name.replace('/', '-')
     d.mkdir(parents=True, exist_ok=True)
-    need = sum(a['size'] for a in (image, sums, uboot) if not (d / a['name']).exists()) + (64 << 20)
+    need = sum(a['size'] for a in (image, sums, uboot, signature) if not (d / a['name']).exists()) + (64 << 20)
     free = shutil.disk_usage(d).free
     if free < need:
         raise Fail(f'{d} has {free >> 20} MiB free; the download needs {need >> 20} MiB. '
                    'Free some space or pass --cache-dir on another disk.')
-    for a in (sums, uboot, image):
+    for a in (sums, signature):
+        fetch(a['browser_download_url'], d / a['name'], a['size'], ui, a['name'])
+    check_signature(d / sums['name'], d / signature['name'])
+    ui.say('    signature good: Marathon OS updates')
+    for a in (uboot, image):
         fetch(a['browser_download_url'], d / a['name'], a['size'], ui, a['name'])
     return d / image['name'], d / 'u-boot-q25.bin', d / sums['name']
 
@@ -289,6 +326,10 @@ def local_source(image, uboot):
     sums = {}
     for cand in (image.parent / f'{stem}.SHA256SUMS', image.parent / 'SHA256SUMS'):
         if cand.is_file():
+            # A local build is unsigned; a downloaded release keeps its signature beside it.
+            signature = cand.with_name(cand.name + '.gpg')
+            if signature.is_file():
+                check_signature(cand, signature)
             sums = parse_sums(cand.read_text())
             break
     return Source(image, (uboot or image.parent / 'u-boot-q25.bin').resolve(), sums)
@@ -635,6 +676,65 @@ def check_q25(table, hwcode, need=0):
         raise Fail("the image is bigger than the phone's userdata partition")
 
 
+# ---------------------------------------------------------------- the phone's own modem software
+
+# Marathon copies the modem image (md1img), the IMS daemons (vendor, with
+# system's libraries) and the GNSS image (vendor) from one Android slot to
+# the carrier on its first start (q25-modem's q25-stock-copy), and checks
+# there that md1img, vendor and system are the same build.
+LP_GEOMETRY_MAGIC, LP_HEADER_MAGIC = 0x616C4467, 0x414C5030
+
+
+def lp_partitions(phone, sup, slot):
+    """Slot's partitions in super's metadata: name -> [(offset in super, length)]."""
+    geo = phone.read(sup.offset + BLOCK, BLOCK)
+    if _u32(geo, 0) != LP_GEOMETRY_MAGIC:
+        return None
+    meta_max = _u32(geo, 40)
+    head = phone.read(sup.offset + 3 * BLOCK + slot * meta_max, -(-meta_max // BLOCK) * BLOCK)
+    if _u32(head, 0) != LP_HEADER_MAGIC:
+        return None
+    header_size = _u32(head, 8)
+    (poff, pnum, psize), (eoff, _, esize) = (struct.unpack_from('<III', head, 80 + 12 * i) for i in range(2))
+    tables, parts = head[header_size:], {}
+    for i in range(pnum):
+        raw, _, first, count, _ = struct.unpack_from('<36sIIII', tables, poff + i * psize)
+        parts[raw.rstrip(b'\0').decode()] = [
+            (start * 512, sectors * 512) for sectors, _, start, _ in
+            (struct.unpack_from('<QIQI', tables, eoff + (first + j) * esize) for j in range(count))]
+    return parts
+
+
+def slot_problem(phone, table, slot):
+    """Why Android slot SLOT ('a' or 'b') can't give Marathon the modem software, or None."""
+    md1 = table.parts.get(f'md1img_{slot}')
+    if md1 is None or phone.read(md1.offset, BLOCK)[8:14] != b'md1rom':
+        return f'md1img_{slot} holds no modem image'
+    sup = table.parts.get('super')
+    parts = lp_partitions(phone, sup, 'ab'.index(slot)) if sup else None
+    if parts is None:
+        return 'super holds no partition table'
+    for name in (f'system_{slot}', f'vendor_{slot}'):
+        if f'{name}-cow' in parts:
+            return f'{name} is in the middle of an Android update'
+        if not parts.get(name):
+            return f'super has no {name}'
+        if struct.unpack_from('<H', phone.read(sup.offset + parts[name][0][0], BLOCK), 1024 + 56)[0] != 0xEF53:
+            return f'{name} holds no file system Marathon can read; Android or another system has overwritten it'
+    return None
+
+
+def stock_problems(phone, table):
+    """[] if one slot holds what Marathon copies, else each slot's reason."""
+    problems = []
+    for slot in 'ab':
+        why = slot_problem(phone, table, slot)
+        if why is None:
+            return []
+        problems.append(f'slot {slot}: {why}')
+    return problems
+
+
 # ---------------------------------------------------------------- mtkclient
 
 def da_write(da, addr, length, pieces, progress, tail):
@@ -908,6 +1008,8 @@ def install_session(ui, phone, job):
     check_q25(table, phone.hwcode, job.plan.size)
     job.bind(phone)
     bdir = backup(ui, phone, table, job)
+    if not job.state.get('stock_checked'):
+        check_stock(ui, phone, table, job)
     lk = pad_block(splice_uboot((bdir / 'lk_a.bin').read_bytes(), job.uboot))
     ui.step('Writing U-Boot to lk_a and lk_b')
     if any(phone.read(table.parts[n].offset, len(lk)) != lk for n in ('lk_a', 'lk_b')):
@@ -945,6 +1047,19 @@ def install_session(ui, phone, job):
     if not verify(phone, ud, job, windows):
         raise Fail('userdata did not read back as written. Run the installer again to rewrite it.')
     return finish(ui, phone)
+
+
+def check_stock(ui, phone, table, job):
+    ui.step("Checking the phone's own modem software")
+    problems = stock_problems(phone, table)
+    if problems:
+        ui.say(STOCK_WARNING + ''.join(f'\n    {p}' for p in problems))
+        if not job.args.yes and ui.ask('Install anyway? [y/N] ').strip().lower() not in ('y', 'yes'):
+            raise Fail('nothing was changed. Put Android back with its own firmware, then run the installer again')
+    else:
+        ui.say('    found in one slot; Marathon keeps a copy on its first start')
+    job.state['stock_checked'] = True
+    job.save()
 
 
 def verify(phone, ud, job, windows):
@@ -1119,6 +1234,10 @@ LK_NOTICE = ('    From here until the install finishes, the phone cannot start A
              '    If the installer stops, run it again. It carries on from where it was, and you put\n'
              '    the phone into download mode the same way: cable in, hold both volume keys, then\n'
              '    hold power until it restarts.')
+STOCK_WARNING = ("    Marathon takes the phone's modem software (for texts, VoLTE calls and GNSS) from Android's\n"
+                 "    partitions. Neither slot holds it intact, so after installing the phone will be without\n"
+                 "    texts and VoLTE calls, or without the mobile network, and Settings > Mobile network\n"
+                 "    will say so:")
 RESTART_BY_HAND = ('To start it: unplug the phone, then hold power until it restarts (about 10 to 15\n'
                    'seconds).')
 

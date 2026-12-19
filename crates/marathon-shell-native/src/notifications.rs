@@ -367,6 +367,12 @@ impl Row {
         self.ongoing() || self.hint("resident").as_bool().unwrap_or(false)
     }
 
+    /// On the lock screen while unread: not a resident state, as the USB
+    /// mode while the cable is in, which waits in the Hub.
+    fn on_lock_screen(&self) -> bool {
+        !self.read && !self.hint("resident").as_bool().unwrap_or(false)
+    }
+
     /// What it lights on the status LED while unread: not a state, nor a
     /// low-urgency or system notice (the LED shows the battery its own way).
     fn light(&self) -> Option<status_led::Kind> {
@@ -501,8 +507,9 @@ fn load(db: &rusqlite::Connection) -> Vec<Row> {
             Ok(Row {
                 id: r.get(0)?,
                 app_id: text(1)?,
-                title: text(2)?,
-                body: text(3)?,
+                // Rows kept before markup was resolved on arrival.
+                title: plain_text(&text(2)?),
+                body: plain_text(&text(3)?),
                 icon: text(4)?,
                 timestamp_ms: r.get::<_, Option<i64>>(5)?.unwrap_or_default() * 1000,
                 read: r.get::<_, Option<i64>>(6)?.unwrap_or_default() == 1,
@@ -859,7 +866,7 @@ impl Notifications {
         if let Some(row) = gone {
             rust.stacks.remove(stacks::app(&row.app_id), row.id);
         }
-        if let Some(row) = new.filter(|r| !r.read) {
+        if let Some(row) = new.filter(|r| r.on_lock_screen()) {
             rust.stacks.insert(Card::from(row));
         }
     }
@@ -1070,7 +1077,8 @@ impl Notifications {
         if let Some(tag) = n.hints.get("tag").and_then(Json::as_str) {
             self.as_mut().dismiss_tagged(&q(&n.app_id), &q(tag));
         }
-        let now = clock::now();
+        let seen = seen_at(&n.hints, clock::now());
+        let now = seen.unwrap_or_else(clock::now);
         let mut hints = n.hints;
         hints.insert("expire_timeout".into(), json!(n.expire_timeout));
         let category = hints
@@ -1111,8 +1119,9 @@ impl Notifications {
         let mut rows = self.rows.clone();
         rows.insert(0, row.clone());
         self.as_mut().set_rows(rows);
-        // Progress is for the Hub; it doesn't call for attention.
-        if !ongoing {
+        // Progress is for the Hub, and a repeat was news once; neither calls
+        // for attention.
+        if !ongoing && seen.is_none() {
             self.as_mut().announce(&row, priority);
         }
         u32::try_from(id).unwrap_or_default()
@@ -1493,7 +1502,7 @@ impl NotificationStacks {
     fn reset(self: Pin<&mut Self>, rows: &[Row]) {
         let mut rust = self.rust_mut();
         rust.stacks.clear();
-        for row in rows.iter().filter(|r| !r.read) {
+        for row in rows.iter().filter(|r| r.on_lock_screen()) {
             rust.stacks.insert(Card::from(row));
         }
     }
@@ -1704,6 +1713,40 @@ struct Server {
     qt: Qt,
 }
 
+/// The text of a "body-markup" string: tags dropped, entities resolved.
+fn plain_text(markup: &str) -> String {
+    let mut text = String::with_capacity(markup.len());
+    let mut rest = markup;
+    while let Some(open) = rest.find('<') {
+        let tag = &rest[open + 1..];
+        let named = tag
+            .trim_start_matches('/')
+            .starts_with(|c: char| c.is_ascii_alphabetic());
+        if let Some(close) = tag.find('>').filter(|_| named) {
+            text.push_str(&rest[..open]);
+            if tag[..close]
+                .trim_end_matches('/')
+                .trim()
+                .eq_ignore_ascii_case("br")
+            {
+                text.push('\n');
+            }
+            rest = &tag[close + 1..];
+        } else {
+            text.push_str(&rest[..=open]);
+            rest = tag;
+        }
+    }
+    text.push_str(rest);
+    let entity = |e: &str| {
+        quick_xml::escape::resolve_xml_entity(e).or_else(|| (e == "nbsp").then_some("\u{a0}"))
+    };
+    match quick_xml::escape::unescape_with(&text, entity) {
+        Ok(std::borrow::Cow::Owned(resolved)) => resolved,
+        _ => text,
+    }
+}
+
 #[zbus::interface(name = "org.freedesktop.Notifications")]
 impl Server {
     #[allow(clippy::too_many_arguments, reason = "the spec's signature")]
@@ -1754,8 +1797,8 @@ impl Server {
             app_id,
             replaces_id,
             icon,
-            summary,
-            body,
+            summary: plain_text(&summary),
+            body: plain_text(&body),
             actions: actions
                 .as_chunks::<2>()
                 .0
@@ -1883,6 +1926,13 @@ enum Edit {
 /// The removals (back to front), then the insertions and changes (front to
 /// back) that make `old` into `new`; `None` if kept rows changed order.
 /// The Hub's priority for the freedesktop urgency hint.
+/// When the person was first shown a notification its sender posts again
+/// (`x-marathon-seen`, ms since the epoch), in seconds no later than `now`.
+fn seen_at(hints: &serde_json::Map<String, Json>, now: i64) -> Option<i64> {
+    let at = hints.get("x-marathon-seen")?.as_i64()?;
+    Some((at / 1000).clamp(0, now))
+}
+
 fn priority_of(hints: &serde_json::Map<String, Json>) -> i32 {
     match hints.get("urgency").and_then(Json::as_i64) {
         Some(0) => 0,
@@ -1930,8 +1980,8 @@ fn edits(old: &[Row], new: &[Row]) -> Option<Vec<Edit>> {
 #[allow(clippy::unwrap_used, reason = "tests")]
 mod tests {
     use super::{
-        app_from_cgroup, edits, held_until, installed_in, retain_source_name, source_summaries,
-        Edit, Row, SOURCE_NAME, UPDATE_EVERY,
+        app_from_cgroup, edits, held_until, installed_in, plain_text, retain_source_name, seen_at,
+        source_summaries, Edit, Row, SOURCE_NAME, UPDATE_EVERY,
     };
     use crate::apps::App;
     use serde_json::json;
@@ -1961,6 +2011,24 @@ mod tests {
             Some("org.gnome.Fractal")
         );
         assert_eq!(found(&["Telegram Desktop"]), None);
+    }
+
+    #[test]
+    fn a_repeat_keeps_the_time_it_was_first_shown() {
+        let hints = |value: serde_json::Value| value.as_object().unwrap().clone();
+        assert_eq!(seen_at(&hints(json!({})), 2_000), None);
+        assert_eq!(
+            seen_at(&hints(json!({"x-marathon-seen": 1_500_999})), 2_000),
+            Some(1_500)
+        );
+        assert_eq!(
+            seen_at(&hints(json!({"x-marathon-seen": 9_000_000})), 2_000),
+            Some(2_000)
+        );
+        assert_eq!(
+            seen_at(&hints(json!({"x-marathon-seen": "x"})), 2_000),
+            None
+        );
     }
 
     #[test]
@@ -2009,6 +2077,22 @@ mod tests {
         assert!(row(json!({"value": 40})).stays_on_clear());
         assert!(!row(json!({"resident": false})).stays_on_clear());
         assert!(!row(json!({"category": "im.received"})).stays_on_clear());
+    }
+
+    #[test]
+    fn the_lock_screen_shows_unread_events_not_states() {
+        let row = |hints: serde_json::Value| Row {
+            hints: hints.as_object().unwrap().clone(),
+            ..Row::default()
+        };
+        assert!(row(json!({"category": "email.arrived"})).on_lock_screen());
+        assert!(row(json!({"resident": false})).on_lock_screen());
+        assert!(!row(json!({"resident": true, "tag": "usb"})).on_lock_screen());
+        let read = Row {
+            read: true,
+            ..row(json!({}))
+        };
+        assert!(!read.on_lock_screen());
     }
 
     #[test]
@@ -2117,5 +2201,30 @@ mod tests {
             Some("org.kde.kate")
         );
         assert_eq!(app_from_cgroup("/user.slice/session.scope"), None);
+    }
+
+    #[test]
+    fn markup_becomes_plain_text() {
+        assert_eq!(
+            plain_text("Reposted &quot;Watches&quot;"),
+            "Reposted \"Watches\""
+        );
+        assert_eq!(
+            plain_text("<b>Ann</b>: it&#8217;s &lt;3 &amp; more"),
+            "Ann: it\u{2019}s <3 & more"
+        );
+        assert_eq!(plain_text("one<br/>two<br>three"), "one\ntwo\nthree");
+        assert_eq!(
+            plain_text("<a href=\"x\">link</a>&nbsp;&#x1F600;"),
+            "link\u{a0}\u{1F600}"
+        );
+    }
+
+    #[test]
+    fn plain_text_is_left_alone() {
+        assert_eq!(plain_text("a < b > c"), "a < b > c");
+        assert_eq!(plain_text("Tom & Jerry"), "Tom & Jerry");
+        assert_eq!(plain_text("5 <3"), "5 <3");
+        assert_eq!(plain_text("an &unknown; entity"), "an &unknown; entity");
     }
 }

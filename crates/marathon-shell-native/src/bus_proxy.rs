@@ -62,7 +62,7 @@ impl Policy<'_> {
         if self.has("telephony") || self.has("sms") {
             talk("org.marathonos.Telephony");
         }
-        if self.has("contacts") || self.has("system") {
+        if self.has("contacts") || self.has("calendar") || self.has("system") {
             talk("org.marathonos.Dav");
         }
         if self.has("storage") {
@@ -87,12 +87,13 @@ impl Policy<'_> {
     }
 
     /// Feedback (Silica's pulley menus and buttons play through the
-    /// shell's NGF) for every app, the battery's history for Settings,
-    /// `GeoClue` for an app with "location".
+    /// shell's NGF) for every app, the battery's history and ad blocking for
+    /// Settings, `GeoClue` for an app with "location".
     pub(crate) fn system(&self) -> Vec<String> {
         let mut names = vec![NGF];
         if self.has("system") {
             names.push("org.freedesktop.UPower");
+            names.push("org.marathonos.AdBlock");
         }
         if self.has("location") {
             names.push("org.freedesktop.GeoClue2");
@@ -378,6 +379,15 @@ mod tests {
             names: None,
         };
         assert!(!plain.session().iter().any(|r| r.contains("Telephony")));
+        let calendar = perms(&["calendar"]);
+        let synced = Policy {
+            app_id: "calendar",
+            permissions: &calendar,
+            names: None,
+        };
+        assert!(synced
+            .session()
+            .contains(&"--talk=org.marathonos.Dav".to_owned()));
         assert_eq!(
             plain.system(),
             ["--talk=com.nokia.NonGraphicFeedback1.Backend"]
@@ -390,6 +400,7 @@ mod tests {
         }
         .system();
         assert!(system.contains(&"--talk=org.freedesktop.UPower".to_owned()));
+        assert!(system.contains(&"--talk=org.marathonos.AdBlock".to_owned()));
         assert!(system.contains(&"--talk=org.freedesktop.GeoClue2".to_owned()));
     }
 

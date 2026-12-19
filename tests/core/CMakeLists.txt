@@ -19,6 +19,15 @@ target_include_directories(test_core_platformtypes PRIVATE
 )
 add_test(NAME Core_PlatformTypes COMMAND test_core_platformtypes)
 
+# E-paper input: only keys that type put the panel in its text waveform
+add_executable(test_core_einkinput test_einkinput.cpp)
+set_target_properties(test_core_einkinput PROPERTIES AUTOMOC ON)
+target_link_libraries(test_core_einkinput Qt6::Test Qt6::Gui Qt6::GuiPrivate)
+target_include_directories(test_core_einkinput PRIVATE
+    ${CMAKE_SOURCE_DIR}/shell/src ${CMAKE_CURRENT_SOURCE_DIR}/stubs)
+add_test(NAME Core_EinkInput COMMAND test_core_einkinput)
+set_tests_properties(Core_EinkInput PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
 # WAKE_ON_KEY: a key wakes a blanked screen without reaching apps
 add_executable(test_core_wakeonkeyfilter
     test_wakeonkeyfilter.cpp
@@ -43,3 +52,14 @@ target_link_libraries(test_core_waketouchfilter Qt6::Test Qt6::Gui Qt6::Qml Qt6:
 target_include_directories(test_core_waketouchfilter PRIVATE ${CMAKE_SOURCE_DIR}/shell/src)
 add_test(NAME Core_WakeTouchFilter COMMAND test_core_waketouchfilter)
 set_tests_properties(Core_WakeTouchFilter PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+# A panel mounted turned: the scene stands upright from the first frame
+add_executable(test_core_sceneturn
+    test_sceneturn.cpp
+    ../../shell/src/services/sceneturn.cpp
+)
+set_target_properties(test_core_sceneturn PROPERTIES AUTOMOC ON)
+target_link_libraries(test_core_sceneturn Qt6::Test Qt6::Gui Qt6::Quick)
+target_include_directories(test_core_sceneturn PRIVATE ${CMAKE_SOURCE_DIR}/shell/src)
+add_test(NAME Core_SceneTurn COMMAND test_core_sceneturn)
+set_tests_properties(Core_SceneTurn PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software")

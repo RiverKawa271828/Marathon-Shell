@@ -140,4 +140,46 @@ TestCase {
         verify(!sheet.open);
         verify(!pages.hubOverlayOpen);
     }
+
+    // The trackpad passes through Frames, card by card: left to the Hub,
+    // right to the apps.
+    function test_trackpadPassesThroughFrames() {
+        const across = dx => {
+            for (let i = 0; i < 4 && pageView().currentIndex === 1; ++i)
+                pages.trackpadStep(dx, 0);
+        };
+        pages.jumpToIndex(1);
+        tryCompare(pageView(), "currentIndex", 1);
+        verify(pages.trackpadNavigates);
+        wait(350);
+        across(1);
+        tryCompare(pageView(), "currentIndex", 2);
+        wait(350);
+        pages.jumpToIndex(1);
+        tryCompare(pageView(), "currentIndex", 1);
+        across(-1);
+        tryCompare(pageView(), "currentIndex", 0);
+        // From the Hub, a new swipe right goes back to Frames.
+        verify(pages.trackpadNavigates);
+        wait(350);
+        pages.trackpadStep(1, 0);
+        tryCompare(pageView(), "currentIndex", 1);
+    }
+
+    // From the home grid's first cell, a swipe left stops on Frames, however
+    // far it goes; the next swipe, once the trackpad is still, goes on to the Hub.
+    function test_trackpadLeftFromGridStopsOnFrames() {
+        pages.jumpToIndex(2);
+        tryCompare(pageView(), "currentIndex", 2);
+        wait(350);
+        pages.selected = 0;
+        for (let i = 0; i < 6; ++i)
+            pages.trackpadStep(-1, 0);
+        compare(pageView().currentIndex, 1);
+        compare(pages.selected, -1);
+        wait(350);
+        for (let i = 0; i < 4 && pageView().currentIndex === 1; ++i)
+            pages.trackpadStep(-1, 0);
+        tryCompare(pageView(), "currentIndex", 0);
+    }
 }

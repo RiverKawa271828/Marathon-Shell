@@ -1,4 +1,4 @@
-//! Settings app types (`MarathonOS.Settings`): `MmsSettings`, `StorageInfo`,
+//! Settings app types (`MarathonOS.Settings`): `MmsSettings`, `OwnNumber`, `StorageInfo`,
 //! `BatteryDetails`, `TimeZoneList`, `KeyboardSettingsStore`, and `SettingsController`.
 
 use std::collections::{HashMap, HashSet};
@@ -34,6 +34,28 @@ pub mod qobject {
         type QList_QVariant = cxx_qt_lib::QList<cxx_qt_lib::QVariant>;
         include!("cxx-qt-lib/qmap.h");
         type QMap_QString_QVariant = cxx_qt_lib::QMap<cxx_qt_lib::QMapPair_QString_QVariant>;
+    }
+
+    extern "RustQt" {
+        /// The phone's own number, from marathon-telephonyd.
+        #[qobject]
+        #[qproperty(QString, number, READ, NOTIFY = changed)]
+        /// The number as people read it.
+        #[qproperty(QString, text, READ, NOTIFY = changed)]
+        type OwnNumber = super::OwnNumberRust;
+
+        #[qsignal]
+        fn changed(self: Pin<&mut Self>);
+        /// save()'s outcome: "sim", "phone" when the SIM would not take it,
+        /// or "" when the number was forgotten.
+        #[qsignal]
+        fn saved(self: Pin<&mut Self>, kept: &QString);
+        #[qsignal]
+        fn failed(self: Pin<&mut Self>, error: &QString);
+
+        /// Keeps `number` and writes it to the SIM; "" forgets it.
+        #[qinvokable]
+        fn save(self: &OwnNumber, number: &QString);
     }
 
     extern "RustQt" {
@@ -318,8 +340,18 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "newRemotePassword"]
         fn new_remote_password(self: &SettingsController) -> QString;
+        /// Reads the device's CPU, memory and GPU counters off the GUI
+        /// thread; `performanceSampled` brings them.
+        #[qinvokable]
+        #[cxx_name = "samplePerformance"]
+        fn sample_performance(self: Pin<&mut SettingsController>);
+        #[qsignal]
+        #[cxx_name = "performanceSampled"]
+        fn performance_sampled(self: Pin<&mut SettingsController>, sample: &QMap_QString_QVariant);
     }
 
+    impl cxx_qt::Threading for OwnNumber {}
+    impl cxx_qt::Initialize for OwnNumber {}
     impl cxx_qt::Threading for MmsSettings {}
     impl cxx_qt::Initialize for MmsSettings {}
     impl cxx_qt::Initialize for StorageInfo {}
@@ -331,12 +363,60 @@ pub mod qobject {
 }
 
 use qobject::{
-    BatteryDetails, KeyboardSettingsStore, MmsSettings, SettingsController, StorageInfo,
+    BatteryDetails, KeyboardSettingsStore, MmsSettings, OwnNumber, SettingsController, StorageInfo,
     TimeZoneList,
 };
 
 fn q(s: &str) -> QString {
     QString::from(s)
+}
+
+// ---------------------------------------------------------------------------
+// OwnNumber
+// ---------------------------------------------------------------------------
+
+const OWN_NUMBER: Service = Service::on("org.marathonos.Telephony", "OwnNumber");
+
+#[derive(Default)]
+pub struct OwnNumberRust {
+    number: QString,
+    text: QString,
+}
+
+fn show_number(mut obj: Pin<&mut OwnNumber>, (number, text): (String, String)) {
+    let mut rust = obj.as_mut().rust_mut();
+    rust.number = q(&number);
+    rust.text = q(&text);
+    obj.changed();
+}
+
+impl cxx_qt::Initialize for OwnNumber {
+    fn initialize(self: Pin<&mut Self>) {
+        let qt = self.qt_thread();
+        relay(qt.clone(), OWN_NUMBER, "NumberChanged", show_number);
+        io::spawn(async move {
+            if let Ok(shown) = OWN_NUMBER
+                .ask::<_, (String, String)>("GetNumber", &())
+                .await
+            {
+                qt.queue(move |obj| show_number(obj, shown)).ok();
+            }
+        });
+    }
+}
+
+impl OwnNumber {
+    fn save(&self, number: &QString) {
+        let (qt, number) = (self.qt_thread(), number.to_string());
+        io::spawn(async move {
+            let reply = OWN_NUMBER.ask::<_, String>("SetNumber", &(number,)).await;
+            qt.queue(move |obj| match reply {
+                Ok(kept) => obj.saved(&q(&kept)),
+                Err(e) => obj.failed(&q(&crate::shell::message(&e))),
+            })
+            .ok();
+        });
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -996,6 +1076,7 @@ const BLUETOOTH: Service = Service::shell("Bluetooth");
 
 #[allow(clippy::struct_excessive_bools, reason = "dialog state properties")]
 pub struct SettingsControllerRust {
+    sampling: bool,
     notification_apps: QList<QVariant>,
     notification_apps_revision: i32,
     app_notif_map: HashMap<String, bool>,
@@ -1120,6 +1201,7 @@ impl Default for SettingsControllerRust {
             .unwrap_or_else(|| std::env::consts::ARCH.to_owned());
         let app_notif_map = HashMap::new();
         Self {
+            sampling: false,
             notification_apps: build_notification_apps(&app_notif_map),
             notification_apps_revision: 0,
             app_notif_map,
@@ -1583,6 +1665,26 @@ impl SettingsController {
             out.append(QVariant::from(&m));
         }
         out
+    }
+
+    fn sample_performance(mut self: Pin<&mut Self>) {
+        if self.sampling {
+            return;
+        }
+        self.as_mut().rust_mut().sampling = true;
+        let qt = self.qt_thread();
+        io::spawn(async move {
+            let fields = blocking::unblock(crate::performance::sample).await;
+            qt.queue(move |mut obj| {
+                obj.as_mut().rust_mut().sampling = false;
+                let mut sample = QMap::<QMapPair_QString_QVariant>::default();
+                for (key, value) in fields {
+                    sample.insert(q(key), QVariant::from(&value));
+                }
+                obj.performance_sampled(&sample);
+            })
+            .ok();
+        });
     }
 
     fn new_remote_password(&self) -> QString {

@@ -27,6 +27,192 @@ Item {
     property bool appEditing: false
     // Apps being uninstalled: id → {name, since}.
     property var removingApps: ({})
+    // The trackpad's selection: a cell on the grid page on screen, -1 for none.
+    property int selected: -1
+    // The trackpad moves the selection, rather than scrolling.
+    readonly property bool trackpadNavigates: !appEditing && !hubOverlayOpen
+
+    function _hub() {
+        const loader = pageView.itemAtIndex(0) as Loader;
+        return loader ? loader.item as MarathonHub : null;
+    }
+
+    function _frames() {
+        const loader = pageView.itemAtIndex(1) as Loader;
+        return loader ? loader.item as MarathonTaskSwitcher : null;
+    }
+
+    function _grid() {
+        const loader = pageView.itemAtIndex(pageView.currentIndex) as Loader;
+        return loader ? loader.item as MarathonAppGrid : null;
+    }
+
+    // One step of the trackpad. The first only shows where the selection is;
+    // past a page's side it turns the page, past the first page's left side
+    // it goes to Frames and on to the Hub, as BlackBerry 10 did.
+    function trackpadStep(dx, dy) {
+        selectionTimeout.restart();
+        // The rest of the swipe that turned the page is spent there.
+        if (crossHold.running && (dx !== 0 || dy !== 0)) {
+            crossHold.restart();
+            return;
+        }
+        if (pageView.currentIndex === 0) {
+            const hub = _hub();
+            if ((hub ? hub.trackpadStep(dx, dy) : dx) > 0) {
+                if (hub)
+                    hub.selected = -1;
+                pageView.currentIndex = 1;
+                const frames = _frames();
+                if (frames)
+                    frames.trackpadStep(0, 0, false);
+                holdTrackpad();
+                HapticManager.light();
+            }
+            return;
+        }
+        if (pageView.currentIndex === 1) {
+            const frames = _frames();
+            const past = frames ? frames.trackpadStep(dx, dy, false) : dx;
+            if (past < 0) {
+                if (frames)
+                    frames.selected = -1;
+                pageView.currentIndex = 0;
+                const hub = _hub();
+                if (hub)
+                    hub.trackpadStep(0, 0);
+                holdTrackpad();
+                HapticManager.light();
+            } else if (past > 0) {
+                if (frames)
+                    frames.selected = -1;
+                pageView.currentIndex = 2;
+                selected = 0;
+                holdTrackpad();
+                HapticManager.light();
+            }
+            return;
+        }
+        const grid = _grid();
+        if (grid === null)
+            return;
+        if (grid.pageItemCount === 0) {
+            if (dx < 0)
+                _turnPage(-1, 0);
+            return;
+        }
+        const count = grid.pageItemCount;
+        const cols = grid.columns;
+        if (selected < 0 || selected >= count) {
+            selected = 0;
+            return;
+        }
+        const row = Math.floor(selected / cols);
+        const col = selected % cols;
+        let next = selected;
+        if (dx !== 0) {
+            const c = col + dx;
+            if (c < 0 || (dx > 0 && (c >= cols || selected + 1 >= count))) {
+                _turnPage(dx, row);
+                return;
+            }
+            next = row * cols + c;
+        } else if (dy !== 0) {
+            const r = row + dy;
+            if (r < 0)
+                return;
+            next = Math.min(r * cols + col, count - 1);
+            if (r * cols >= count)
+                return;
+        }
+        if (next !== selected) {
+            selected = next;
+            HapticManager.light();
+        }
+    }
+
+    // To the next or previous page, onto the same row at its near side.
+    function _turnPage(direction, row) {
+        const target = pageView.currentIndex + direction;
+        if (target === 1) {
+            selected = -1;
+            pageView.currentIndex = 1;
+            const frames = _frames();
+            if (frames)
+                frames.trackpadStep(0, 0, true);
+            holdTrackpad();
+            HapticManager.light();
+            return;
+        }
+        if (target < 2 || target >= pageView.count)
+            return;
+        const perPage = pageView._itemsPerPage;
+        const cols = _grid().columns;
+        const count = Math.max(0, Math.min(perPage, sharedAppModel.count - (target - 2) * perPage));
+        if (count === 0)
+            return;
+        pageView.currentIndex = target;
+        selected = Math.min(row * cols + (direction > 0 ? 0 : cols - 1), count - 1);
+        holdTrackpad();
+        HapticManager.light();
+    }
+
+    // The press opens the selected app; with nothing selected it shows the
+    // selection.
+    function trackpadActivate() {
+        if (pageView.currentIndex === 0) {
+            const hub = _hub();
+            if (hub)
+                hub.trackpadActivate();
+            return;
+        }
+        if (pageView.currentIndex === 1) {
+            const frames = _frames();
+            if (frames && frames.selected >= 0)
+                frames.trackpadActivate();
+            else if (frames)
+                frames.trackpadStep(0, 0, false);
+            return;
+        }
+        const grid = _grid();
+        if (grid === null)
+            return;
+        if (selected < 0) {
+            trackpadStep(0, 0);
+            return;
+        }
+        const index = selected;
+        selected = -1;
+        grid.launchAt(index);
+    }
+
+    // After the trackpad turns a page, its steps stop there until it has
+    // been still a moment: a new swipe goes on.
+    function holdTrackpad() {
+        crossHold.restart();
+    }
+
+    Timer {
+        id: crossHold
+
+        interval: 300
+    }
+
+    // The selection fades when the trackpad has been left alone a while.
+    Timer {
+        id: selectionTimeout
+
+        interval: 15000
+        onTriggered: {
+            pageViewContainer.selected = -1;
+            const frames = pageViewContainer._frames();
+            if (frames)
+                frames.selected = -1;
+            const hub = pageViewContainer._hub();
+            if (hub)
+                hub.selected = -1;
+        }
+    }
 
     signal hubVisible(bool visible)
     signal framesVisible(bool visible)
@@ -245,6 +431,8 @@ Item {
             Silica.Velocity.add(_motion, contentX, contentY)
         onDraggingChanged: {
             if (dragging) {
+                // A touch on the pages puts the trackpad's selection away.
+                pageViewContainer.selected = -1;
                 _motion = [];
                 maximumFlickVelocity = MMotion.pagerFlickVelocity;
             } else {
@@ -303,14 +491,20 @@ Item {
             }
         }
         onCurrentIndexChanged: {
-            if (currentIndex < 2)
+            if (currentIndex < 2) {
                 pageViewContainer.appEditing = false;
+                pageViewContainer.selected = -1;
+            }
             Logger.debug("PageView", "Page changed to index: " + currentIndex + ", page: " + currentPage);
             pageViewContainer.hubVisible(currentIndex === 0);
             pageViewContainer.framesVisible(currentIndex === 1);
             // The pages stay visible off screen, so the Hub can't see that it was left.
-            if (currentIndex !== 0)
+            if (currentIndex !== 0) {
                 pageViewContainer._dismissHubOverlay();
+                const hub = pageViewContainer._hub();
+                if (hub)
+                    hub.selected = -1;
+            }
             if (currentIndex < 2)
                 pageViewContainer.searchPullProgress = 0;
             else
@@ -428,6 +622,12 @@ Item {
                 target: pageLoader.item
                 property: "pageIndex"
                 value: pageLoader.pageNumber
+                when: pageLoader.index >= 2
+            }
+            Binding {
+                target: pageLoader.item
+                property: "selectedIndex"
+                value: pageLoader.index === pageView.currentIndex ? pageViewContainer.selected : -1
                 when: pageLoader.index >= 2
             }
         }

@@ -4,8 +4,20 @@
   devices.py check              validate the manifests against their schemas,
                                 the overlay aports and the shell
   devices.py profile <package>  print the package's device-profile.conf
-  devices.py carrier <target>   print the target's carrier.conf, nothing when
-                                its root does not boot from a userdata carrier
+  devices.py carrier [--layers] <target>
+                                print the target's carrier.conf, nothing when
+                                its root does not boot from a userdata carrier;
+                                --layers names its device layer
+  devices.py caps <target>      print the target's capabilities as KEY=value
+                                lines for build-image.sh (CAP_DECKARD=1, ...)
+  devices.py ota <target>       print the target's update templates directory
+                                under packaging/ota (sysupdate.d, carrier/...)
+  devices.py overlay <id>       print the depends= the device's overlay must
+                                have, from its class and capabilities
+  devices.py new-port <vendor>/<codename>
+                                scaffold a manifest and an overlay aport
+  devices.py layers             check each overlay against its class and
+                                capabilities (also part of check; no jsonschema)
 
 Exit: 0 ok, 1 invalid, 2 could not run.
 """
@@ -14,6 +26,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import math
 import re
 import sys
 import tomllib
@@ -24,6 +37,7 @@ PACKAGES = Path("packaging/packages")
 SHELL_KEYS_SRC = Path("crates/marathon-shell-native/src/device.rs")
 SESSION_SRC = PACKAGES / "marathon-shell/marathon-shell-session"
 POWER_SRC = Path("crates/marathon-power-profiles/src/main.rs")
+WIFI_COUNTRY_SRC = PACKAGES / "marathon-base-config/marathon-wifi-country"
 
 
 class Tree:
@@ -54,7 +68,7 @@ class Tree:
         lines += [f"{key.upper()}={_conf_value(merged[key])}" for key in self.profile_keys if key in merged]
         return "\n".join(lines) + "\n"
 
-    def render_carrier(self, target: str) -> str:
+    def render_carrier(self, target: str, layers: bool = False) -> str:
         found = [(where, d) for where, d in self.devices.items()
                  if d["build"]["target"] == target and "carrier" in d["boot"]]
         if not found:
@@ -69,7 +83,51 @@ class Tree:
             f"CARRIER_DTB={carrier['dtb']}",
             f"CARRIER_CMDLINE=/usr/lib/kernel-cmdline.d/50-device-{device['id']}.conf",
             *(["CARRIER_BOOT_BEHIND_PIN=1"] if carrier.get("boot_behind_pin") else []),
+            *([f"CARRIER_LAYER={device['id']}-device"] if layers else []),
         ]) + "\n"
+
+    def capabilities(self, device: dict) -> dict:
+        return {**self.socs.get(device["soc"], {}).get("capabilities", {}), **device.get("capabilities", {})}
+
+    def target_capabilities(self, target: str) -> dict:
+        """The target's capabilities: an image carries every device on it
+        (an enclosure's overlay layered on its board's), so a flag is set
+        when any of them sets it, and the ota templates must agree."""
+        devices = [d for d in self.devices.values() if d["build"]["target"] == target]
+        if not devices:
+            raise KeyError(f"no manifest builds target {target!r}")
+        caps: dict = {}
+        for device in devices:
+            for key, value in self.capabilities(device).items():
+                if isinstance(value, bool):
+                    caps[key] = caps.get(key, False) or value
+                elif caps.setdefault(key, value) != value:
+                    raise KeyError(f"manifests give target {target!r} different {key}: {caps[key]!r}, {value!r}")
+        caps["class"] = devices[0]["class"]
+        return caps
+
+    def ota_templates(self, target: str) -> str:
+        ota = self.target_capabilities(target).get("ota", "generic")
+        return "sysupdate.d" if ota == "generic" else f"{ota}/sysupdate.d"
+
+    def required_depends(self, device: dict) -> list[str]:
+        """What a device's overlay depends on before its hardware: its base
+        device package (or the overlay it layers on), its class's layer and
+        its capabilities' packages."""
+        caps = self.capabilities(device)
+        under = self.devices.get(device.get("layers_on", ""))
+        want = [under["package"] if under else f"device-{device['id']}"]
+        if CLASS_LAYER.get(device["class"]):
+            want.append(CLASS_LAYER[device["class"]])
+        carrier = device["boot"].get("carrier")
+        # The Q25 ships the original of marathon-carrier's units.
+        own_crypt = carrier and "package" in device and \
+            (self.root / PACKAGES / device["package"] / f"{carrier['name']}-home-crypt.service").exists()
+        for cap, pkg in CAPABILITY_PACKAGE.items():
+            if caps.get(cap) and not (under and self.capabilities(under).get(cap)) \
+                    and not (pkg == "marathon-carrier" and own_crypt):
+                want.append(pkg)
+        return want
 
     def by_package(self, package: str) -> str:
         found = [where for where, d in self.devices.items() if d.get("package") == package]
@@ -117,6 +175,205 @@ def _var(text: str, name: str) -> str:
     return m.group(1) if m else ""
 
 
+# Kernel arguments every device with Plymouth and a kernel-cmdline.conf
+# boots with, and the still splash's on e-paper.
+SPLASH_CMDLINE = ["console=tty0", "loglevel=3", "systemd.show_status=false", "vt.global_cursor_default=0", "splash"]
+EPAPER_CMDLINE = ["plymouth.splash=marathon-epaper"]
+# A DT panel's rotation (counter-clockwise) as the panel orientation the boot
+# framebuffer, simpledrm's connector, is given on the command line: it has no
+# DT panel of its own, and Plymouth draws on it first.
+BOOT_FB_ORIENTATION = {90: "right_side_up", 180: "upside_down", 270: "left_side_up"}
+# A class's layer, and the package a capability takes.
+CLASS_LAYER = {"phone": "marathon-phone"}
+CAPABILITY_PACKAGE = {"deckard": "marathon-android", "luks": "marathon-carrier", "nfc": "neard"}
+CAPABILITY_KEYS = ["carrier", "luks", "boot_counting", "ota", "plymouth", "splash", "eink", "deckard",
+                   "modem", "gnss", "camera", "nfc", "keyboard", "trackpad"]
+
+
+def dt_rotations(kernel: Path) -> set[int]:
+    """The rotation = <N> the kernel package's patches add to device trees."""
+    found, dts = set(), False
+    for patch in sorted(kernel.glob("*.patch")):
+        for line in patch.read_text(errors="replace").splitlines():
+            if line.startswith("+++ "):
+                dts = line.endswith((".dts", ".dtsi"))
+            elif dts and (m := re.match(r"\+\s*rotation = <(\d+)>;", line)):
+                found.add(int(m.group(1)))
+    return found
+
+
+def check_layers(root: Path, tree: "Tree") -> list[str]:
+    """Each device declares every capability (its SoC's defaults count);
+    its overlay depends on what its class and capabilities name and on
+    nothing the base already brings; its kernel command line carries the
+    splash its capabilities name."""
+    errors = []
+    pkgs = root / PACKAGES
+    base = {"marathon-base-config", "postmarketos-ui-marathon", "marathon-shell"}
+    for aport in ("marathon-base-config", "postmarketos-ui-marathon"):
+        base |= {re.split(r"[<>=~]", d)[0] for d in Apkbuild(pkgs / aport / "APKBUILD").depends}
+
+    def depends(device: dict) -> list[str]:
+        return Apkbuild(pkgs / device["package"] / "APKBUILD").depends if "package" in device else []
+
+    def names(deps: list[str]) -> set[str]:
+        return {re.split(r"[<>=~]", d)[0] for d in deps}
+
+    for where, device in tree.devices.items():
+        at = f"devices/{where}/device.toml"
+        caps = tree.capabilities(device)
+        missing = [k for k in CAPABILITY_KEYS if k not in caps]
+        if missing:
+            errors.append(f"{at}: capabilities {', '.join(missing)} are not declared (here or by socs/{device['soc']}.toml)")
+            continue
+        carrier = device["boot"].get("carrier")
+        if caps["carrier"] != bool(carrier):
+            errors.append(f"{at}: capabilities.carrier = {str(caps['carrier']).lower()} but boot.carrier is {'set' if carrier else 'absent'}")
+        if caps["luks"] and not carrier:
+            errors.append(f"{at}: capabilities.luks needs boot.carrier")
+        if carrier and not (caps["luks"] and caps["boot_counting"]):
+            errors.append(f"{at}: a carrier device takes the encrypted /home and boot counting")
+        if carrier and caps["ota"] not in ("carrier", "q25"):
+            errors.append(f"{at}: a carrier device updates through the carrier's templates, not {caps['ota']!r}")
+        if caps["eink"] != (tree.profile(device).get("display_technology") == "epaper"):
+            errors.append(f"{at}: capabilities.eink must match profile.display_technology = \"epaper\"")
+        if (caps["splash"] == "static-eink") != caps["eink"]:
+            errors.append(f"{at}: an e-paper device takes splash = \"static-eink\", and only it")
+
+        if "package" not in device:
+            for cap, pkg in CAPABILITY_PACKAGE.items():
+                if caps[cap] and cap != "nfc":
+                    errors.append(f"{at}: capabilities.{cap} needs an overlay to depend on {pkg}")
+            continue
+        own = depends(device)
+        under = tree.devices.get(device.get("layers_on", ""), {})
+        have = names(own) | names(depends(under))
+        for pkg in sorted(set(own) & base):
+            errors.append(f"{at}: {device['package']} depends on {pkg}, which the base already brings")
+        for pkg in tree.required_depends(device):
+            if pkg not in have:
+                errors.append(f"{at}: {device['package']} must depend on {pkg} (devices.py overlay {device['id']})")
+        for cls, pkg in CLASS_LAYER.items():
+            if pkg in have and device["class"] != cls:
+                errors.append(f"{at}: class {device['class']!r} must not take {pkg}")
+        for cap, pkg in CAPABILITY_PACKAGE.items():
+            if pkg in have and not caps[cap]:
+                errors.append(f"{at}: the overlay depends on {pkg} but capabilities.{cap} = false")
+        cmdline = pkgs / f"device-{device['id']}" / "kernel-cmdline.conf"
+        if cmdline.exists():
+            args = cmdline.read_text().split()
+            want = (SPLASH_CMDLINE if caps["plymouth"] else []) + (EPAPER_CMDLINE if caps["splash"] == "static-eink" else [])
+            for arg in want:
+                if arg not in args:
+                    errors.append(f"{cmdline.relative_to(root)}: lacks {arg} ({where}'s capabilities)")
+            if caps["splash"] != "static-eink" and EPAPER_CMDLINE[0] in args:
+                errors.append(f"{cmdline.relative_to(root)}: {EPAPER_CMDLINE[0]} on a device whose splash is animated")
+            if tree.profile(device).get("panel_orientation") == "kms" and "kernel" in device:
+                rotations = dt_rotations(pkgs / device["kernel"]["package"])
+                if len(rotations) != 1 or not rotations <= BOOT_FB_ORIENTATION.keys():
+                    errors.append(f"{at}: profile.panel_orientation = \"kms\" but {device['kernel']['package']}'s "
+                                  f"device tree turns its panel by {sorted(rotations)}, not one rotation")
+                else:
+                    arg = f"video=Unknown-1:panel_orientation={BOOT_FB_ORIENTATION[rotations.pop()]}"
+                    if arg not in args:
+                        errors.append(f"{cmdline.relative_to(root)}: lacks {arg}, so the splash is drawn turned")
+    return errors
+
+
+OVERLAY_TEMPLATE = """\
+# {name}: its session, drivers and board policy. The base, its class's layer
+# and its capabilities' packages come first in depends (devices.py overlay
+# {id}); add only the hardware's packages after them.
+pkgname=device-{id}-marathon
+pkgver=1.0.0
+pkgrel=0
+pkgdesc="{name} Marathon session, UI profile and board policy"
+url="https://github.com/patrickjquinn/Marathon-Shell"
+arch="aarch64"
+license="Apache-2.0"
+options="!check"
+depends="{depends}"
+source="device-profile.conf"
+
+package() {{
+\tinstall -Dm644 "$srcdir/device-profile.conf" "$pkgdir/etc/marathon/device-profile.conf"
+}}
+"""
+
+MANIFEST_TEMPLATE = """\
+# {name}: what the device is and has. tools/devices/devices.py renders its
+# device-profile.conf and checks its overlay against it (docs/PORTING.md).
+schema = 1
+vendor = "{vendor}"
+codename = "{codename}"
+id = "{id}"
+name = "{name}"
+soc = "FILL: socs/<soc>.toml stem"
+status = "bring-up"
+class = "phone"
+package = "device-{id}-marathon"
+
+# Every capability, true or false; a false one says why not yet.
+[capabilities]
+carrier = false
+luks = false
+boot_counting = false
+ota = "generic"
+plymouth = true
+splash = "animated"
+eink = false
+deckard = false
+modem = false
+gnss = false
+camera = false
+nfc = false
+keyboard = false
+trackpad = false
+
+[build]
+target = "{id}"
+bootloader = "uki"
+
+[boot]
+method = "uefi"
+partition_table = "gpt"
+
+[display]
+interface = "dsi"
+
+[input]
+touch = "FILL"
+keyboard = "none"
+
+[hardware]
+
+[profile]
+"""
+
+
+def new_port(root: Path, where: str) -> int:
+    """Scaffold devices/<vendor>/<codename>/device.toml and its overlay."""
+    if not re.fullmatch(r"[a-z0-9-]+/[a-z0-9-]+", where):
+        print("devices.py new-port: want <vendor>/<codename>, lower case", file=sys.stderr)
+        return 1
+    vendor, codename = where.split("/")
+    dev_id = f"{vendor}-{codename}"
+    manifest = root / "devices" / where / "device.toml"
+    overlay = root / PACKAGES / f"device-{dev_id}-marathon" / "APKBUILD"
+    for path in (manifest, overlay):
+        if path.exists():
+            print(f"devices.py new-port: {path.relative_to(root)} exists", file=sys.stderr)
+            return 1
+    name = f"{vendor.title()} {codename.title()}"
+    manifest.parent.mkdir(parents=True)
+    manifest.write_text(MANIFEST_TEMPLATE.format(vendor=vendor, codename=codename, id=dev_id, name=name))
+    overlay.parent.mkdir(parents=True)
+    overlay.write_text(OVERLAY_TEMPLATE.format(id=dev_id, name=name, depends=f"device-{dev_id} marathon-phone"))
+    print(f"wrote {manifest.relative_to(root)} and {overlay.relative_to(root)}; fill in the FILL lines, then "
+          f"tools/devices/devices.py check")
+    return 0
+
+
 def _gles(version: str) -> tuple[int, int]:
     major, minor = version.split(".")
     return int(major), int(minor)
@@ -160,6 +417,8 @@ class Checker:
         self.check_unique(tree)
         self.check_packages(tree)
         self.check_shell_keys(tree)
+        if not self.errors:
+            self.errors += check_layers(self.root, tree)
         return self.errors
 
     def check_device(self, tree: Tree, where: str, device: dict) -> None:
@@ -220,7 +479,22 @@ class Checker:
         if apkbuild:
             self.check_overlay(tree, where, device, apkbuild)
         self.check_scale_dpi(at, device, profile)
+        self.check_splash_scale(at, device)
         self.check_pinned_versions(at, device)
+        self.check_layer(at, device)
+
+    def check_layer(self, at: str, device: dict) -> None:
+        if "layer" not in device:
+            return
+        own = [device["kernel"]["package"], device.get("package"), *(f["package"] for f in device.get("firmware", []))]
+        missing = [p for p in own if p and p not in device["layer"]["packages"]]
+        if missing:
+            self.error(at, f"layer.packages must carry the device's own packages: {missing}")
+        for package in device["layer"]["packages"]:
+            if not (self.root / PACKAGES / package).is_dir() and not any(
+                    re.search(rf'^subpackages="[^"]*\b{re.escape(package)}:', a.read_text(), re.M)
+                    for a in (self.root / PACKAGES).glob("*/APKBUILD")):
+                self.error(at, f"layer.packages: {package} is no aport or subpackage in {PACKAGES}")
 
     def check_overlay(self, tree: Tree, where: str, device: dict, apkbuild: Apkbuild) -> None:
         at = f"devices/{where}/device.toml"
@@ -259,6 +533,18 @@ class Checker:
         if float(want) not in found:
             self.error(at, f"display.scale_dpi {want} is set neither by profile.force_dpi nor MARATHON_FORCE_DPI in {source}")
 
+    def check_splash_scale(self, at: str, device: dict) -> None:
+        """marathon.script's 2x rule, upright from 1200 lines, stands in for
+        Plymouth's physical one (after Mutter's), which the script can't see."""
+        display = device["display"]
+        if not {"width", "height", "diagonal_in"} <= display.keys():
+            return
+        width, height, inches = display["width"], display["height"], display["diagonal_in"]
+        dense = math.hypot(width, height) / inches / (110 if inches >= 20 else 135) > 1.625
+        if height >= 1200 and (height > width) != dense:
+            self.error(at, f"the boot splash's 2x rule (upright from 1200 lines) gets this {width}x{height} "
+                           f"{inches}\" panel wrong: it is {'' if dense else 'not '}dense")
+
     def check_pinned_versions(self, at: str, device: dict) -> None:
         entries = [("kernel", device["kernel"])] if "kernel" in device else []
         entries += [(f"firmware {f['package']}", f) for f in device.get("firmware", [])]
@@ -294,12 +580,13 @@ class Checker:
         read = set(re.findall(r'"MARATHON_\w+",\s*"([A-Z0-9_]+)"', (self.root / SHELL_KEYS_SRC).read_text()))
         read |= set(re.findall(r"\^\[\[:space:\]\]\*([A-Z0-9_]+)\[\[:space:\]\]\*=", (self.root / SESSION_SRC).read_text()))
         read |= set(re.findall(r'strip_prefix\("([A-Z0-9_]+)="\)', (self.root / POWER_SRC).read_text()))
+        read |= set(re.findall(r"grep -qx '([A-Z0-9_]+)=1'", (self.root / WIFI_COUNTRY_SRC).read_text()))
         declared = {key.upper() for key in tree.profile_keys} | {"DEVICE_ID"}
         for key in sorted(read - declared):
             self.error("devices/device.schema.json", f"profile has no {key.lower()}, which the shell reads as {key}")
         for key in sorted(declared - read):
             self.error("devices/device.schema.json", f"profile key {key.lower()} is read by neither "
-                                                    f"{SHELL_KEYS_SRC}, {SESSION_SRC} nor {POWER_SRC}")
+                                                    f"{SHELL_KEYS_SRC}, {SESSION_SRC}, {POWER_SRC} nor {WIFI_COUNTRY_SRC}")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -308,12 +595,56 @@ def main(argv: list[str] | None = None) -> int:
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("check")
     sub.add_parser("profile").add_argument("package")
-    sub.add_parser("carrier").add_argument("target")
+    carrier = sub.add_parser("carrier")
+    carrier.add_argument("target")
+    carrier.add_argument("--layers", action="store_true", help="the root is a system image and a device layer")
+    sub.add_parser("caps").add_argument("target")
+    sub.add_parser("ota").add_argument("target")
+    sub.add_parser("overlay").add_argument("id")
+    sub.add_parser("new-port").add_argument("where", help="<vendor>/<codename>")
+    sub.add_parser("layers")
     args = parser.parse_args(argv)
     root = args.root.resolve()
 
+    if args.command == "caps":
+        caps = Tree(root).target_capabilities(args.target)
+        for key in sorted(caps):
+            value = caps[key]
+            print(f"CAP_{key.upper()}={int(value) if isinstance(value, bool) else value}")
+        return 0
+
+    if args.command == "overlay":
+        tree = Tree(root)
+        found = [d for d in tree.devices.values() if d["id"] == args.id]
+        if not found:
+            print(f"devices.py overlay: no manifest has id {args.id!r}", file=sys.stderr)
+            return 1
+        print(OVERLAY_TEMPLATE.format(id=args.id, name=found[0]["name"], depends=" ".join(tree.required_depends(found[0]))))
+        return 0
+
+    if args.command == "new-port":
+        return new_port(root, args.where)
+
+    if args.command == "ota":
+        print(Tree(root).ota_templates(args.target))
+        return 0
+
+    if args.command == "layers":
+        tree = Tree(root)
+        errors = check_layers(root, tree)
+        for message in errors:
+            print(f"error: {message}")
+        if errors:
+            return 1
+        print(f"layers: {len(tree.devices)} devices match their class and capabilities")
+        return 0
+
     if args.command == "carrier":
-        sys.stdout.write(Tree(root).render_carrier(args.target))
+        tree = Tree(root)
+        if args.layers and not any("layer" in d for d in tree.devices.values() if d["build"]["target"] == args.target):
+            print(f"devices.py carrier: no manifest of {args.target} has a [layer]", file=sys.stderr)
+            return 1
+        sys.stdout.write(tree.render_carrier(args.target, args.layers))
         return 0
 
     if args.command == "profile":

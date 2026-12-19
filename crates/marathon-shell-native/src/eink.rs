@@ -7,8 +7,8 @@
 
 use std::fs::{self, File, OpenOptions};
 use std::os::unix::fs::FileExt as _;
-use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
@@ -36,6 +36,13 @@ mod ffi {
         fn pace();
         /// Render thread, after a frame was presented.
         fn frame();
+        /// GUI thread: how long the next frame waits, in ms, for the scene
+        /// to settle after a wake or an unlock.
+        fn held_ms() -> u32;
+        /// Whether the panel has a waveform policy.
+        fn active() -> bool;
+        /// GUI thread: a client redrew `share` (0 to 1) of the screen.
+        fn damage(share: f32);
     }
 }
 
@@ -43,11 +50,16 @@ enum Msg {
     Input(Input),
     Resting(Waveform),
     AutoClear(bool),
+    /// The display is up for the sleep screen, which the policy, with the
+    /// screen off, leaves alone.
+    ClearAsleep,
 }
 
 struct Engine {
     tx: Sender<Msg>,
     pace: Duration,
+    /// Off unless set: every frame, in every waveform, stays this long.
+    hold: Duration,
 }
 
 static ENGINE: OnceLock<Engine> = OnceLock::new();
@@ -55,6 +67,16 @@ static ENGINE: OnceLock<Engine> = OnceLock::new();
 static FAST: AtomicBool = AtomicBool::new(false);
 /// When the last frame began, while pacing.
 static LAST_FRAME: Mutex<Option<Instant>> = Mutex::new(None);
+/// When the last frame was presented.
+static PRESENTED: Mutex<Option<Instant>> = Mutex::new(None);
+/// The panel's thermistor, readable while the display is up.
+static THERMISTOR: OnceLock<PathBuf> = OnceLock::new();
+/// Its last reading in °C; `i32::MIN` before the first.
+static CELSIUS: AtomicI32 = AtomicI32::new(i32::MIN);
+
+fn env_parse<T: std::str::FromStr>(name: &str) -> Option<T> {
+    std::env::var(name).ok().and_then(|v| v.parse().ok())
+}
 
 fn env_ms(name: &str, default: u64) -> Duration {
     Duration::from_millis(
@@ -89,6 +111,7 @@ impl Panel {
             mode: open("refresh_mode")?,
             clear: open("full_refresh")?,
         };
+        THERMISTOR.set(dir.join("temperature")).ok();
         log::warn(
             "eink",
             format_args!("refresh controls at {}", dir.display()),
@@ -135,6 +158,7 @@ fn run(panel: &Panel, rx: &Receiver<Msg>, mut policy: Policy) {
                     policy.set_resting(w);
                 }
                 Msg::AutoClear(on) => policy.set_auto_clear(on),
+                Msg::ClearAsleep => panel.apply(Action::Clear),
             }
         }
     }
@@ -150,6 +174,7 @@ pub(crate) fn start(root: &Path) -> bool {
     // The two numbers a camera on the panel has to settle.
     let tuning = Tuning {
         settle: env_ms("MARATHON_EINK_SETTLE_MS", 350),
+        idle_clear: Duration::from_millis(crate::device::VALUES.eink_idle_clear_ms()),
         ..Tuning::default()
     };
     let (tx, rx) = mpsc::channel();
@@ -165,6 +190,10 @@ pub(crate) fn start(root: &Path) -> bool {
         .set(Engine {
             tx,
             pace: env_ms("MARATHON_EINK_PACE_MS", 50),
+            hold: marathon_eink::frame_period(
+                env_parse("MARATHON_EINK_MIN_FRAME_VBLANKS").unwrap_or(0),
+                env_parse("MARATHON_OUTPUT_HZ").unwrap_or(60.0),
+            ),
         })
         .is_ok()
 }
@@ -189,19 +218,42 @@ pub(crate) fn set_auto_clear(on: bool) {
 
 pub(crate) fn screen(on: bool) {
     input(Input::Screen { on });
+    if on {
+        hold(WAKE_HOLD);
+    }
+    crate::epd::screen(on);
 }
 
-/// Most of the screen changed at once: it counts toward the next clear.
+/// Most of the screen changed at once: cleared once it rests.
 pub(crate) fn replaced() {
     input(Input::Replaced);
+    crate::epd::replaced();
+}
+
+/// The lock screen went away.
+pub(crate) fn unlocked() {
+    input(Input::Unlocked);
+    crate::epd::replaced();
+    hold(UNLOCK_HOLD);
 }
 
 pub(crate) fn refresh() {
     input(Input::Clear);
 }
 
+/// The sleep screen is drawn: clear it onto the panel, which keeps it.
+pub(crate) fn sleep() {
+    input(Input::Sleep);
+}
+
+/// Clears the sleep screen's ghosts while the display is up to update it.
+pub(crate) fn clear_asleep() {
+    send(Msg::ClearAsleep);
+}
+
 fn press(x: f32, y: f32) {
     input(Input::Press { x, y });
+    crate::epd::input();
 }
 
 fn motion(x: f32, y: f32) {
@@ -218,22 +270,76 @@ fn scroll() {
 
 fn key() {
     input(Input::Key);
+    crate::epd::input();
+}
+
+fn active() -> bool {
+    ENGINE.get().is_some()
+}
+
+fn damage(share: f32) {
+    input(Input::Damage { share });
 }
 
 fn frame() {
+    *PRESENTED.lock().unwrap_or_else(PoisonError::into_inner) = Some(Instant::now());
     input(Input::Frame);
+}
+
+// The panel draws a wake or an unlock once it has settled, not each step
+// on the way (measured on the MP01: 4 frames over 0.3 s, 8 over 0.55 s).
+const WAKE_HOLD: Duration = Duration::from_millis(450);
+const UNLOCK_HOLD: Duration = Duration::from_millis(700);
+
+static HOLD: Mutex<Option<Instant>> = Mutex::new(None);
+
+fn hold(span: Duration) {
+    if ENGINE.get().is_some() {
+        let until = Instant::now() + span;
+        let mut held = HOLD.lock().unwrap_or_else(PoisonError::into_inner);
+        *held = (*held).max(Some(until));
+    }
+}
+
+fn held_ms() -> u32 {
+    let held = *HOLD.lock().unwrap_or_else(PoisonError::into_inner);
+    held.map_or(0, |until| {
+        u32::try_from(until.saturating_duration_since(Instant::now()).as_millis())
+            .unwrap_or(u32::MAX)
+    })
+}
+
+/// The panel's temperature: read while the display is up, else the last
+/// reading.
+pub(crate) fn temperature() -> Option<i32> {
+    let read = THERMISTOR
+        .get()
+        .and_then(|path| fs::read_to_string(path).ok())
+        .and_then(|text| text.trim().parse().ok());
+    if let Some(celsius) = read {
+        CELSIUS.store(celsius, Ordering::Relaxed);
+    }
+    Some(CELSIUS.load(Ordering::Relaxed)).filter(|c| *c != i32::MIN)
+}
+
+pub(crate) fn presented() -> Option<Instant> {
+    *PRESENTED.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 fn pace() {
     let Some(engine) = ENGINE.get() else { return };
-    if engine.pace.is_zero() {
-        return;
-    }
-    let mut last = LAST_FRAME.lock().unwrap_or_else(PoisonError::into_inner);
-    if FAST.load(Ordering::Relaxed) {
-        if let Some(prev) = *last {
-            std::thread::sleep(marathon_eink::pace(prev.elapsed(), engine.pace));
+    let period = if engine.hold.is_zero() {
+        if FAST.load(Ordering::Relaxed) {
+            engine.pace
+        } else {
+            Duration::ZERO
         }
+    } else {
+        engine.hold
+    };
+    let mut last = LAST_FRAME.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(prev) = *last {
+        std::thread::sleep(marathon_eink::pace(prev.elapsed(), period));
     }
     *last = Some(Instant::now());
 }

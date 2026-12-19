@@ -7,10 +7,15 @@
 #                                     partition: the root on its carrier
 #                                     beside an ESP made from its /boot
 #                                     (scripts/carrier/carrier-userdata-image.sh)
+#   boot-uboot-mp01.img               U-Boot's boot image for boot_b
+#                                     (scripts/mp01/build-mp01-uboot.sh)
 #   mp01-duranium-<date>-<rev>.SHA256SUMS
-# scripts/flash/flash-minimal-mp01.sh flashes the userdata image with the
-# U-Boot boot image for boot_b, which is built outside this tree
-# (devices/minimal/mp01/FLASHING.md).
+#   with MARATHON_LAYERS=1, also layers/:
+#                                     the system image, the MP01's device
+#                                     layer and a userdata image booting them
+#                                     (scripts/layers/split-carrier-image.sh)
+# scripts/flash/flash-minimal-mp01.sh flashes the userdata image and the
+# boot image (devices/minimal/mp01/FLASHING.md).
 #
 # Needs the kernel aport device-minimal-mp01 names (linux-minimal-mp01).
 # Arguments go to scripts/build-image.sh.
@@ -20,8 +25,8 @@
 #                        share, copied into the q25-connsys-firmware aport
 #                        when it is missing there
 #   MARATHON_BUILD_DIR   as for scripts/build-image.sh
-#   PODMAN               for the userdata image where the host has
-#                        e2fsprogs 1.47.3 (default podman)
+#   PODMAN               for the U-Boot build, and the userdata image where
+#                        the host has e2fsprogs 1.47.3 (default podman)
 set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO="$(dirname "$SCRIPT_DIR")"
@@ -32,6 +37,8 @@ FW_APORT="$REPO/packaging/packages/q25-connsys-firmware"
 for f in $(set +u; . "$FW_APORT/APKBUILD"; echo "${source:-}"); do
     [ -f "$FW_APORT/$f" ] || install -m644 "${Q25_CONNSYS_FIRMWARE_DIR:?set Q25_CONNSYS_FIRMWARE_DIR to the stock CONNSYS firmware}/$f" "$FW_APORT/$f"
 done
+
+bash "$SCRIPT_DIR/mp01/build-mp01-uboot.sh" "$DEST/u-boot"
 
 bash "$SCRIPT_DIR/build-image.sh" minimal-mp01 "$@"
 
@@ -49,6 +56,10 @@ e2fsck -fn "$DEST/$NAME.ext4"
 bash "$SCRIPT_DIR/carrier/carrier-userdata-image.sh" "$DEST/$NAME.ext4" "$DEST/$NAME.userdata.img"
 zstd -T0 -10 -f "$DEST/$NAME.ext4" -o "$DEST/$NAME.ext4.zst"
 zstd -T0 -10 -f "$DEST/$NAME.userdata.img" -o "$DEST/$NAME.userdata.img.zst"
-(cd "$DEST" && sha256sum "$NAME.ext4" "$NAME.ext4.zst" "$NAME.userdata.img" "$NAME.userdata.img.zst" > "$NAME.SHA256SUMS")
+cp "$DEST/u-boot/boot-uboot-mp01.img" "$DEST/"
+(cd "$DEST" && sha256sum "$NAME.ext4" "$NAME.ext4.zst" "$NAME.userdata.img" "$NAME.userdata.img.zst" \
+    boot-uboot-mp01.img > "$NAME.SHA256SUMS")
+[ "${MARATHON_LAYERS:-0}" = 0 ] || bash "$SCRIPT_DIR/layers/split-carrier-image.sh" "$DEST/$NAME.ext4" \
+    "$REPO/devices/minimal/mp01/device.toml" "$VERSION" "$DEST" "$NAME"
 echo "==> $DEST/$NAME.userdata.img"
 cat "$DEST/$NAME.SHA256SUMS"

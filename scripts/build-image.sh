@@ -90,11 +90,15 @@ export MARATHON_TARGET_DEVICE="$DEVICE"
 #                   MARATHON_ONLY_PACKAGES="<label>..." builds only those
 #                   (the labels stage 3 prints), so CI can build packages
 #                   on separate runners.
+#   --plan          print how stage 3 would build each apk, one "plan
+#                   <label> <builder> <env>" line each, and build nothing;
+#                   CI keys its package store on it (scripts/ci/packages.py).
 BOOT=0
 BOOT_ONLY=0
 VERIFY=0
 BUMP=0
 PACKAGES_ONLY=0
+PLAN=0
 for a in "$@"; do
     case "$a" in
         --boot)       BOOT=1 ;;
@@ -102,6 +106,7 @@ for a in "$@"; do
         --boot-only)  BOOT_ONLY=1; BOOT=1 ;;
         --bump)       BUMP=1 ;;
         --packages-only) PACKAGES_ONLY=1 ;;
+        --plan)       PLAN=1; PACKAGES_ONLY=1 ;;
         -h|--help)
             sed -n '2,/^set -euo pipefail/p' "$0" | sed 's/^# \{0,1\}//'
             exit 0
@@ -110,37 +115,35 @@ for a in "$@"; do
     esac
 done
 
-if [ "$BOOT_ONLY" = 0 ]; then
-    echo "==> stage 0: power regressions"
-    python3 "$SCRIPT_DIR/ci/check-power-regressions.py"
-fi
-
-echo "==> stage 1: host prerequisites"
-# The QEMU-only tools (qemu-system-aarch64, sshpass, aarch64 EFI
-# firmware) gate the QEMU boot/verify harness. --packages-only and
-# real-device bakes never boot an emulator — the image is flashed from
-# files — so they check only the build tools. (Device wrappers add
-# their own checks for tools they uniquely need, e.g. the meizu20 ESP
-# assembly's mtools.)
-if [ "$PACKAGES_ONLY" -eq 1 ] || [ "$DEVICE" != "qemu-aarch64" ]; then
-    bash "$LIB/check-host.sh" packages
+if [ "$PLAN" = 1 ]; then
+    MARATHON_IMAGE_DIR="$MARATHON_SHELL_SRC/packaging"
 else
-    bash "$LIB/check-host.sh" qemu
-fi
-bash "$LIB/check-build-storage.sh" "${MARATHON_BUILD_DIR:-$HOME/.cache/marathon-build}" \
-    "${XDG_CACHE_HOME:-$HOME/.cache}/mkosi" ${MARATHON_APK_WORK_DIR:+"$MARATHON_APK_WORK_DIR"}
+    if [ "$BOOT_ONLY" = 0 ]; then
+        echo "==> stage 0: power regressions"
+        python3 "$SCRIPT_DIR/ci/check-power-regressions.py"
+    fi
 
+    echo "==> stage 1: host prerequisites"
+    # Only QEMU's boot/verify harness needs its emulator and firmware tools.
+    if [ "$PACKAGES_ONLY" -eq 1 ] || [ "$DEVICE" != "qemu-aarch64" ]; then
+        bash "$LIB/check-host.sh" packages
+    else
+        bash "$LIB/check-host.sh" qemu
+    fi
+    bash "$LIB/check-build-storage.sh" "${MARATHON_BUILD_DIR:-$HOME/.cache/marathon-build}" \
+        "${XDG_CACHE_HOME:-$HOME/.cache}/mkosi" ${MARATHON_APK_WORK_DIR:+"$MARATHON_APK_WORK_DIR"}
 
-echo "==> stage 2: dependency trees"
-# shellcheck source=qemu/lib/setup-trees.sh
-. "$LIB/setup-trees.sh"
+    echo "==> stage 2: dependency trees"
+    # shellcheck source=qemu/lib/setup-trees.sh
+    . "$LIB/setup-trees.sh"
 
-# --boot-only short-circuits the build chain — straight to the
-# launcher. Useful after a regular build to pop the QEMU window
-# again without re-running mkosi.
-if [ "$BOOT_ONLY" -eq 1 ]; then
-    echo "==> --boot-only: skipping build, baking, and verify"
-    exec bash "$LIB/boot-image.sh"
+    # --boot-only short-circuits the build chain — straight to the
+    # launcher. Useful after a regular build to pop the QEMU window
+    # again without re-running mkosi.
+    if [ "$BOOT_ONLY" -eq 1 ]; then
+        echo "==> --boot-only: skipping build, baking, and verify"
+        exec bash "$LIB/boot-image.sh"
+    fi
 fi
 
 # Helper — only build an apk if no matching file already exists in
@@ -160,6 +163,11 @@ build_if_missing() {
     local label="$1" glob="$2" script="$3" aport_apkbuild="${4:-}"
     if [ -n "${MARATHON_ONLY_PACKAGES:-}" ]; then
         case " $MARATHON_ONLY_PACKAGES " in *" $label "*) ;; *) return 0 ;; esac
+    fi
+    if [ "$PLAN" = 1 ]; then
+        echo "plan $label ${script#"$MARATHON_SHELL_SRC/"} APORT=${APORT:-} NO_DEPS=${NO_DEPS:-}" \
+            "PILOT_PKGS=${PILOT_PKGS:-} DECKARD_SRC=${DECKARD_SRC:-}"
+        return 0
     fi
     if [ "${FORCE_REBUILD:-0}" = "1" ]; then
         rm -f "$MKOSI_PKG_DIR"/$glob 2>/dev/null || true
@@ -203,7 +211,7 @@ build_if_missing() {
 
 # The fork builders below trust postmarketOS's key from pmaports, which
 # build-image.py would otherwise clone only at stage 4.
-if [ ! -d "$DURANIUM_DIR/pmaports" ]; then
+if [ "$PLAN" = 0 ] && [ ! -d "$DURANIUM_DIR/pmaports" ]; then
     (cd "$DURANIUM_DIR/scripts" && python3 -c 'from pmaports import prepare_pmaports; prepare_pmaports("edge")')
 fi
 
@@ -241,13 +249,21 @@ build_if_missing "marathon-shipwright-apps"  'marathon-shipwright-apps-*.apk' "$
 # local Marathon-Deckard instead.
 DECKARD_SRC="${DECKARD_SRC-}" \
 build_if_missing "deckard"                   'deckard-[0-9]*.apk'             "$LIB/build-deckard-apk.sh"                   "$APORTS_DIR/deckard/APKBUILD"
-# Android's images, for the HackberryPi overlay on the Pi 5 and for the Q25
-# (mkosi-configure.py), for the Jolla Phone (its overlay's depends), and for
-# the Meizu 20 (pipeline patch 0066).
-if [ "$DEVICE" = raspberry-pi5 ] || [ "$DEVICE" = zinwa-q25 ] || [ "$DEVICE" = jolla-jp2601 ] || [ "$DEVICE" = meizu-meizu20 ]; then
-APORT=deckard-images NO_DEPS=1 \
-build_if_missing "deckard-images"            'deckard-images-*.apk'           "$LIB/build-aport-apk.sh"                     "$APORTS_DIR/deckard-images/APKBUILD"
-fi
+# The device's class and capabilities (its manifest, devices.py caps) pick
+# the layers it takes (docs/PORTING.md): marathon-phone for a phone,
+# marathon-android and Android's images for Deckard, marathon-carrier for
+# the encrypted /home. An enclosure's capabilities count for its board's
+# target (the HackberryPi's for the Pi 5's).
+CAPS="$(python3 "$MARATHON_SHELL_SRC/tools/devices/devices.py" caps "$DEVICE" 2>/dev/null || true)"
+cap() { printf '%s\n' "$CAPS" | grep -qx "CAP_$1"; }
+LAYERS=""
+cap CLASS=phone && LAYERS="$LAYERS marathon-phone"
+cap DECKARD=1 && LAYERS="$LAYERS marathon-android deckard-images"
+cap LUKS=1 && LAYERS="$LAYERS marathon-carrier"
+for layer in $LAYERS; do
+    APORT=$layer NO_DEPS=1 build_if_missing "$layer" "$layer-[0-9]*.apk" \
+        "$LIB/build-aport-apk.sh" "$APORTS_DIR/$layer/APKBUILD"
+done
 # Zinwa Q25: its device package and every q25-*, *-q25 and mt6789-* aport,
 # the kernel (linux-zinwa-q25) among them, which depend on each other; the
 # modem's ModemManager depends only on Alpine packages, which abuild needs
@@ -287,13 +303,13 @@ if [ "$DEVICE" = minimal-mp01 ]; then
     APORT=mesa build_if_missing "mesa" 'mesa-[0-9]*.apk' \
         "$LIB/build-aport-apk.sh" "$APORTS_DIR/mesa/APKBUILD"
 fi
-# Jolla Phone: the SoC kernel device-jolla-jp2601 names, that package, the
-# carrier runtime its overlay depends on, and the radios: CONNSYS services
-# and firmware, the modem stack and its ModemManager.
+# Jolla Phone: the SoC kernel device-jolla-jp2601 names, that package, and
+# the radios: CONNSYS services and firmware, the modem stack and its
+# ModemManager.
 if [ "$DEVICE" = jolla-jp2601 ]; then
     # shellcheck source=/dev/null disable=SC2154 # _kernel comes from the APKBUILD
     kernel=$(set +u; . "$APORTS_DIR/device-jolla-jp2601/APKBUILD"; echo "$_kernel")
-    for aport in "$APORTS_DIR/$kernel" "$APORTS_DIR"/device-jolla-jp2601 "$APORTS_DIR"/marathon-carrier \
+    for aport in "$APORTS_DIR/$kernel" "$APORTS_DIR"/device-jolla-jp2601 \
         "$APORTS_DIR"/mt6858-platform "$APORTS_DIR"/jp2601-connsys-firmware "$APORTS_DIR"/jp2601-modem; do
         name="$(basename "$aport")"
         APORT="$name" NO_DEPS=1 build_if_missing "$name" "$name-[0-9]*.apk" \
@@ -334,6 +350,9 @@ APORT=libcamera build_if_missing "libcamera" 'libcamera-[0-9]*.apk' \
 # every location start.
 APORT=geoclue build_if_missing "geoclue" 'geoclue-[0-9]*.apk' \
     "$LIB/build-aport-apk.sh" "$APORTS_DIR/geoclue/APKBUILD"
+# mmsd-tng that makes one MMS of one MMS notification.
+APORT=mmsd-tng build_if_missing "mmsd-tng" 'mmsd-tng-[0-9]*.apk' \
+    "$LIB/build-aport-apk.sh" "$APORTS_DIR/mmsd-tng/APKBUILD"
 # Qt without the shell's crash when a touchscreen goes as soon as it comes.
 APORT=qt6-qtbase build_if_missing "qt6-qtbase" 'qt6-qtbase-[0-9]*.apk' \
     "$LIB/build-aport-apk.sh" "$APORTS_DIR/qt6-qtbase/APKBUILD"
@@ -381,8 +400,18 @@ fi
 # whose root is a file on a userdata carrier (the Q25's, the Jolla Phone's)
 # with room for the next one.
 export MARATHON_IMAGE_LAYOUT="${MARATHON_IMAGE_LAYOUT:-single}"
-CARRIER="$(python3 "$MARATHON_SHELL_SRC/tools/devices/devices.py" carrier "$MARATHON_TARGET_DEVICE")"
+# MARATHON_LAYERS=1: the root is split afterwards into the system image and
+# this device's layer (docs/design/SYSTEM_DEVICE_SPLIT.md), which carries
+# the transfers for both.
+MARATHON_LAYERS="${MARATHON_LAYERS:-0}"
+if [ "$MARATHON_LAYERS" = 1 ]; then
+    CARRIER="$(python3 "$MARATHON_SHELL_SRC/tools/devices/devices.py" carrier --layers "$MARATHON_TARGET_DEVICE")"
+    [ -n "$CARRIER" ] || { echo "error: MARATHON_LAYERS=1 needs a carrier device" >&2; exit 1; }
+else
+    CARRIER="$(python3 "$MARATHON_SHELL_SRC/tools/devices/devices.py" carrier "$MARATHON_TARGET_DEVICE")"
+fi
 CARRIER_NAME="$(printf '%s\n' "$CARRIER" | sed -n 's/^CARRIER_NAME=//p')"
+CARRIER_LAYER="$(printf '%s\n' "$CARRIER" | sed -n 's/^CARRIER_LAYER=//p')"
 OTA=0
 if [ "$MARATHON_IMAGE_LAYOUT" = "ab" ] || [ -n "$CARRIER" ]; then
     OTA=1
@@ -391,6 +420,7 @@ export MARATHON_DEV_SSH_KEY="${MARATHON_DEV_SSH_KEY:-}"
 [ -z "$MARATHON_DEV_SSH_KEY" ] ||
     echo "==> developer image: SSH as root and user with $MARATHON_DEV_SSH_KEY; not for other people" >&2
 OTA_TRANSFERS="$DURANIUM_DIR/mkosi.extra/usr/lib/sysupdate.d"
+OTA_DEVICE_TRANSFERS="$DURANIUM_DIR/mkosi.extra/usr/lib/sysupdate.device.d"
 OTA_KEYRING="$DURANIUM_DIR/mkosi.extra/usr/lib/systemd/import-pubring.pgp"
 # Raspberry Pi A/B (mkosi.repart.ab-pi): autoboot.txt for partition 1, the
 # initramfs hooks that mount the shared data partition, a watchdog, no
@@ -398,14 +428,11 @@ OTA_KEYRING="$DURANIUM_DIR/mkosi.extra/usr/lib/systemd/import-pubring.pgp"
 # "Erase all content" (docs/FACTORY_RESET.md).
 FACTORY_RESET_UNITS="usr/lib/systemd/system/marathon-factory-reset.socket usr/lib/systemd/system/marathon-factory-reset@.service usr/lib/systemd/system/sockets.target.wants/marathon-factory-reset.socket"
 PI_AB_EXTRA="usr/share/marathon/ab usr/share/mkinitfs usr/lib/systemd/system.conf.d usr/lib/systemd/system/systemd-repart.service.d usr/libexec/marathon-factory-reset usr/libexec/marathon-wipe-data $FACTORY_RESET_UNITS"
-rm -rf "$OTA_TRANSFERS" "$OTA_KEYRING"
+rm -rf "$OTA_TRANSFERS" "$OTA_DEVICE_TRANSFERS" "$OTA_KEYRING"
 for d in $PI_AB_EXTRA; do rm -rf "${DURANIUM_DIR:?}/mkosi.extra/$d"; done
-OTA_TEMPLATES="$MARATHON_IMAGE_SRC/ota/sysupdate.d"
-case "$MARATHON_TARGET_DEVICE" in
-    raspberry-pi*) OTA_TEMPLATES="$MARATHON_IMAGE_SRC/ota/pi/sysupdate.d" ;;
-    zinwa-q25) OTA_TEMPLATES="$MARATHON_IMAGE_SRC/ota/q25/sysupdate.d" ;;
-    *) [ -z "$CARRIER" ] || OTA_TEMPLATES="$MARATHON_IMAGE_SRC/ota/carrier/sysupdate.d" ;;
-esac
+# The device's manifest names its update templates (devices.py ota).
+OTA_TEMPLATES="$MARATHON_IMAGE_SRC/ota/$(python3 "$MARATHON_SHELL_SRC/tools/devices/devices.py" ota "$MARATHON_TARGET_DEVICE")"
+[ "$MARATHON_LAYERS" = 0 ] || OTA_TEMPLATES="$MARATHON_IMAGE_SRC/ota/layers/sysupdate.d"
 if [ "$OTA" = 1 ]; then
     OTA_URL="${MARATHON_OTA_URL:-https://github.com/patrickjquinn/marathon-updates/releases/download/${MARATHON_OTA_CHANNEL:-stable}}"
     OTA_PUBKEY="${MARATHON_OTA_PUBKEY:-$MARATHON_IMAGE_SRC/ota/marathon-ota.asc}"
@@ -415,8 +442,13 @@ if [ "$OTA" = 1 ]; then
         exit 1
     fi
     mkdir -p "$OTA_TRANSFERS" "$(dirname "$OTA_KEYRING")"
-    for t in "$OTA_TEMPLATES"/*.transfer.in; do
-        sed -e "s|@MARATHON_OTA_URL@|${OTA_URL%/}|g" -e "s|@CARRIER_NAME@|$CARRIER_NAME|g" "$t" > "$OTA_TRANSFERS/$(basename "$t" .in)"
+    for t in "$OTA_TEMPLATES"/*.transfer.in "${OTA_TEMPLATES%.d}.device.d"/*.transfer.in; do
+        [ -e "$t" ] || continue
+        out="$OTA_TRANSFERS"
+        case "$t" in */sysupdate.device.d/*) out="$OTA_DEVICE_TRANSFERS"; mkdir -p "$out" ;; esac
+        # @LAYER_VERSION@ stays for marathon-layer split, which knows it.
+        sed -e "s|@MARATHON_OTA_URL@|${OTA_URL%/}|g" -e "s|@CARRIER_NAME@|$CARRIER_NAME|g" \
+            -e "s|@CARRIER_LAYER@|$CARRIER_LAYER|g" "$t" > "$out/$(basename "$t" .in)"
     done
     gpg --dearmor < "$OTA_PUBKEY" > "$OTA_KEYRING"
     case "$MARATHON_TARGET_DEVICE" in
@@ -448,7 +480,8 @@ fi
 EXTRA="$DURANIUM_DIR/mkosi.extra"
 CARRIER_CONF="$EXTRA/usr/share/marathon/carrier.conf"
 rm -f "$CARRIER_CONF" "$EXTRA/usr/share/mkinitfs/hooks-cleanup/50-marathon-carrier.sh" \
-    "$EXTRA/usr/share/mkinitfs/files/50-marathon-carrier.files"
+    "$EXTRA/usr/share/mkinitfs/files/50-marathon-carrier.files" \
+    "$EXTRA/usr/share/mkinitfs/modules/50-marathon-carrier.modules"
 if [ -n "$CARRIER" ]; then
     if [ "$MARATHON_IMAGE_LAYOUT" != single ]; then
         echo "error: $MARATHON_TARGET_DEVICE boots its root from a userdata carrier, not MARATHON_IMAGE_LAYOUT=$MARATHON_IMAGE_LAYOUT" >&2
@@ -460,6 +493,8 @@ if [ -n "$CARRIER" ]; then
         "$MARATHON_IMAGE_SRC/carrier/mkinitfs/hooks-cleanup/50-marathon-carrier.sh"
     install -Dm644 -t "$EXTRA/usr/share/mkinitfs/files" \
         "$MARATHON_IMAGE_SRC/carrier/mkinitfs/files/50-marathon-carrier.files"
+    install -Dm644 -t "$EXTRA/usr/share/mkinitfs/modules" \
+        "$MARATHON_IMAGE_SRC/carrier/mkinitfs/modules/50-marathon-carrier.modules"
     echo "==> userdata carrier: $(sed -n 's/^CARRIER_NAME=//p' "$CARRIER_CONF").rootfs_file="
 fi
 
@@ -640,12 +675,12 @@ DROPIN
                             "$PLYMOUTH_FIX_DIR/usr/share/plymouth/themes/marathon/"
                         install -m 644 "$PLYMOUTH_THEME_DIR/marathon.script" \
                             "$PLYMOUTH_FIX_DIR/usr/share/plymouth/themes/marathon/"
-                        install -m 644 "$PLYMOUTH_THEME_DIR/marathon-logo.png" \
-                            "$PLYMOUTH_FIX_DIR/usr/share/plymouth/themes/marathon/"
-                        install -m 644 "$PLYMOUTH_THEME_DIR/progress-track.png" \
-                            "$PLYMOUTH_FIX_DIR/usr/share/plymouth/themes/marathon/"
-                        install -m 644 "$PLYMOUTH_THEME_DIR/progress-fill.png" \
-                            "$PLYMOUTH_FIX_DIR/usr/share/plymouth/themes/marathon/"
+                        for _ply in marathon-logo.png marathon-logo@2x.png marathon-wordmark.png \
+                            marathon-wordmark@2x.png progress-track.png progress-fill.png \
+                            pin-dot.png pin-dot@2x.png; do
+                            install -m 644 "$PLYMOUTH_THEME_DIR/$_ply" \
+                                "$PLYMOUTH_FIX_DIR/usr/share/plymouth/themes/marathon/"
+                        done
                         cat > "$PLYMOUTH_FIX_DIR/usr/share/plymouth/plymouthd.defaults" <<'PLYDEF'
 [Daemon]
 Theme=marathon

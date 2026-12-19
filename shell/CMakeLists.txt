@@ -19,6 +19,8 @@ set(SOURCES
     src/services/wakeonkeyfilter.cpp
     src/services/waketouchfilter.h
     src/services/waketouchfilter.cpp
+    src/services/sceneturn.h
+    src/services/sceneturn.cpp
     src/services/inputcontext.h
     src/services/inputcontext.cpp
     src/services/homeunlock.h
@@ -47,11 +49,14 @@ if(TARGET Qt6::WaylandCompositor)
         src/wayland/sharedclipboard.h
         src/wayland/sharedclipboard.cpp
         src/wayland/keyboardmodifiers.h
+        src/wayland/keyremap.h
         src/wayland/keyboardmodifiers.cpp
         src/wayland/symcontrol.h
         src/wayland/symcontrol.cpp
         src/wayland/fifov1.h
         src/wayland/fifov1.cpp
+        src/wayland/framewatchdog.h
+        src/wayland/framewatchdog.cpp
         src/wayland/committimingv1.h
         src/wayland/committimingv1.cpp
         src/wayland/linuxdmabufv1.h
@@ -62,6 +67,7 @@ if(TARGET Qt6::WaylandCompositor)
         src/wayland/nativeclientscale.cpp
         src/wayland/popupplacement.h
         src/wayland/idleinhibit.h
+        src/wayland/eventtimetouch.h
         src/wayland/nativesurfaceitem.h
         src/wayland/nativesurfaceitem.cpp
         src/wayland/xdgactivationv1.h
@@ -230,9 +236,10 @@ set(QML_FILES
     qml/ui/MPressHighlight.qml
     qml/ui/MHaptics.qml
     qml/ui/MHubRow.qml
-    qml/ui/MMarathonMark.qml
-    qml/ui/MNowBar.qml
+    qml/ui/MMediaGlyph.qml
     qml/ui/MPhoneNumber.qml
+    qml/ui/MQSCard.qml
+    qml/ui/MQSNowPlaying.qml
     qml/ui/MQSSlider.qml
     qml/ui/MQSTile.qml
     qml/ui/MRipple.qml
@@ -240,6 +247,7 @@ set(QML_FILES
     qml/ui/MTopHairline.qml
     qml/ui/NotificationActions.qml
     qml/ui/NotificationIcon.qml
+    qml/ui/NotificationPreview.qml
     qml/ui/PhosphorGlyphs.js
     qml/core/Agenda.js
     qml/core/BatteryWarning.js
@@ -248,6 +256,8 @@ set(QML_FILES
     qml/core/Scales.js
     qml/core/PinKeys.js
     qml/core/LauncherGrid.js
+    qml/core/OverviewGrid.js
+    qml/core/KeyBanks.js
 )
 
 set(JSON_FILES
@@ -320,7 +330,8 @@ foreach(singleton_file ${SINGLETON_FILES})
 endforeach()
 # Imported by path; a qmldir entry makes the module ambiguous.
 set_source_files_properties(qml/ui/PhosphorGlyphs.js qml/core/Agenda.js qml/core/LauncherGrid.js
-    qml/core/BatteryWarning.js qml/core/Weather.js qml/core/Clock.js qml/core/Scales.js qml/core/PinKeys.js PROPERTIES
+    qml/core/BatteryWarning.js qml/core/Weather.js qml/core/Clock.js qml/core/Scales.js qml/core/PinKeys.js qml/core/OverviewGrid.js
+    qml/core/KeyBanks.js PROPERTIES
     QT_QML_SKIP_QMLDIR_ENTRY TRUE
 )
 
@@ -492,7 +503,8 @@ find_package(Qt6 REQUIRED COMPONENTS Gui)
 
 # GuiPrivate is Qt-internal; only link it when enabled and available.
 if(TARGET Qt6::GuiPrivate)
-    target_sources(marathon-shell PRIVATE src/services/trackpadinput.h src/services/trackpadinput.cpp)
+    target_sources(marathon-shell PRIVATE src/services/trackpadinput.h src/services/trackpadinput.cpp
+        src/services/trackpadgesture.h src/services/trackpadgesture.cpp)
     target_link_libraries(marathon-shell PRIVATE Qt6::GuiPrivate)
     target_compile_definitions(marathon-shell PRIVATE MARATHON_HAVE_QT_GUI_PRIVATE=1)
 else()
@@ -500,7 +512,8 @@ else()
 endif()
 
 if(TARGET Qt6::InputSupportPrivate AND TARGET Qt6::GuiPrivate)
-    target_sources(marathon-shell PRIVATE src/services/touchdevices.h src/services/touchdevices.cpp)
+    target_sources(marathon-shell PRIVATE src/services/touchdevices.h src/services/touchdevices.cpp
+        src/services/touchretire.h src/services/touchretire.cpp)
     target_link_libraries(marathon-shell PRIVATE Qt6::InputSupportPrivate)
     target_compile_definitions(marathon-shell PRIVATE MARATHON_HAVE_INPUT_SUPPORT)
     message(STATUS "Qt6::InputSupportPrivate found - touch readers de-duplicated by device node")

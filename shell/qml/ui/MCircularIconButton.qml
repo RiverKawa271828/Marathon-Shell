@@ -21,26 +21,44 @@ Item {
     property string a11yName: text.length > 0 ? text : iconName
     // Pressed from a hardware key.
     property bool held: false
-    property bool down: mouseArea.pressed || held
+    // Off where the press itself is the answer: a look of its own would be
+    // one more e-paper update.
+    property bool pressFeedback: true
+    // activated() fires at touch-down instead of on release.
+    property bool takesPress: false
+    // Keeps its press when a drag on whatever holds it starts (a shade).
+    property alias preventStealing: mouseArea.preventStealing
+    property bool down: (pressFeedback && mouseArea.pressed) || held
     readonly property real scaleFactor: Constants.scaleFactor || 1
     readonly property real diameter: Math.round(buttonSize * scaleFactor)
+    property real glyphSize: Math.min(Math.round(iconSize * scaleFactor), Math.floor(Math.min(width, height) * 0.45))
     // How far the touch area reaches past the circle; at least to the 7 mm minimum.
     property real hitMargin: Math.max(0, (Constants.touchTargetMinimum - diameter) / 2)
     readonly property bool hasText: text !== ""
 
     signal clicked
+    signal pressed
+    // The button's action: a click, a touch-down with takesPress, or an assistive press.
+    signal activated
 
     Accessible.role: Accessible.Button
     Accessible.name: a11yName
     Accessible.onPressAction: {
-        if (!disabled)
+        if (!disabled) {
             clicked();
+            activated();
+        }
     }
     implicitWidth: diameter
     implicitHeight: diameter
     opacity: disabled ? Silica.Theme.opacityLow : 1
 
+    // Drawn on the disc, pressed with it.
+    default property alias discData: disc.data
+
     Rectangle {
+        id: disc
+
         anchors.centerIn: parent
         width: Math.min(root.width, root.height)
         height: width
@@ -61,7 +79,7 @@ Item {
             visible: !root.hasText
             anchors.centerIn: parent
             name: root.iconName
-            size: Math.min(Math.round(root.iconSize * root.scaleFactor), Math.floor(parent.width * 0.45))
+            size: root.glyphSize
             color: root.iconColor
         }
 
@@ -95,7 +113,16 @@ Item {
         anchors.fill: parent
         anchors.margins: -root.hitMargin
         enabled: !root.disabled
-        onPressed: MHaptics.lightImpact()
-        onClicked: root.clicked()
+        onPressed: {
+            MHaptics.lightImpact();
+            root.pressed();
+            if (root.takesPress)
+                root.activated();
+        }
+        onClicked: {
+            root.clicked();
+            if (!root.takesPress)
+                root.activated();
+        }
     }
 }

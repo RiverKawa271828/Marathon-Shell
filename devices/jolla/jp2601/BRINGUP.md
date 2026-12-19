@@ -124,10 +124,16 @@ profile, splash, USB networking, Deckard's settings).
 | Root growth, direct I/O, read-only ESP | yes | `marathon-carrier` |
 | Deckard (Android) | yes, unverified | `deckard` and `deckard-images`, Rust binder (mainline's), legacy iptables; Android renders without the GPU |
 | Vulkan | yes, unverified in the image | PanVK (`mesa-vulkan-panfrost`); an offscreen render test passes on the phone from the bring-up initramfs |
-| Slot kept (LK's A/B tries) | yes | `jp2601-mark-boot-successful`, the MP01's, marks slot B successful in misc a minute into the session; without it LK falls back to slot A after seven boots |
+| Slot kept (LK's A/B tries) | yes | `marathon-carrier-slot-success` (marathon-carrier) marks slot B successful in misc once `marathon-carrier-boot-check` has seen the shell on the panel; without it LK falls back to slot A after seven boots |
 | U-Boot update from the root | yes, unverified | `devices/jolla/jp2601/u-boot` built by `scripts/jolla/build-jp2601-uboot.sh` into the root; `jp2601-uboot-update` rewrites `boot_b`'s boot image (kernel only; the rescue FIT and alive marker stay) once a boot is blessed, keeping the old head in `/var/lib/marathon/boot_b-head.prev` |
 | Q25 hardware services (modem, Wi-Fi, BT, GNSS, audio, camera, NFC, haptics, charger, zram after boot) | no | no drivers on this SoC yet; zram comes from `marathon-base-config` |
-| Firewall, hardening sysctl, logind policy | no | Q25-only files in `device-zinwa-q25-marathon`; they belong in the shared `marathon-phone-base` (WP1) |
+| Firewall, hardening sysctl, logind policy | yes, unverified | `marathon-base-config`, every device's base (docs/PORTING.md) |
+
+This table is the first image. Later releases (26121101, 26121502) added
+the modem (calls, mobile data, SIM swap), Wi-Fi, speakers and earpiece, the
+cameras with the hardware ISP and encoder, fingerprint unlock and hardware
+H.264/HEVC decode; Bluetooth, GNSS and NFC are not confirmed. The current
+list is in [docs/install/JOLLA_JP2601.md](../../../docs/install/JOLLA_JP2601.md#what-works).
 
 The screen blanks after the usual idle timeout into Doze (CRTC off, DPMS
 Off); the power key and touch wake it.
@@ -843,6 +849,71 @@ differently:
   It needs an SMI common and larb driver that restores that state, as the
   Q25 did. Measured at screen-off idle it saved nothing (77.9 against 74.7
   mA), so it is parked.
+- **Series: `linux-mt6858` r62, 0388-0403 (26 MHz and VCORE off at
+  screen-off). Compile-tested only; not run on the phone.** The SPM's
+  hardware clock-gate check holds 26M/VCORE while CSI_RX, MM_PROC, MM_INFRA
+  or TVDPLL is on (`~/q25-build/jolla-power/SLEEP-REPORT.md`); each alone
+  measures ~0, so all go together:
+  - CSI_RX: 0388 takes a bootloader-left default-off domain over so genpd
+    can switch it off; camera/0009 enables runtime PM on the CSI PHYs,
+    which held it from the overlay's apply on.
+  - MM_PROC and MM_INFRA: 0391-0393 halt the VCP a second after its last
+    user (codec instances, the display and camera MMDVFS votes), as the
+    stock `vcp.ko` does: GIPC bit 13 at cfg (0x1ec24000) + 0x98, harts
+    report 0x34 at core0 +0x54/+0x58, core0 status 7, SMC 0x52c op 2,
+    devapc off, runtime PM put. TF-A's op 3 refuses while core0 +0x04
+    bit 0 (its own hold, set by op 2) is set, so the domain must power
+    off between halt and the next release; the driver says so if not.
+  - DIS0 and TVDPLL: runtime PM in mmsys and the mutex (r40), the mutex
+    holding the display APB bus, SMI common and 26M gates, larb0/1 with
+    the bootloader's setup (read on the phone with DIS0 never cycled: all
+    ports untranslated, OSTDL 0x7f7f) linked to the DRM device. DIS0's
+    `top_disp0_sel` is its domain clock, so it drops with the domain.
+  - New risks: MM_INFRA power-cycles for the first time (MM IOMMU under
+    the GenieZone hyp-MMU; the display SMI common's mainline init); a VCP
+    halted before genpd's sync_state cannot restart until it.
+- **r62 on the phone (26121701, 2026-12-17): the VCP restart failed.**
+  - What happened: the screen went off at 77 s and the VCP halted with no
+    warning. At the 528 s power key, op 2 returned 0 (RSTN 0xff00, the same
+    as at boot) and op 3 returned 0. Then the log read `no ready message:
+    status 00000000 pc 000003b6`, the display vote failed with -110 and the
+    CRTC got no vblank. Part B was pulled in r64 (#595).
+  - PC 0x3b6 is the `lw` in the boot code's copy loop (0x3b2-0x3c6). The
+    loop copies the image's DRAM part in through the 0xe000_0000 window,
+    that is IOVA 0x1_06c0_0000+, from TF-A's own pgtable. So TF-A had
+    reloaded the SRAM, and the core ran, but its first DRAM read never
+    completed.
+  - Cause: TF-A owns MM IOMMU banks 1-4 (0x1e803000-0x1e806000). Its
+    `MTK_SIP_KERNEL_IOMMU_CONTROL` handler (bl31 0x4881f778, magic
+    0xb7d9fb00 in a4) saves them with cmd 2 and restores them with cmd 3:
+    PT_BASE, +0x120/+0x124/+0x114, and bank 4's +0xf04/+0xf08/+0xf10. Banks
+    1 and 4 get TF-A's pgtables. The stock `mtk_iommu.ko` calls 0x402 in
+    `mtk_iommu_hw_suspend` and 0x403 in `mtk_iommu_hw_resume`, after it
+    restores bank 0. Its mt6858-disp-iommu data has flags 0x211c7310,
+    type 0 and id 0. Mainline restores only bank 0. Before r62 MM_INFRA
+    never powered off, because the VCP held the IOMMU from attach on.
+  - 0404 adds the save and restore; it shipped in r74 (#595).
+- **DIS0 powers off again (r76, 2026-12-18).** r74 kept DIS0 on (0408),
+  because after its own power cycle the mmsys crossbar (0xc04-0xeff and
+  0xfc) read 0 and ignored writes, so the panel came back white; the SPM
+  then never left 26M on at screen-off (vtcxo_dur and 26m_evt stayed 0).
+  - The vendor kernel powers DIS0 on in another order: PWR_ON, its ack,
+    50 us, PWR_ON_2ND; after RST_B and before the SRAM and the bus
+    protection, it opens mm_smi_common (MMSYS 0x108 bit 31) and mdp_smi0
+    (MDPSYS 0x1f000108 bit 2), and closes mdp_smi0 again afterwards.
+  - 0412 puts back mmsys's eleven boot registers and the connected routes
+    at runtime resume; 0413-0418 do the vendor order and drop 0408.
+  - On the phone: five screen-off/on cycles each powered DIS0 off and on,
+    the routes read back after every resume (0xc14 0x40000, 0xd00 0x40000,
+    0xe00 0x30003), and every wake lit the panel cleanly.
+  - The r76 series itself (#652) merged unbooted and never brought the
+    display up: with MMSYS as an access controller, fw_devlink saw a cycle
+    between it and the power controller and relaxed both links. mmsys then
+    probed before the power controller (which waits for the driverless
+    syscons until the 10 s deferred probe timeout), and failed for good with
+    -ETIMEDOUT at that timeout; the panel supplies were cut at 31.7 s.
+    r77 marks MMSYS a post-init provider of the power controller (0416,
+    0418), so mmsys waits for it again.
 - **What the decoder needed on hardware (r32, 2026-12-01):**
   - The firmware runs the MM DVFS (mmdvfs v3) itself and lowers every MM
     mux it owns, display included, when nothing votes for them: the first

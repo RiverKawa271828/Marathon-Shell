@@ -18,10 +18,11 @@ namespace KeyRouting {
 
     // xkbcommon scan codes are evdev's + 8. Qt has no keys for these, or
     // (KEY_MENU) shares its key with a PC keyboard's menu key.
-    inline constexpr quint32 AppSelectScanCode = 580 + 8;
-    inline constexpr quint32 MenuScanCode      = 139 + 8;
-    inline constexpr quint32 PickupScanCode    = 445 + 8;
-    inline constexpr quint32 HangupScanCode    = 446 + 8;
+    inline constexpr quint32 AppSelectScanCode    = 580 + 8;
+    inline constexpr quint32 MenuScanCode         = 139 + 8;
+    inline constexpr quint32 PickupScanCode       = 445 + 8;
+    inline constexpr quint32 HangupScanCode       = 446 + 8;
+    inline constexpr quint32 VoiceCommandScanCode = 582 + 8;
     // A trackpad's click (KEY_SELECT), which apps take as Return (KEY_ENTER).
     inline constexpr quint32 SelectScanCode = 353 + 8;
     inline constexpr quint32 EnterScanCode  = 28 + 8;
@@ -68,8 +69,10 @@ namespace KeyRouting {
             return focusedToolkit.isEmpty() ? Back : None;
         if (key == Qt::Key_Back)
             return Back;
-        // The Q25's keys, as its bbqx0kbd driver sends them (pickup, hangup,
-        // menu) and as its older driver did (homepage for the menu key).
+        // The Q25's keys, as its bbqx0kbd driver sends them (pickup, hangup)
+        // and as its older driver did (homepage for the menu key). The
+        // compositor takes the menu key (KEY_MENU) before it gets here: a
+        // press is the app's menu, a hold is home.
         if (key == Qt::Key_Call || key == Qt::Key_Send || scanCode == PickupScanCode)
             return Call;
         if (scanCode == HangupScanCode)
@@ -77,7 +80,7 @@ namespace KeyRouting {
         // Recents, as the MP01's keys under the screen send it.
         if (scanCode == AppSelectScanCode)
             return Switcher;
-        if (key == Qt::Key_HomePage || scanCode == MenuScanCode)
+        if (key == Qt::Key_HomePage)
             return Home;
         if (key == Qt::Key_Hangup)
             return End;

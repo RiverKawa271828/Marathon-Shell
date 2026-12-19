@@ -9,9 +9,9 @@ use std::pin::Pin;
 use std::time::{Duration, Instant};
 
 use cxx_qt::{CxxQtType, Threading};
-use cxx_qt_lib::{QString, QVariant};
+use cxx_qt_lib::{QString, QStringList, QVariant};
 
-use super::{dbus, later, pool, q, Launch, Map, Tasks};
+use super::{dbus, later, pool, q, Launch, Map, Tasks, TasksRust};
 use crate::apps::{self, App};
 use crate::{app_ids, bus_proxy, desktop, io, log, sandbox};
 
@@ -185,6 +185,38 @@ pub(super) fn descends_from(pid: i64, ancestor: i64) -> bool {
         cursor = parent;
     }
     false
+}
+
+/// A launch of the app not yet started or still running: it owns the app's
+/// card and registration, whatever an older process of the app does.
+fn has_launch<'a>(mut launches: impl Iterator<Item = &'a Launch>, app_id: &str) -> bool {
+    launches.any(|launch| launch.app_id == app_id)
+}
+
+impl TasksRust {
+    fn launch_of(&self, app_id: &str) -> bool {
+        has_launch(
+            self.pending_by_command
+                .values()
+                .chain(self.active_by_pid.values()),
+            app_id,
+        )
+    }
+
+    /// `pid` exited: its launch, and whether a newer launch keeps its app.
+    fn end_launch(&mut self, pid: i64) -> Option<(Launch, bool)> {
+        let launch = self.active_by_pid.remove(&pid)?;
+        let kept = self.launch_of(&launch.app_id);
+        Some((launch, kept))
+    }
+
+    /// `command` never started: its launch, and whether the app stays.
+    fn fail_launch(&mut self, command: &str) -> Option<(Launch, bool)> {
+        let launch = self.pending_by_command.remove(command)?;
+        self.launching.remove(&launch.app_id);
+        let kept = self.launch_of(&launch.app_id) || self.windows.contains_key(&launch.app_id);
+        Some((launch, kept))
+    }
 }
 
 /// Whether any of `commands` is Deckard's launcher.
@@ -826,7 +858,28 @@ impl Tasks {
         bus_proxy::remove(instance);
     }
 
+    /// How `app` starts; none, and the launch fails, without its sandbox.
+    fn sandbox_policy(mut self: Pin<&mut Self>, app: &App) -> Option<sandbox::Policy> {
+        match sandbox::Policy::current() {
+            Ok(policy) => {
+                if !policy.sandboxed() {
+                    log::warn("tasks", format_args!("{} runs unsandboxed", app.id));
+                }
+                Some(policy)
+            }
+            Err(e) => {
+                log::warn("tasks", format_args!("not launching {}: {e}", app.id));
+                self.as_mut().rust_mut().launching.remove(&app.id);
+                self.app_launch_failed(&q(&app.id), &q(&app.name), &q("No sandbox"));
+                None
+            }
+        }
+    }
+
     fn launch_marathon(mut self: Pin<&mut Self>, app: &App, foreground_generation: u64) -> bool {
+        let Some(policy) = self.as_mut().sandbox_policy(app) else {
+            return false;
+        };
         if !self.background_launches.contains(&app.id) {
             self.as_mut().open(app, false);
             self.as_mut().show(app, &app.kind, -1);
@@ -834,7 +887,7 @@ impl Tasks {
         let mut runner = self.runner(&app.id, &app.permissions, false);
         let webkit = sandbox::uses_webkit(&runner);
         let camera = sandbox::uses_camera(&runner);
-        let mut env = sandbox::environment(&runner);
+        let mut env = sandbox::environment(&runner, &policy);
         // A spare can write every app's data: it takes only Marathon's own,
         // and not a web engine app's, the camera's or a terminal's, whose
         // confinement, environment or home is per app.
@@ -852,7 +905,7 @@ impl Tasks {
             };
             if self
                 .as_mut()
-                .adopt_spare(storage, launch, &app.permissions, &env)
+                .adopt_spare(storage, launch, &app.permissions, &env, &policy)
             {
                 let qt = self.qt_thread();
                 let id = app.id.clone();
@@ -864,7 +917,7 @@ impl Tasks {
             }
         }
         let mut instance = String::new();
-        if sandbox::bwrap().is_some() {
+        if policy.sandboxed() {
             instance = super::launch_uuid();
             if let Some(socket) = self.as_mut().open_sandbox_socket(&app.id, &instance) {
                 runner.wayland_socket = socket;
@@ -890,14 +943,15 @@ impl Tasks {
             }
             runner.bus_dir = bus_proxy::dir(&instance).to_string_lossy().into_owned();
         }
-        let mut command = sandbox::command_line(&sandbox::argv(&runner, &pool::runner_path()));
+        let mut argv = sandbox::argv(&runner, &pool::runner_path(), &policy);
         if let Some((route, params)) = self.as_mut().take_route() {
-            command = format!("{command} --route \"{route}\"");
+            argv.extend(["--route".to_owned(), route.clone()]);
             env.insert(q("MARATHON_APP_ROUTE"), QVariant::from(&q(&route)));
             if !params.is_empty() {
                 env.insert(q("MARATHON_APP_ROUTE_PARAMS"), QVariant::from(&q(&params)));
             }
         }
+        let command = argv.join(" ");
         let launch = Launch {
             app_id: app.id.clone(),
             name: app.name.clone(),
@@ -912,7 +966,9 @@ impl Tasks {
             .rust_mut()
             .pending_by_command
             .insert(command.clone(), launch);
-        self.as_mut().spawn_requested(&q(&command), &env);
+        let arguments: QStringList = argv[1..].iter().map(|a| q(a)).collect();
+        self.as_mut()
+            .spawn_runner_requested(&q(&command), &q(&argv[0]), &arguments, &env);
         let id = app.id.clone();
         later(self.qt_thread(), LAUNCH_HOLD, move |mut obj| {
             obj.as_mut().rust_mut().launching.remove(&id);
@@ -945,7 +1001,7 @@ impl Tasks {
         self.as_mut().pid_registered(pid, &q(&app_id));
     }
 
-    fn forget_registered_pid(mut self: Pin<&mut Self>, app_id: &str, pid: i64) -> bool {
+    pub(super) fn forget_registered_pid(mut self: Pin<&mut Self>, app_id: &str, pid: i64) -> bool {
         let (current, reverse) = {
             let mut rust = self.as_mut().rust_mut();
             let current = rust.app_to_pid.get(app_id) == Some(&pid);
@@ -969,7 +1025,8 @@ impl Tasks {
     }
 
     pub(super) fn app_closed(mut self: Pin<&mut Self>, pid: i64) {
-        let Some(launch) = self.as_mut().rust_mut().active_by_pid.remove(&pid) else {
+        self.as_mut().release_adopted(pid);
+        let Some((launch, kept)) = self.as_mut().rust_mut().end_launch(pid) else {
             return;
         };
         if launch.command.starts_with(app_ids::LAUNCHER) {
@@ -1003,8 +1060,9 @@ impl Tasks {
                 }
             });
         }
-        // The app runs on in a newer launch, whose card this exit is not.
-        if replacement_active {
+        // The app runs on in a newer launch, started or not, whose card
+        // this exit is not.
+        if kept {
             return;
         }
         // Exited before any window: a launcher, unless no window comes.
@@ -1022,7 +1080,7 @@ impl Tasks {
                 {
                     obj.as_mut().rust_mut().exited_launches.remove(&app_id);
                     // Closed from the switcher and opened again meanwhile.
-                    if !obj.active_by_pid.values().any(|l| l.app_id == app_id) {
+                    if !obj.launch_of(&app_id) {
                         obj.finish_exit(&app_id);
                     }
                 }
@@ -1030,6 +1088,29 @@ impl Tasks {
             return;
         }
         self.finish_exit(&launch.app_id);
+    }
+
+    /// The process never started: what its launch held goes, and the app
+    /// with it unless another launch or a window keeps it.
+    pub(super) fn app_start_failed(mut self: Pin<&mut Self>, command: &QString) {
+        let Some((launch, kept)) = self.as_mut().rust_mut().fail_launch(&command.to_string())
+        else {
+            return;
+        };
+        if launch.command.starts_with(app_ids::LAUNCHER) {
+            self.as_mut().refresh_android_starting();
+        }
+        if !launch.sandbox_instance.is_empty() {
+            self.as_mut().close_sandbox(&launch.sandbox_instance);
+        }
+        self.as_mut().app_launch_failed(
+            &q(&launch.app_id),
+            &q(&launch.name),
+            &q("Failed to start"),
+        );
+        if !kept {
+            self.finish_exit(&launch.app_id);
+        }
     }
 
     fn finish_exit(mut self: Pin<&mut Self>, app_id: &str) {
@@ -1537,9 +1618,93 @@ mod tests {
     use std::time::{Duration, Instant};
 
     use super::{
-        android_launcher_runs, discard_app_windows, electron_base, flatpak_exec, is_android_app_id,
-        is_foreground_flatpak_run, AndroidHandoff, ForegroundLaunches,
+        android_launcher_runs, discard_app_windows, electron_base, flatpak_exec, has_launch,
+        is_android_app_id, is_foreground_flatpak_run, AndroidHandoff, ForegroundLaunches, Launch,
+        TasksRust,
     };
+
+    const NOTES: &str = "/usr/bin/marathon-notes";
+
+    fn notes() -> Launch {
+        Launch {
+            app_id: "notes".to_owned(),
+            command: NOTES.to_owned(),
+            ..Launch::default()
+        }
+    }
+
+    /// Notes runs as pid 42 and is opened again before 42 has exited.
+    fn relaunching() -> TasksRust {
+        let mut tasks = TasksRust::default();
+        tasks
+            .active_by_pid
+            .insert(42, Launch { pid: 42, ..notes() });
+        tasks.pending_by_command.insert(NOTES.to_owned(), notes());
+        tasks.launching.insert("notes".to_owned());
+        tasks
+    }
+
+    /// The exited pid, and whether its app stays.
+    fn end(tasks: &mut TasksRust, pid: i64) -> Option<(i64, bool)> {
+        tasks
+            .end_launch(pid)
+            .map(|(launch, kept)| (launch.pid, kept))
+    }
+
+    /// The failed launch's app, and whether it stays.
+    fn fail(tasks: &mut TasksRust) -> Option<(String, bool)> {
+        tasks
+            .fail_launch(NOTES)
+            .map(|(launch, kept)| (launch.app_id, kept))
+    }
+
+    #[test]
+    fn an_old_exit_leaves_a_pending_relaunch_its_app() {
+        let mut tasks = relaunching();
+        assert_eq!(end(&mut tasks, 42), Some((42, true)));
+        assert!(tasks.pending_by_command.contains_key(NOTES));
+        assert_eq!(end(&mut tasks, 42), None);
+    }
+
+    #[test]
+    fn a_failed_relaunch_lets_the_app_go() {
+        let mut tasks = relaunching();
+        assert_eq!(end(&mut tasks, 42), Some((42, true)));
+        assert_eq!(fail(&mut tasks), Some(("notes".to_owned(), false)));
+        assert!(tasks.pending_by_command.is_empty());
+        assert!(!tasks.launching.contains("notes"));
+        assert_eq!(fail(&mut tasks), None);
+    }
+
+    #[test]
+    fn a_failed_relaunch_leaves_the_running_process_its_app() {
+        let mut tasks = relaunching();
+        assert_eq!(fail(&mut tasks), Some(("notes".to_owned(), true)));
+        assert_eq!(end(&mut tasks, 42), Some((42, false)));
+    }
+
+    #[test]
+    fn a_window_keeps_an_app_whose_relaunch_failed() {
+        let mut tasks = relaunching();
+        end(&mut tasks, 42);
+        tasks.windows.insert("notes".to_owned(), vec![7]);
+        assert_eq!(fail(&mut tasks), Some(("notes".to_owned(), true)));
+    }
+
+    #[test]
+    fn a_pending_replacement_owns_the_app() {
+        let launch = |app: &str| Launch {
+            app_id: app.to_owned(),
+            ..Launch::default()
+        };
+        let pending: HashMap<String, Launch> =
+            HashMap::from([("/usr/bin/notes".to_owned(), launch("notes"))]);
+        let active: HashMap<i64, Launch> = HashMap::from([(42, launch("clock"))]);
+        let all = || pending.values().chain(active.values());
+        assert!(has_launch(all(), "notes"));
+        assert!(has_launch(all(), "clock"));
+        assert!(!has_launch(all(), "mail"));
+    }
 
     #[test]
     fn android_starts_while_its_launcher_runs() {

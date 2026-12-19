@@ -42,6 +42,7 @@ Page {
 
         anchors.fill: parent
         contentHeight: column.height + Theme.paddingLarge
+        trackpadSelects: true
 
         Column {
             id: column
@@ -57,23 +58,28 @@ Page {
 
                 objectName: "brightnessSlider"
                 width: parent.width
-                label: qsTr("Brightness")
+                label: Display.autoBrightnessEnabled ? qsTr("Brightness, automatic") : qsTr("Brightness")
                 minimumValue: 0
                 maximumValue: 100
                 stepSize: 1
-                value: Logic.percent(Display.brightness)
                 valueText: qsTr("%1%").arg(Math.round(sliderValue))
                 onValueChanged: {
                     if (down)
                         page.setBrightness(value);
                 }
                 onReleased: page.setBrightness(value)
+
+                Binding on value {
+                    value: Logic.percent(Display.brightness)
+                    when: !brightness.down
+                    restoreMode: Binding.RestoreNone
+                }
             }
             TextSwitch {
                 objectName: "autoBrightnessSwitch"
                 visible: Display.lightSensorAvailable
                 text: qsTr("Automatic brightness")
-                description: qsTr("Adjusts brightness to the light around you")
+                description: qsTr("Follows the light around you and learns from the slider")
                 automaticCheck: false
                 checked: Display.autoBrightnessEnabled
                 onClicked: Display.autoBrightnessEnabled = !checked
@@ -144,20 +150,23 @@ Page {
             }
             TextSwitch {
                 objectName: "nightLightSwitch"
-                text: qsTr("Night light")
+                text: qsTr("Use Night light")
                 description: Display.warmLightAvailable ? qsTr("Warms the front light, which is easier on your eyes and sleep in the evening") : qsTr("Warms the screen's colours, which is easier on your eyes and sleep in the evening")
                 automaticCheck: false
                 checked: Display.nightLightEnabled
                 onClicked: Display.nightLightEnabled = !checked
             }
             Slider {
+                id: warmth
+
                 objectName: "nightLightWarmth"
                 width: parent.width
-                label: qsTr("Warmth")
+                // Off while Night light is, unless a schedule will turn it on.
+                enabled: Display.nightLightEnabled || Display.nightLightSchedule !== "off"
+                label: enabled ? qsTr("Warmth") : qsTr("Warmth (needs Night light)")
                 minimumValue: 0
                 maximumValue: 100
                 stepSize: 1
-                value: Logic.nightLightWarmth(Display.nightLightTemperature)
                 // A warm front light has no colour temperature to show.
                 valueText: Display.warmLightAvailable ? qsTr("%1%").arg(Math.round(sliderValue)) : qsTr("%1 K").arg(Logic.nightLightKelvin(sliderValue))
                 onValueChanged: {
@@ -165,6 +174,12 @@ Page {
                         Display.nightLightTemperature = Logic.nightLightKelvin(value);
                 }
                 onReleased: Display.nightLightTemperature = Logic.nightLightKelvin(value)
+
+                Binding on value {
+                    value: Logic.nightLightWarmth(Display.nightLightTemperature)
+                    when: !warmth.down
+                    restoreMode: Binding.RestoreNone
+                }
             }
             ComboBox {
                 objectName: "nightLightSchedule"
@@ -207,7 +222,7 @@ Page {
             }
             TextSwitch {
                 objectName: "nightshadeSwitch"
-                text: qsTr("Nightshade")
+                text: qsTr("Use Nightshade")
                 description: qsTr("On the charger at night, a dim clock on a black screen stays up instead of the screen turning off")
                 automaticCheck: false
                 checked: Settings.nightshadeEnabled
@@ -328,7 +343,7 @@ Page {
                 objectName: "navigationBarSwitch"
                 visible: Power.hasNavigationKeys
                 text: qsTr("Navigation bar")
-                description: checked ? qsTr("The bar at the bottom of the screen: swipe for back, home and the switcher, and the search and keyboard buttons.") : qsTr("Hidden: the back, menu and end keys go back, home and to the switcher, and apps use the whole screen.")
+                description: checked ? qsTr("The bar at the bottom of the screen: swipe for back, home and the switcher, and the search and keyboard buttons.") : qsTr("Hidden: the back key goes back, the menu key opens the app's menu (hold it for home), the end key opens the switcher, and apps use the whole screen.")
                 automaticCheck: false
                 checked: Settings.showNavigationBar
                 onClicked: Settings.showNavigationBar = !checked

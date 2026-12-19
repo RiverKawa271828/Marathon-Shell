@@ -107,6 +107,33 @@ TestCase {
             };
         keyboard.currentLayout = name;
         waitForRendering(keyboard);
+        // Auto-shift settles after a layout change; a tap before it would be undone.
+        const autoShift = keyboard.resources.find(r => r.objectName === "autoShiftTimer");
+        verify(autoShift);
+        tryVerify(() => !autoShift.running);
+    }
+
+    function all(item, test, out) {
+        for (let i = 0; item && item.children && i < item.children.length; i++) {
+            if (test(item.children[i]))
+                out.push(item.children[i]);
+            all(item.children[i], test, out);
+        }
+        return out;
+    }
+
+    // Only the layout shown follows shift, and the dynamic layout builds
+    // only the grid it shows.
+    function test_hiddenLayoutsKeepStill() {
+        useLayout("dynamic");
+        tap(shiftKey());
+        verify(keyboard.shifted);
+        const layouts = all(keyboard, c => c.shifted !== undefined && c.capsLock !== undefined && c.keyClicked !== undefined, []);
+        verify(layouts.length >= 5);
+        for (const layout of layouts)
+            compare(layout.shifted, layout.visible);
+        const dynamic = find(keyboard, c => c.layoutData !== undefined);
+        compare(all(dynamic, c => c.isKeyboardKey && c.text === "q", []).length, 1);
     }
 
     function test_shiftShowsCapitals_data() {

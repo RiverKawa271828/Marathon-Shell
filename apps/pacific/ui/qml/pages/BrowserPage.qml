@@ -126,7 +126,7 @@ Page {
         id: swipeAnim
         target: page
         property: "swipeX"
-        duration: 220
+        duration: Theme.reduceMotion ? 0 : 220
         easing.type: Easing.OutCubic
         onFinished: page.swipeSettled()
     }
@@ -134,7 +134,7 @@ Page {
         id: liftAnim
         target: page
         property: "lift"
-        duration: 200
+        duration: Theme.reduceMotion ? 0 : 200
         easing.type: Easing.OutCubic
         onFinished: page.liftSettled()
     }
@@ -243,7 +243,7 @@ Page {
         var go = flick ? (velocity > 0) === (navDir > 0) : _navArmed;
         _navGoing = go && navItem && navItem.key !== undefined;
         navAnim.to = _navGoing ? navDir * webArea.width : 0;
-        navAnim.duration = _navGoing ? Math.max(120, 260 * (1 - navProgress)) : 220;
+        navAnim.duration = Theme.reduceMotion ? 0 : _navGoing ? Math.max(120, 260 * (1 - navProgress)) : 220;
         navAnim.restart();
     }
     function navSettled(): void {
@@ -313,7 +313,7 @@ Page {
             target: navCover
             property: "opacity"
             to: 0
-            duration: 160
+            duration: Theme.reduceMotion ? 0 : 160
             easing.type: Easing.InOutQuad
         }
         ScriptAction {
@@ -595,7 +595,7 @@ Page {
         target: page
         property: "pullShown"
         to: 0
-        duration: 280
+        duration: Theme.reduceMotion ? 0 : 280
         easing.type: Easing.OutCubic
     }
     Component.onCompleted: {
@@ -1047,7 +1047,7 @@ Page {
         opacity: 1 - addressSheet.progress
         Behavior on y {
             NumberAnimation {
-                duration: 180
+                duration: Theme.reduceMotion ? 0 : 180
                 easing.type: Easing.InOutQuad
             }
         }

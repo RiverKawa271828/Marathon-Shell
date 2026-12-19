@@ -28,6 +28,7 @@ MHubRow 1.0 ../../../../../shell/qml/ui/MHubRow.qml
 MGlowLine 1.0 ../../../../../shell/qml/ui/MGlowLine.qml
 MPressHighlight 1.0 ../../../../../shell/qml/ui/MPressHighlight.qml
 NotificationIcon 1.0 ../../../../../shell/qml/ui/NotificationIcon.qml
+NotificationPreview 1.0 ../../../../../shell/qml/ui/NotificationPreview.qml
 NotificationActions 1.0 ../../../../../shell/qml/ui/NotificationActions.qml
 singleton Router 1.0 Router.qml
 singleton AlarmManagerCpp 1.0 AlarmManagerCpp.qml
@@ -48,12 +49,13 @@ singleton FlashlightManagerCpp 1.0 FlashlightManagerCpp.qml
 singleton BluetoothManagerCpp 1.0 BluetoothManagerCpp.qml
 singleton MPRIS2Controller 1.0 MPRIS2Controller.qml
 MQSTile 1.0 ../../../../../shell/qml/ui/MQSTile.qml
+MQSCard 1.0 ../../../../../shell/qml/ui/MQSCard.qml
 MQSSlider 1.0 ../../../../../shell/qml/ui/MQSSlider.qml
 MEinkSwipe 1.0 ../../../../../shell/qml/ui/MEinkSwipe.qml
 MEinkScroll 1.0 ../../../../../shell/qml/ui/MEinkScroll.qml
 MAxisDrag 1.0 ../../../../../shell/qml/ui/MAxisDrag.qml
-MNowBar 1.0 ../../../../../shell/qml/ui/MNowBar.qml
-MMarathonMark 1.0 ../../../../../shell/qml/ui/MMarathonMark.qml
+MMediaGlyph 1.0 ../../../../../shell/qml/ui/MMediaGlyph.qml
+MQSNowPlaying 1.0 ../../../../../shell/qml/ui/MQSNowPlaying.qml
 singleton WindowOrigins 1.0 ../../../../../shell/qml/core/WindowOrigins.qml
 GestureTracker 1.0 GestureTracker.qml
 WindowTextureItem 1.0 WindowTextureItem.qml
@@ -84,3 +86,4 @@ InputContext 1.0 InputContext.qml
 singleton Dictionary 1.0 Dictionary.qml
 singleton WaylandCompositorManager 1.0 WaylandCompositorManager.qml
 singleton KeyboardModifiers 1.0 KeyboardModifiers.qml
+singleton CalendarEventsClient 1.0 CalendarEventsClient.qml

@@ -4,6 +4,10 @@ phone's configuration. The series is kept as clean, atomic patches for the
 MT6789 tree and mainline; each patch's commit message carries its rationale.
 docs/roadmap/Q25-UPSTREAM-PLAN.md lists what each patch replaces.
 
+Device kernel series (this one, linux-mt6858 and the other ports) merge only
+after a device boot: the PR records a `Tested-on-device:` line with the build
+and what was checked, since CI builds kernels but boots none.
+
 | Patches | What | Where it goes |
 |---|---|---|
 | `drm/mediatek: Add MT6789 display support` | MT6789 mmsys/DSI data on the MT8186 tables. | MT6789 tree, with linux-mediatek `880bc1cbf3a3` (W5). |
@@ -46,6 +50,9 @@ docs/roadmap/Q25-UPSTREAM-PLAN.md lists what each patch replaces.
 | `arm64: dts: … Describe the status LED` | The RGB status LED on GPIO46/48/49 as `red:status`, `green:status`, `blue:status` gpio-leds; on/off only, no PWM on those pins. | ellyq's DTS, then devicetree. |
 | `arm64: dts: … Keep crash logs in ramoops` | ramoops in the preloader's pstore block (0x48090000, 896 KiB, as the stock kernel had it), so a panic or hang leaves its log for the next boot. | ellyq's DTS, then devicetree. |
 | `dt-bindings: thermal: mediatek: Add MT6789 LVTS`, `thermal/drivers/mediatek/lvts: …` (timing, RC count, MT6789), `dt-bindings: nvmem: … efuse`, `dt-bindings: iio: adc: … auxadc`, `arm64: dts: mediatek: mt6789: …` (efuse, LVTS, thermal zones, AUXADC), `arm64: dts: … Add the board NTC thermal zones` | Die and board temperatures, CPU/GPU throttling and the critical trip; [THERMAL.md](THERMAL.md). | linux-pm, devicetree, MT6789 tree (W17); supersedes `mt6789-next` `609b2c598786`. |
+| `dt-bindings: soc: mediatek: dvfsrc: Add MT6789`, `soc: mediatek: mtk-dvfsrc: Add support for MT6789`, `arm64: dts: mediatek: mt6789: Add the DVFSRC` | The DVFSRC with its VCORE and VSCP regulators and the EMI interconnect: DRAM and VCORE leave the top operating point (VCORE 550 mV idle, was 725 mV). | linux-mediatek, devicetree, MT6789 tree. |
+| `soc: mediatek: mtk-dvfsrc: Give the MT6893 its bandwidth conversion`, `interconnect: mediatek: emi: Start each aggregation from zero`, `soc: mediatek: mtk-dvfsrc: Check the DRAM type against the OPP tables` | Upstream bugs: a NULL bandwidth conversion on the MT6893, an EMI node with no requests resending its INT_MAX boot floor after sync state (DRAM pinned at the top), and an unchecked DRAM type indexing the OPP tables. | linux-mediatek, linux-pm (interconnect); upstream candidates. |
+| `dt-bindings: display: mediatek: ovl: Add interconnects`, `drm/mediatek: ovl: Request the scanout bandwidth from the interconnect`, `dt-bindings: gpu: mali-bifrost: Add interconnects`, `arm64: dts: mediatek: mt6789: Give the display its memory path`, `… Scale the GPU's bandwidth with its frequency` | The first DVFSRC bandwidth consumers: the OVL requests its scanout as HRT bandwidth while it runs; the GPU's OPPs carry opp-peak-kBps (4 B/clk), which the OPP core requests as devfreq moves, with the lowest OPP as the suspend one. | dri-devel, devicetree, MT6789 tree. |
 
 The release is `7.0.0-q25`; `CONFIG_MODULE_UNLOAD` is on and every configured
 module is built and shipped by the kernel package. The same build compiles

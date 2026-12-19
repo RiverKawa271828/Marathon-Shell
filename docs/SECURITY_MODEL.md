@@ -10,7 +10,7 @@ the file that implements it. Where a layer has a gap, the gap is listed.
 | Marathon QML apps (bundled and `.marathon` packages) | `bwrap` + `marathon-app-runner`, launched by `Tasks` (`crates/marathon-shell-native/src/tasks/launch.rs`) | bwrap, seccomp and Landlock in the runner, security-context Wayland socket, shell D-Bus permission gate |
 | Marathon WebKit apps (Pacific, Mail, Maps) | as above | as above, without the namespace rules and Landlock's file rules, plus WebKit's own bubblewrap sandbox inside |
 | Flatpak apps | `flatpak run`, launched by the compositor | Flatpak's sandbox and portals; Flatpak's security-context socket |
-| Sailfish apps that declare Sailjail permissions | `marathon-keel-host --sailjail` | bwrap built from the Sailjail permissions (`tools/marathon-app-runner/sailjail.cpp`) |
+| Sailfish apps that declare Sailjail permissions | `marathon-keel-host --sailjail` | bwrap built from the Sailjail permissions (`crates/marathon-keel/src/sailjail.rs`) |
 | Other Sailfish apps | `marathon-keel-host` | none, like native apps |
 | Native apps (distro packages, `.desktop` files) | plain process, launched by the compositor | none |
 
@@ -84,7 +84,8 @@ sandbox for each launch and for the warm runner pool (`tasks/pool.rs`):
   `org.freedesktop.Notifications`, `ca.desrt.dconf` and
   `org.sailfishos.share`, and owns `org.marathonos.AppRunner.<id>` and
   `org.marathonos.<id>`; "telephony" or "sms" adds
-  `org.marathonos.Telephony`, "contacts" or "system" `org.marathonos.Dav`,
+  `org.marathonos.Telephony`, "contacts", "calendar" or "system"
+  `org.marathonos.Dav`,
   "storage" `org.marathonos.MediaLibrary`; an OS app's manifest `dbus`
   adds the services it alone uses (Mail, Radio, Pilot, Deckard, mmsd) and
   names it owns (Music's MPRIS player). On the system bus every app talks
@@ -102,8 +103,11 @@ sandbox for each launch and for the warm runner pool (`tasks/pool.rs`):
   has the app's policy. The Keel host follows the ambience from then, and
   `AT_SPI_BUS_ADDRESS` keeps Qt's accessibility bridge off the bus.
 
-`MARATHON_DISABLE_SANDBOX=1` (or a missing `bwrap`) runs apps without any
-of this, and the shell logs a warning for every such launch.
+Only `MARATHON_DISABLE_SANDBOX=1` runs apps without any of this, and the
+shell logs a warning for every such launch. Any other value leaves the
+sandbox on. Without an executable `bwrap` in an absolute `PATH` directory
+no app starts. A warm spare is adopted only by a launch under the same
+`bwrap`.
 
 Gaps:
 
