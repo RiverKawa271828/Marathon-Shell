@@ -11,6 +11,9 @@
 #     that key alone, and sshd is preset on;
 #   - no NetworkManager connection is baked in;
 #   - /sbin/init is systemd;
+#   - the Meizu 20 image uses the PAS/IPA blacklist override, carrier APN
+#     profiles, the PHY-based WoWLAN unit, the Deckard start rule and the
+#     matching camera, autofocus and toolbox files;
 #   - every file SHA256SUMS lists is a regular file beside it, not a
 #     symlink, and matches its hash;
 #   - each APORT named is installed at the pkgver-pkgrel of its APKBUILD in
@@ -102,6 +105,70 @@ for aport in "$@"; do
     want=$(cd "$APORTS/$aport" && set +u && . ./APKBUILD > /dev/null 2>&1 && echo "$pkgver-r$pkgrel")
     have=$(printf '%s\n' "$db" | awk -v p="$aport" '/^P:/ { n = substr($0, 3) } /^V:/ && n == p { print substr($0, 3) }')
     if [ "$have" = "$want" ]; then echo "ok   package: $aport $have"; else bad "package: $aport is '${have:-not installed}', its aport is $want"; fi
+    if [ "$aport" = device-meizu-meizu20-marathon ]; then
+        vendor_blacklist=$(cat_img /usr/lib/modprobe.d/no-firmware.conf |
+            awk '$1 == "blacklist" && $2 != "qcom_q6v5_pas" && $2 != "ipa" { print $2 }' | sort -u)
+        root_blacklist=$(cat_img /etc/modprobe.d/no-firmware.conf |
+            awk '$1 == "blacklist" { print $2 }' | sort -u)
+        if [ -n "$vendor_blacklist" ] && [ "$root_blacklist" = "$vendor_blacklist" ]; then
+            echo "ok   meizu20: PAS/IPA firmware blacklist override"
+        else
+            bad "meizu20: root firmware blacklist must retain the vendor entries except qcom_q6v5_pas and ipa"
+        fi
+
+        for profile in meizu-mobile-data-cbnet.nmconnection meizu-mobile-data-cmnet.nmconnection; do
+            if cmp -s <(cat_img "/usr/lib/NetworkManager/system-connections/$profile") \
+                "$APORTS/$aport/$profile"; then
+                echo "ok   meizu20: $profile matches the device package"
+            else
+                bad "meizu20: $profile is missing or differs from the device package"
+            fi
+        done
+
+        wowlan="$APORTS/$aport/meizu-wowlan.service"
+        if cmp -s <(cat_img /usr/lib/systemd/system/meizu-wowlan.service) \
+            "$wowlan" &&
+            ! grep -Eq '^[[:space:]]*[^#;[:space:]][^=]*=.*sys-subsystem-net-devices-.*\.device' "$wowlan"; then
+            echo "ok   meizu20: WoWLAN unit matches the device package and has no netdev dependency"
+        else
+            bad "meizu20: WoWLAN unit must match the device package and have no netdev dependency"
+        fi
+
+        if cmp -s <(cat_img /usr/share/polkit-1/rules.d/50-marathon-deckard.rules) \
+            "$APORTS/marathon-android/50-marathon-deckard.rules"; then
+            echo "ok   meizu20: Deckard Polkit start rule matches marathon-android"
+        else
+            bad "meizu20: Deckard Polkit start rule is missing or differs from marathon-android"
+        fi
+
+        for entry in '/etc/dconf/profile/user dconf-profile-user' \
+            '/etc/dconf/db/meizu20.d/50-camera meizu20-camera.dconf' \
+            '/etc/libcamera/configuration.yaml libcamera-configuration.yaml'; do
+            read -r path source <<< "$entry"
+            cmp -s <(cat_img "$path") "$APORTS/$aport/$source" ||
+                bad "meizu20: $path is missing or differs from the device package"
+        done
+        exists /etc/dconf/db/meizu20 || bad "meizu20: compiled camera defaults are missing"
+        cmp -s <(cat_img /usr/share/libcamera/ipa/softisp/s5kgn5sp.yaml) \
+            "$APORTS/libcamera/s5kgn5sp.yaml" || bad "meizu20: GN5 tuning is missing or differs from libcamera"
+
+        kernel_release=$(cat_img /usr/share/kernel/meizu-meizu20/kernel.release)
+        module="/usr/lib/modules/$kernel_release/kernel/drivers/media/i2c/dw9768.ko"
+        if ! exists "$module.zst" && ! exists "$module"; then
+            bad "meizu20: GN5 focus lens module is missing"
+        fi
+        for path in /usr/bin/ringlight-gui /usr/share/ringlight/marathon/Main.qml; do
+            exists "$path" || bad "meizu20: toolbox is missing $path"
+        done
+        if ! cat_img /usr/share/applications/meizu20-tools.desktop | grep -Fxq 'Exec=/usr/bin/ringlight-gui'; then
+            bad "meizu20: toolbox desktop launcher is missing or has the wrong command"
+        fi
+        if exists /usr/lib/systemd/system/devshell.service ||
+            exists /etc/systemd/system/devshell.service ||
+            exists /etc/systemd/system/multi-user.target.wants/devshell.service; then
+            bad "meizu20: the unauthenticated development shell is present"
+        fi
+    fi
 done
 
 if [ -n "${RELEASE_APKS:-}" ]; then

@@ -67,9 +67,10 @@ GROUPS = {
     # Every phone's layers, and the packages that are only files.
     "base": ([
         "marathon-base-config", "marathon-plymouth-theme", "marathon-keyboard-words", "marathon-llm",
-        "marathon-shipwright-apps", "marathon-phone", "marathon-android", "marathon-carrier",
+        "marathon-shipwright-apps", "marathon-phone", "marathon-android",
         "umtp-responder", "marathon-mobile-config", "postmarketos-ui-marathon",
     ], [], [], False),
+    "marathon-carrier": (["marathon-carrier"], [], [], False),
     "marathon-shell": (["marathon-shell"], None, ["keel-silica", "libcamera", "qt6-qtbase"], False),
     "shipwright-reef": (["shipwright-reef"], PILOT_SRC, ["keel-silica"], False),
     "pacific": (["pacific"], ["crates", "apps/pacific", "apps/keel-actions.service.in", "tools/keel-launcher"],
@@ -90,13 +91,23 @@ GROUPS = {
     "linux-minimal-mp01": (["linux-minimal-mp01"], ["packaging/packages/linux-zinwa-q25"], [], True),
     "mp01": (["device-minimal-mp01", "device-minimal-mp01-marathon"], device_inputs("minimal/mp01", "mt6789"),
              [], False),
+    "linux-meizu-meizu20": (["linux-meizu-meizu20"], [], [], True),
+    "meizu-forks": ([
+        "modemmanager-meizu20", "iio-sensor-proxy-meizu20", "hexagonrpcd-meizu20",
+        "tqftpserv-meizu20", "firmware-meizu-meizu20",
+    ], [], [], True),
+    "meizu-small": (["device-meizu-meizu20", "meizu20-tools", "device-meizu-meizu20-marathon"],
+                    device_inputs("meizu/meizu20", "sm8550"), [], False),
 }
 JOLLA, Q25, MP01 = RELEASE = ("jolla-jp2601", "zinwa-q25", "minimal-mp01")
-WHERE = {JOLLA: "jolla/jp2601", Q25: "zinwa/q25", MP01: "minimal/mp01"}
+MEIZU = "meizu-meizu20"
+WHERE = {JOLLA: "jolla/jp2601", Q25: "zinwa/q25", MP01: "minimal/mp01", MEIZU: "meizu/meizu20"}
 ONLY = {"linux-mt6858": (JOLLA,), "libfprint": (JOLLA,), "tensorflow-lite": (JOLLA,), "jolla": (JOLLA,),
         "marathon-tohd": (JOLLA,),
+        "modemmanager": RELEASE, "marathon-gnssd": (JOLLA, Q25), "marathon-carrier": RELEASE,
         "linux-zinwa-q25": (Q25,), "mesa": (Q25, MP01), "mt6789": (Q25, MP01), "q25": (Q25,),
-        "linux-minimal-mp01": (MP01,), "mp01": (MP01,)}
+        "linux-minimal-mp01": (MP01,), "mp01": (MP01,),
+        "linux-meizu-meizu20": (MEIZU,), "meizu-forks": (MEIZU,), "meizu-small": (MEIZU,)}
 # The shell builds from the checkout but these: Markdown goes only to
 # marathon-shell-doc, which no image installs, tests/ only with
 # BUILD_TESTING, and the rest is image and device tooling and media.
@@ -216,7 +227,7 @@ def drift(tag, base):
 
 
 def devices_of(name):
-    return ONLY.get(name, RELEASE)
+    return ONLY.get(name, RELEASE + (MEIZU,))
 
 
 def wave(name):

@@ -16,7 +16,7 @@ on:
       device:
         description: Device to build, or all release devices
         type: choice
-        options: [all, jolla-jp2601, zinwa-q25, minimal-mp01]
+        options: [all, jolla-jp2601, zinwa-q25, minimal-mp01, meizu-meizu20]
         default: all
       skip_unchanged:
         description: With all, skip a device nothing of whose image changed since its last published one
@@ -261,9 +261,13 @@ jobs:
         env:
           CI_APKS_DIR: ${{ runner.temp }}/apks
           AFTER: ${{ inputs.after }}
-          MARATHON_LAYERS: ${{ inputs.layers && env.DEVICE != 'jolla-jp2601' && '1' || '0' }}
+          MARATHON_LAYERS: ${{ inputs.layers && (env.DEVICE == 'zinwa-q25' || env.DEVICE == 'minimal-mp01') && '1' || '0' }}
         run: |
           start=$(date +%s)
+          build_script="scripts/build-$DEVICE-image.sh"
+          if [ "$DEVICE" = meizu-meizu20 ]; then
+            build_script=scripts/build-meizu20-image.sh
+          fi
           case $AFTER in ''|[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]) ;; *) echo "after: want YYMMDDNN" >&2; exit 1 ;; esac
           scripts/ci/in-fedora.sh '
             set -o pipefail
@@ -272,7 +276,7 @@ jobs:
             mkdir -p /mb/duranium/mkosi.packages
             cp /apks/*.apk /mb/duranium/mkosi.packages/
             bash scripts/ci/alpine-compat.sh /mb/duranium/mkosi.packages
-            Q25_NO_SPACE_CHECK=1 bash scripts/build-'"$DEVICE"'-image.sh --bump 2>&1 | tee /mb/build.log' ||
+            Q25_NO_SPACE_CHECK=1 bash "'"$build_script"'" --bump 2>&1 | tee /mb/build.log' ||
             exit 1
           if grep -E '^==> .*: (building|cache STALE)' "$RUNNER_TEMP/mb/build.log"; then
             echo "::warning::the image job built packages the store did not have"
@@ -281,6 +285,9 @@ jobs:
 
       - name: Release gate
         run: |
+          root_ext=.ext4
+          shared_aports="libcamera marathon-shell pacific shipwright-reef keel-silica shoal-pilotd
+            wpewebkit deckard marathon-base-config postmarketos-ui-marathon"
           case $DEVICE in
             jolla-jp2601)
               out="$RUNNER_TEMP/mb/jp2601"
@@ -294,26 +301,34 @@ jobs:
               out="$RUNNER_TEMP/mb/mp01"
               aports="linux-minimal-mp01 device-minimal-mp01-marathon device-minimal-mp01
                 q25-connsys-firmware mt6789-platform marathon-carrier marathon-phone marathon-android" ;;
+            meizu-meizu20)
+              out="$RUNNER_TEMP/mb/meizu20"
+              root_ext=.root.ext4
+              shared_aports="libcamera marathon-shell pacific shipwright-reef keel-silica
+                deckard marathon-base-config postmarketos-ui-marathon"
+              aports="linux-meizu-meizu20 device-meizu-meizu20-marathon device-meizu-meizu20
+                firmware-meizu-meizu20 modemmanager-meizu20 iio-sensor-proxy-meizu20
+                hexagonrpcd-meizu20 tqftpserv-meizu20 meizu20-tools marathon-phone marathon-android" ;;
+            *) echo "unknown device: $DEVICE" >&2; exit 1 ;;
           esac
-          aports="$aports deckard marathon-base-config"
           sums=$(ls "$out"/*.SHA256SUMS)
           name=$(basename "$sums" .SHA256SUMS)
           version=$(cat "$RUNNER_TEMP/mb/duranium/mkosi.version")
           echo "NAME=$name" >> "$GITHUB_ENV"
           echo "OUT=$out" >> "$GITHUB_ENV"
+          echo "ROOT_EXT=$root_ext" >> "$GITHUB_ENV"
           echo "IMAGE_VERSION=$version" >> "$GITHUB_ENV"
           echo "::notice::image $name, IMAGE_VERSION $version"
           { [ -z "${DEV:-}" ] || echo "DEVELOPER IMAGE: SSH with $DEV_FP; never release it"
             echo "image: $name"; echo "IMAGE_VERSION: $version"; echo "commit: $GITHUB_SHA"; } > "$RUNNER_TEMP/gate.txt"
-          # shellcheck disable=SC2086 # aports is a list
+          # shellcheck disable=SC2086 # the aport lists are space-separated
           sudo RELEASE_APKS="$RUNNER_TEMP/apks" DEV_SSH_KEY="${MARATHON_DEV_SSH_KEY:-}" \
-            bash scripts/check-release-image.sh "$out/$name.ext4" "$sums" \
-            $aports libcamera marathon-shell pacific shipwright-reef keel-silica shoal-pilotd \
-            wpewebkit marathon-base-config postmarketos-ui-marathon | tee -a "$RUNNER_TEMP/gate.txt"
+            bash scripts/check-release-image.sh "$out/$name$root_ext" "$sums" \
+            $aports $shared_aports | tee -a "$RUNNER_TEMP/gate.txt"
           # What the image installed, to diff one build against another.
-          sudo debugfs -R "cat /usr/lib/apk/db/installed" "$out/$name.ext4" 2>/dev/null |
+          sudo debugfs -R "cat /usr/lib/apk/db/installed" "$out/$name$root_ext" 2>/dev/null |
             awk '/^P:/ { p = substr($0, 3) } /^V:/ { print p " " substr($0, 3) }' | sort > "$RUNNER_TEMP/packages.txt"
-          [ -s "$RUNNER_TEMP/packages.txt" ] || { echo "no apk database in $name.ext4" >&2; exit 1; }
+          [ -s "$RUNNER_TEMP/packages.txt" ] || { echo "no apk database in $name$root_ext" >&2; exit 1; }
 
       # What a later run compares Alpine's versions with when this image is
       # published as <device>-<IMAGE_VERSION> (packages.py changed); "local"
@@ -330,10 +345,23 @@ jobs:
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: ${{ env.NAME }}${{ env.DEV }}.ext4.zst
-          path: ${{ env.OUT }}/${{ env.NAME }}.ext4.zst
+          name: ${{ env.NAME }}${{ env.DEV }}${{ env.ROOT_EXT }}.zst
+          path: ${{ env.OUT }}/${{ env.NAME }}${{ env.ROOT_EXT }}.zst
           compression-level: 0
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: env.DEVICE == 'meizu-meizu20'
+        with:
+          name: ${{ env.NAME }}${{ env.DEV }}.esp.img
+          path: ${{ env.OUT }}/${{ env.NAME }}.esp.img
+          compression-level: 0
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: env.DEVICE == 'meizu-meizu20'
+        with:
+          name: ${{ env.NAME }}${{ env.DEV }}.dtb
+          path: ${{ env.OUT }}/${{ env.NAME }}.dtb
+          if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: env.DEVICE != 'meizu-meizu20'
         with:
           name: ${{ env.NAME }}${{ env.DEV }}.userdata.img.zst
           path: ${{ env.OUT }}/${{ env.NAME }}.userdata.img.zst
@@ -377,7 +405,7 @@ jobs:
       # The split: this device's system image and device layer, and a
       # userdata image that boots them. The layers job checks the MP01's
       # against the Q25's system image, the one both ship.
-      - if: inputs.layers && env.DEVICE != 'jolla-jp2601'
+      - if: inputs.layers && (env.DEVICE == 'zinwa-q25' || env.DEVICE == 'minimal-mp01')
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: ${{ env.NAME }}${{ env.DEV }}.layers
