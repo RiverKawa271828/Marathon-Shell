@@ -1,10 +1,15 @@
 [Unit]
 Description=Marathon Shell OOM-score pinning sidecar
 Documentation=https://github.com/patrickjquinn/Marathon-Shell
-# Want greetd up first so there's something to pin. Not strict — the
-# sidecar polls every 5 s and pins whenever it finds the PID.
-After=greetd.service
-Wants=greetd.service
+# No greetd ordering on purpose. This unit is WantedBy=multi-user.target,
+# so a Wants/After edge toward greetd here closes an ordering cycle with
+# device units that legitimately pair After=multi-user.target + Before=
+# greetd.service (meizu20 first flash 2026-12-09: multi-user.target/start
+# waited on this unit, which waited on greetd, which waited on
+# meizu-touch, which waited on multi-user — the target never completed,
+# every job in the loop was dropped, graphics and devshell never came
+# up). The sidecar polls every 5 s and pins whenever it finds the PID,
+# so it does not need greetd up first.
 
 [Service]
 Type=simple
