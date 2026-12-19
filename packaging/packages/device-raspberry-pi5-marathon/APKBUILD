@@ -4,7 +4,7 @@
 pkgname=device-raspberry-pi5-marathon
 pkgdesc="Raspberry Pi 5 / CM5 — Marathon OS base port (no enclosure)"
 pkgver=1.0.0
-pkgrel=19
+pkgrel=20
 url="https://github.com/patrickjquinn/Marathon-Shell"
 license="Apache-2.0"
 arch="aarch64"
@@ -33,10 +33,8 @@ depends="
 	device-raspberry-pi5
 	linux-rpi-marathon
 	greetd-systemd
-	networkmanager-wifi
 	networkmanager-cli
 	wireless-tools
-	wpa_supplicant
 "
 makedepends=""
 install="$pkgname.post-install"

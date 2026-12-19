@@ -4,7 +4,7 @@
 pkgname=device-oneplus-enchilada-marathon
 pkgdesc="OnePlus 6 - Marathon OS Edition"
 pkgver=1.0.0
-pkgrel=8
+pkgrel=9
 url="https://github.com/patrickjquinn/Marathon-Shell"
 license="Apache-2.0"
 arch="aarch64"
@@ -15,11 +15,9 @@ depends="
 	linux-marathon
 	marathon-boot-logo
 	greetd-agreety
-	networkmanager-wifi
 	networkmanager-cli
 	iwd
 	wireless-tools
-	wpa_supplicant
 "
 makedepends=""
 install="$pkgname.post-install"
