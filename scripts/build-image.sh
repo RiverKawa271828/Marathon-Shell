@@ -331,6 +331,16 @@ if [ "$DEVICE" = jolla-jp2601 ]; then
     APORT=tensorflow-lite NO_DEPS=1 build_if_missing "tensorflow-lite" 'tensorflow-lite-[0-9]*.apk' \
         "$LIB/build-aport-apk.sh" "$APORTS_DIR/tensorflow-lite/APKBUILD"
 fi
+# Meizu 20 (m2381): the SM8550 kernel and base device package (depends on the
+# local kernel, so NO_DEPS=1). Its patched forks and firmware ride in through
+# device-meizu-meizu20-marathon's depends loop below.
+if [ "$DEVICE" = meizu-meizu20 ]; then
+    for aport in "$APORTS_DIR"/linux-meizu-meizu20 "$APORTS_DIR"/device-meizu-meizu20; do
+        name="$(basename "$aport")"
+        APORT="$name" NO_DEPS=1 build_if_missing "$name" "$name-[0-9]*.apk" \
+            "$LIB/build-aport-apk.sh" "$aport/APKBUILD"
+    done
+fi
 # marathon-shell's camera app builds against it (build-marathon-shell-apk.sh
 # installs it from mkosi.packages), on every device; the Q25's cameras also
 # need its software ISP patches, which postmarketOS's lacks.
