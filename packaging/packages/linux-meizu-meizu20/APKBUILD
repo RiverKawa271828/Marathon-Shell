@@ -1,0 +1,117 @@
+# Meizu 20 (m2381, SM8550 / kalama) mainline kernel.
+#
+# Source is the nura project's fork tarball: RiverKawa271828/linux-mobile-ports
+# branch meizu20-t4b (base silime master 587858367581, 7.3.0-rc merge window,
+# the DTS/panel/ath12k delta already in-tree as commits). The pinned tarball is
+# a GitHub release asset, regenerated per round with:
+#   git -C <fork> archive --format=tar.gz \
+#     --prefix=linux-meizu-meizu20-fork-v$pkgver/ meizu20-t4b
+# Marathon adds the GN5 lens binding and enables the DW9768 driver on top of
+# the Nura kernel and config.
+#
+# Boot chain (see devices/meizu/meizu20/BOOT-CHAINS.md): Mu-Silicium in boot_b
+# reads \nura\boot.conf from the ESP (recovery_a), hands the kernel its command
+# line as LoadOptions and the initramfs via EFI_LOAD_FILE2. CONFIG_CMDLINE
+# below is the rescue fallback for boot paths that pass no LoadOptions; it
+# keeps root=/dev/sda22 (userdata, ext4). Neither CMDLINE_FORCE nor
+# CMDLINE_FROM_BOOTLOADER is set, so LoadOptions win whenever they exist.
+# The DTB comes from Mu's firmware FV, not from /boot/dtbs; Mu's FdtBlob is
+# built from this same kernel tree, so DTS changes mean reflashing boot_b.
+#
+# The image wrapper (scripts/build-meizu20-image.sh) enforces the two-legs
+# rule: the ESP kernel (boot/vmlinuz-efi) and the rootfs /usr/lib/modules must
+# come from this same apk build.
+#
+# Specialized SM8550/Meizu 20 config (nura r182-r184, 2026-12-09): trimmed to
+# ARCH_QCOM + SM8550/m2381 hardware whitelist + generic mobile/container/
+# peripheral ecosystem (binderfs/namespaces/cgroups/netfilter/zram/erofs/USB/HID)
+# + EAS/UCLAMP (20 buckets + cgroup2) + RCU_LAZY/MGLRU/UDMABUF/NTSYNC/zstd-
+# compressed modules; DEBUG_INFO disabled, early power-lock cmdline flags
+# dropped (-74.3 mW idle), and build/package narrowed to single DTB + Image.
+pkgname=linux-meizu-meizu20
+pkgver=7.3.0_rc6
+pkgrel=185
+_flavor="meizu-meizu20"
+pkgdesc="Mainline kernel for Meizu 20 (SM8550)"
+arch="aarch64"
+_carch="arm64"
+url="https://github.com/RiverKawa271828/linux-mobile-ports"
+license="GPL-2.0-only"
+options="!strip !check !tracedeps"
+makedepends="
+	bash
+	bc
+	bison
+	clang
+	coreutils
+	findutils
+	flex
+	kmod
+	linux-headers
+	lld
+	llvm
+	openssl-dev
+	perl
+	python3
+	zstd
+	"
+source="linux-meizu-meizu20-fork-v$pkgver.tar.gz::https://github.com/RiverKawa271828/linux-mobile-ports/releases/download/v7.3.0_rc6-r184/linux-meizu-meizu20-fork-v$pkgver.tar.gz
+	0001-dt-bindings-media-add-giantec-gt9764.patch
+	0002-meizu20-connect-gn5-focus-lens.patch
+	config-$_flavor.$arch
+	"
+builddir="$srcdir/linux-meizu-meizu20-fork-v$pkgver"
+
+prepare() {
+	default_prepare
+	cp "$srcdir/config-$_flavor.$arch" .config
+}
+
+build() {
+	unset LDFLAGS
+	make ARCH="$_carch" LLVM=1 \
+		KBUILD_BUILD_VERSION="$((pkgrel + 1 ))-$_flavor" \
+		Image vmlinuz.efi modules qcom/sm8550-meizu-20.dtb
+}
+
+package() {
+	make modules_install \
+		ARCH="$_carch" \
+		LLVM=1 \
+		INSTALL_MOD_PATH="$pkgdir"/usr \
+		INSTALL_MOD_STRIP=1
+
+	# Single-DTB install (avoids compiling/installing 1,400+ unrelated DTBs)
+	install -Dm644 "$builddir"/arch/arm64/boot/dts/qcom/sm8550-meizu-20.dtb \
+		"$pkgdir"/boot/dtbs/qcom/sm8550-meizu-20.dtb
+
+	# pmOS/Mu convention: boot/vmlinuz = raw uncompressed arm64 Image
+	install -Dm644 "$builddir"/arch/arm64/boot/Image \
+		"$pkgdir"/boot/vmlinuz
+
+	# ESP/EFI-stub delivery: self-decompressing zboot PE (CONFIG_EFI_ZBOOT=y)
+	install -Dm644 "$builddir"/arch/arm64/boot/vmlinuz.efi \
+		"$pkgdir"/boot/vmlinuz-efi
+
+	# boot/config: the image wrapper's boot.conf composer reads
+	# CONFIG_CMDLINE from here (the aport config file is its fallback)
+	install -Dm644 "$builddir"/.config \
+		"$pkgdir"/boot/config
+
+	rm -f "$pkgdir"/usr/lib/modules/*/build "$pkgdir"/usr/lib/modules/*/source \
+		"$pkgdir"/lib/modules/*/build "$pkgdir"/lib/modules/*/source
+
+	install -D "$builddir"/include/config/kernel.release \
+		"$pkgdir"/usr/share/kernel/$_flavor/kernel.release
+	# the pack-time MZSF stamp (boot_b) sources the
+	# sysfb_primary_display offset from here, never a baked constant
+	install -Dm644 "$builddir"/System.map \
+		"$pkgdir"/usr/share/kernel/$_flavor/System.map
+}
+
+sha512sums="
+3a4b6053fc5ce45503f7a556d887e615eda848df6de5a4664ca14e2cd4ee2cf18efe4decb4b6a4ef2e4e1220fb5faa937f45d36e8bd822bfeca0d9ac6b99b9af  linux-meizu-meizu20-fork-v7.3.0_rc6.tar.gz
+1a54c2fdaead9ec26bfa078e600f65a049adeb2e820b6daa3d41859ba2eb758442210260c2ecad1281224d806255934ae811bb8265e46101e70d228588b7a74c  0001-dt-bindings-media-add-giantec-gt9764.patch
+dce5479e63a7542427b4943234e68bff5e029dfeb797cba5b55ab5ee390d5ee99c8ae84db968eaf3b4166f03f6125d2d1f02379c11d444ba5cffb1f2c71a6eb0  0002-meizu20-connect-gn5-focus-lens.patch
+66e86075877c680ce0e75541684a0821cfc0404bfcb1b236b09fbb7be5c595dda97c6e770cffe66daaa88385a2a0798583fd3b6d89363d7b6818f89da041f996  config-meizu-meizu20.aarch64
+"

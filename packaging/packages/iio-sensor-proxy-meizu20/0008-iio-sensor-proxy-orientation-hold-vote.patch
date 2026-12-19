@@ -1,0 +1,77 @@
+--- a/src/iio-sensor-proxy.c
++++ b/src/iio-sensor-proxy.c
+@@ -22,6 +22,14 @@
+ #include <gudev/gudev.h>
+ #include <polkit/polkit.h>
+ #include "drivers.h"
++
++/* Downstream (round 139): candidate orientation must hold this long
++ * (Android-style temporal vote) before the screen rotates. */
++#define ORIENTATION_HOLD_MS 400
++/* ...and motion keeps the orientation frozen for this long after the
++ * last out-of-band sample (shaking |a| repeatedly re-crosses 1g, so the
++ * magnitude gate alone lets flips through the in-band gaps). */
++#define ORIENTATION_QUIET_MS 1000
+ #include "orientation.h"
+ 
+ #include "iio-sensor-proxy-resources.h"
+@@ -54,6 +62,9 @@
+ 
+ 	/* Accelerometer */
+ 	OrientationUp previous_orientation;
++	OrientationUp pending_orientation;
++	gint64        pending_since_ms;
++	gint64        last_motion_ms;
+ 	Tilt          previous_tilt;
+ 
+ 	/* Light */
+@@ -863,15 +874,40 @@
+ 					readings->accel_x, readings->accel_y, readings->accel_z,
+ 					readings->scale);
+ 
+-	if (data->previous_orientation != orientation) {
+-		OrientationUp tmp;
+-
+-		tmp = data->previous_orientation;
+-		data->previous_orientation = orientation;
+-		send_dbus_event (data, PROP_ACCELEROMETER_ORIENTATION);
+-		g_debug ("Emitted orientation changed: from %s to %s",
+-			 orientation_to_string (tmp),
+-			 orientation_to_string (data->previous_orientation));
++	/* Downstream (round 139): Android-style temporal vote — a candidate
++	 * orientation must HOLD for ORIENTATION_HOLD_MS before it is
++	 * committed; a single noisy sample while handling the phone no
++	 * longer flips the screen. Motion (|a| out of the gravity band)
++	 * resets the candidate and keeps the commit frozen for
++	 * ORIENTATION_QUIET_MS — shaking re-crosses 1g continuously, so the
++	 * magnitude gate alone lets flips through the in-band gaps. */
++	gint64 now = g_get_monotonic_time () / 1000;
++	double mag2 = (double) readings->accel_x * readings->accel_x +
++		      (double) readings->accel_y * readings->accel_y +
++		      (double) readings->accel_z * readings->accel_z;
++	if (mag2 < 6.25 || mag2 > 225.0) { /* |a| outside ~[0.25g, 1.5g] */
++		data->last_motion_ms = now;
++		data->pending_orientation = ORIENTATION_UNDEFINED;
++	}
++
++	if (orientation != data->previous_orientation) {
++		if (orientation != data->pending_orientation) {
++			data->pending_orientation = orientation;
++			data->pending_since_ms = now;
++		} else if (now - data->pending_since_ms >= ORIENTATION_HOLD_MS &&
++			   now - data->last_motion_ms >= ORIENTATION_QUIET_MS) {
++			OrientationUp tmp;
++
++			tmp = data->previous_orientation;
++			data->previous_orientation = orientation;
++			data->pending_orientation = ORIENTATION_UNDEFINED;
++			send_dbus_event (data, PROP_ACCELEROMETER_ORIENTATION);
++			g_debug ("Emitted orientation changed: from %s to %s",
++				 orientation_to_string (tmp),
++				 orientation_to_string (data->previous_orientation));
++		}
++	} else {
++		data->pending_orientation = ORIENTATION_UNDEFINED;
+ 	}
+ 
+ 	tilt = tilt_calc (data->previous_tilt,

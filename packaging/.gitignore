@@ -36,6 +36,7 @@ packages/*/build/
 packages/*/pkg/
 packages/*/src/
 packages/*/*.tar.gz
+!packages/tqftpserv-meizu20/tqftpserv-1.0.tar.gz
 
 # Output images (too large for git)
 out/

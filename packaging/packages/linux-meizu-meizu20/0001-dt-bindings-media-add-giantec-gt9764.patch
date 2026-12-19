@@ -1,0 +1,30 @@
+From: Mingxuan Guo <gmx472@qq.com>
+Subject: [PATCH] dt-bindings: media: i2c: dongwoon,dw9768: add Giantec GT9764
+
+Allow a GT9764 compatible followed by GT9769. Both chips share the
+register model documented in Giantec's application note AN971.
+
+Link: https://lore.kernel.org/linux-media/tencent_D9A0A9BF766957BDB9C77A8EFA5941993908@qq.com/
+Signed-off-by: Mingxuan Guo <gmx472@qq.com>
+Acked-by: Krzysztof Kozlowski <krzysztof.kozlowski@oss.qualcomm.com>
+
+diff --git a/Documentation/devicetree/bindings/media/i2c/dongwoon,dw9768.yaml b/Documentation/devicetree/bindings/media/i2c/dongwoon,dw9768.yaml
+--- a/Documentation/devicetree/bindings/media/i2c/dongwoon,dw9768.yaml
++++ b/Documentation/devicetree/bindings/media/i2c/dongwoon,dw9768.yaml
+@@ -20,9 +20,13 @@
+ 
+ properties:
+   compatible:
+-    enum:
+-      - dongwoon,dw9768 # for DW9768 VCM
+-      - giantec,gt9769  # for GT9769 VCM
++    oneOf:
++      - enum:
++          - dongwoon,dw9768
++          - giantec,gt9769
++      - items:
++          - const: giantec,gt9764
++          - const: giantec,gt9769
+ 
+   reg:
+     maxItems: 1

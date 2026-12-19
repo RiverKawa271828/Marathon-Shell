@@ -1,0 +1,32 @@
+Subject: [PATCH] arm64: dts: qcom: meizu-20: connect the GN5 focus lens
+
+The stock GN5 actuator data identifies a GT9764BA at 8-bit address
+0x18 on CCI0 master 1. The stock actuator node supplies it from the
+2.8 V PM8008J LDO6. Use the module's 1.8 V IO rail for VIN and leave
+the sensor's existing analog supply sequence in place.
+
+Use the GT9769 fallback to bind the existing dw9768 driver.
+
+diff --git a/arch/arm64/boot/dts/qcom/sm8550-meizu-20.dts b/arch/arm64/boot/dts/qcom/sm8550-meizu-20.dts
+--- a/arch/arm64/boot/dts/qcom/sm8550-meizu-20.dts
++++ b/arch/arm64/boot/dts/qcom/sm8550-meizu-20.dts
+@@ -1944,9 +1944,19 @@
+  * clock-lanes（fork csiphy CPHY 分支按此判别）。】
+  */
+ &cci0_i2c1 {
++	gn5_lens: camera-lens@c {
++		compatible = "giantec,gt9764", "giantec,gt9769";
++		reg = <0x0c>;
++
++		vin-supply = <&pm8008i_l5>;
++		vdd-supply = <&pm8008j_l6>;
++	};
++
+ 	s5kgn5sp: camera-sensor@3d {
+ 		compatible = "samsung,s5kgn5sp";
+ 		reg = <0x3d>;
++
++		lens-focus = <&gn5_lens>;
+ 
+ 		orientation = <1>;	/* rear */
+ 		rotation = <270>;	/* yaw 180 x roll 90, 3P9 同款家族 */
