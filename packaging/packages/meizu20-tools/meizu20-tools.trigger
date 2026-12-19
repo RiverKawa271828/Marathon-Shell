@@ -1,12 +1,14 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Upgrade = binary swap WITHOUT process restart (r15 lesson: three shake
-# threshold rounds shipped while PID 50537 kept running the r10 binary).
-# This package touches /usr/bin only for its own binaries, so restart the
-# shake daemon whenever they land. daemon-reload first: the package also
-# ships unit files, and PID 1 keeps stale in-memory defs without it.
+# Presets enable the shake service at first install without starting it.
+# Start it on a running system and reload its binary and unit on upgrades.
 systemctl daemon-reload 2>/dev/null || true
-systemctl try-restart ringlight-sensor.service 2>/dev/null || true
+if systemctl --quiet is-active multi-user.target &&
+	systemctl --quiet is-enabled ringlight-sensor.service; then
+	systemctl restart ringlight-sensor.service 2>/dev/null || true
+else
+	systemctl try-restart ringlight-sensor.service 2>/dev/null || true
+fi
 # prox-guard was retired in r52 (pocket blanking belongs in the shell, while
 # the proximity sensor driver itself stays active via iio-sensor-proxy). Clean
 # up any leftover user-unit enablement/running instance on upgrade across all

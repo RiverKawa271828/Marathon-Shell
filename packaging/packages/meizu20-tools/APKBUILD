@@ -24,7 +24,7 @@
 #
 pkgname=meizu20-tools
 pkgver=0.2.0
-pkgrel=52
+pkgrel=53
 _commit=c970c257d45ddc21b1935660deb7de6eaa15e305
 pkgdesc="Meizu 20 toolbox for Marathon: LED ring effects + shake trigger + boot animation + GNSS/compass GUI"
 url="https://github.com/RiverKawa271828/meizu20-tools"
@@ -35,6 +35,7 @@ depends="libssc iproute2"
 options="!check"
 makedepends="qt6-qtbase-dev qt6-qtdeclarative-dev glib-dev libssc-dev"
 source="$pkgname-$_commit.tar.gz::https://github.com/RiverKawa271828/meizu20-tools/archive/$_commit.tar.gz
+	marathon-launcher-size.patch
 	meizu20-tools.trigger
 	"
 builddir="$srcdir/$pkgname-$_commit"
@@ -100,8 +101,10 @@ package() {
 		"$pkgdir"/usr/lib/systemd/system-preset/80-ringlight.preset
 	install -Dm644 "$builddir"/meizu20-tools.desktop \
 		"$pkgdir"/usr/share/applications/meizu20-tools.desktop
+	sed -i 's|^Icon=meizu20-tools$|Icon=meizu20-tools-launcher|' \
+		"$pkgdir"/usr/share/applications/meizu20-tools.desktop
 	install -Dm644 "$builddir"/meizu20-tools.svg \
-		"$pkgdir"/usr/share/icons/hicolor/scalable/apps/meizu20-tools.svg
+		"$pkgdir"/usr/share/icons/hicolor/scalable/apps/meizu20-tools-launcher.svg
 	install -Dm644 "$builddir"/ringlight.conf \
 		"$pkgdir"/usr/lib/tmpfiles.d/ringlight.conf
 	install -Dm644 "$builddir"/50-ringlight-marathon.rules \
@@ -118,5 +121,6 @@ package() {
 
 sha512sums="
 b042bfa0feb96978c2455138acde15418bc9ea5c06a290fa5113d01256837f7858e86cc7609118372d61c3ec69f6ce5e82d08a2e47c7fccfa2d9e7952c4fbd49  meizu20-tools-$_commit.tar.gz
-e504ac1845f50b406c6ac5d919a820240e309f1ac70a3ad56436144924a32c7d87835f851da3a75dd52c8d1dc81431ded27183424f9d86494aa2eacedf70da47  meizu20-tools.trigger
+a49fc8006ae56d0634ac1175e0b8df5325555c3611942ce4150e4104d995dad3ce9bd924e6dfeec20f7c4c2a1aec2481f91d993656ae9238d70f6ab91b776238  marathon-launcher-size.patch
+9eb6b8e6ad9f2697a5996248d446861f9d574e56c755c1f0523d29416a425293696d03dcb6ad76e6a7e59c9961acc779339e71313c625018ed093f8834cd4e66  meizu20-tools.trigger
 "
