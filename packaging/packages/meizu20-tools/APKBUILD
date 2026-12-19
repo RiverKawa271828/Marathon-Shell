@@ -1,0 +1,126 @@
+# Meizu 20 toolbox for Marathon OS: LED ring effects + shake trigger + boot
+# animation + GNSS/compass GUI (standalone pure-QtQuick frontend, zero KF6
+# deps). License: GPL-3.0-or-later, from
+# github.com/RiverKawa271828/meizu20-tools (pinned source commit).
+#
+# Differences from the Plasma/Nura build:
+#  - depends: NO kirigami/kirigami-addons — the GUI auto-selects
+#    /usr/share/ringlight/marathon/Main.qml (QtQuick.Controls.Basic +
+#    Style.js tokens) via XDG_CURRENT_DESKTOP. Qt6 .so deps resolve from
+#    the link trace (qt6-qtbase/qt6-qtdeclarative/Qt6DBus).
+#  - polkit: ships 50-ringlight-marathon.rules (subject.user == "user"
+#    scoping) — Marathon Shell has no polkit AuthenticationAgent, so
+#    auth_admin prompts can never be answered; accidental-tap protection
+#    lives in the GUI's arm/off confirmation dialog instead. Same pattern
+#    as 50-marathon-power.rules / 50-marathon-deckard.rules.
+#  - NO prox-guard: retired upstream in r52 (pocket blanking belongs in
+#    the shell; Marathon's Display already has proximityBlanked and only
+#    needs the SensorProxy proximity channel wired, like display_light.rs).
+#  - iproute2 in depends: NetCtl shells `ip -o addr/link`; busybox ip
+#    lacks -o and the Network page would silently empty (deckard pulled
+#    iproute2 in, but nothing else did).
+#  - NO system preset beyond 80-ringlight.preset (shake sensor enabled,
+#    boot show disabled — same semantics as on pmOS).
+#
+pkgname=meizu20-tools
+pkgver=0.2.0
+pkgrel=53
+_commit=c970c257d45ddc21b1935660deb7de6eaa15e305
+pkgdesc="Meizu 20 toolbox for Marathon: LED ring effects + shake trigger + boot animation + GNSS/compass GUI"
+url="https://github.com/RiverKawa271828/meizu20-tools"
+license="GPL-3.0-or-later"
+arch="aarch64"
+triggers="meizu20-tools.trigger=/usr/bin"
+depends="libssc iproute2"
+options="!check"
+makedepends="qt6-qtbase-dev qt6-qtdeclarative-dev glib-dev libssc-dev"
+source="$pkgname-$_commit.tar.gz::https://github.com/RiverKawa271828/meizu20-tools/archive/$_commit.tar.gz
+	marathon-launcher-size.patch
+	meizu20-tools.trigger
+	"
+builddir="$srcdir/$pkgname-$_commit"
+
+build() {
+	# C engine: explicit list — ringlight-sensor.c must NOT glob in (it
+	# links glib/libssc, the engine stays dependency-free)
+	gcc $CFLAGS -o "$builddir"/ringlight \
+		"$builddir"/src/core.c "$builddir"/src/effects.c "$builddir"/src/main.c \
+		"$builddir"/src/eff_chase.c "$builddir"/src/eff_flow.c "$builddir"/src/eff_breath.c \
+		"$builddir"/src/eff_alternate.c "$builddir"/src/eff_breath2.c \
+		"$builddir"/src/eff_random.c "$builddir"/src/eff_dice.c
+	# Qt GUI, standalone frontend auto-selected (XDG_CURRENT_DESKTOP=marathon
+	# -> gui/marathon/Main.qml); links libssc for the raw mag+accel compass,
+	# gui/svqmi.c = plain-C QRTR side-channel for BeiDou SV counts (no libqmi)
+	/usr/lib/qt6/libexec/moc "$builddir"/gui/main.cpp -o "$builddir"/main.moc
+	g++ -O2 $CXXFLAGS -I"$builddir" "$builddir"/gui/main.cpp \
+		"$builddir"/gui/svqmi.c \
+		-o "$builddir"/ringlight-gui \
+		$(pkg-config --cflags --libs Qt6Quick Qt6Qml Qt6DBus libssc)
+	# shake trigger (glib + libssc)
+	gcc $CFLAGS -o "$builddir"/ringlight-sensor "$builddir"/src/ringlight-sensor.c \
+		$(pkg-config --cflags --libs libssc) -lm
+	# headless SV harness (pure C, zero deps)
+	gcc $CFLAGS -o "$builddir"/svqmi-test \
+		"$builddir"/gui/svqmi.c "$builddir"/gui/svqmi-test.c
+}
+
+package() {
+	install -Dm755 "$builddir"/ringlight \
+		"$pkgdir"/usr/bin/ringlight
+	install -Dm755 "$builddir"/ringlight-gui \
+		"$pkgdir"/usr/bin/ringlight-gui
+	install -Dm755 "$builddir"/ringlight-sensor \
+		"$pkgdir"/usr/bin/ringlight-sensor
+	# standalone Marathon frontend (main.cpp picks marathon/Main.qml on
+	# XDG_CURRENT_DESKTOP=marathon, or via --ui marathon / --qml)
+	install -Dm644 "$builddir"/gui/marathon/Main.qml \
+		"$pkgdir"/usr/share/ringlight/marathon/Main.qml
+	install -Dm644 "$builddir"/gui/marathon/LightShowPage.qml \
+		"$pkgdir"/usr/share/ringlight/marathon/LightShowPage.qml
+	install -Dm644 "$builddir"/gui/marathon/GnssPage.qml \
+		"$pkgdir"/usr/share/ringlight/marathon/GnssPage.qml
+	install -Dm644 "$builddir"/gui/marathon/NetworkPage.qml \
+		"$pkgdir"/usr/share/ringlight/marathon/NetworkPage.qml
+	install -Dm644 "$builddir"/gui/marathon/CompassDial.qml \
+		"$pkgdir"/usr/share/ringlight/marathon/CompassDial.qml
+	install -Dm644 "$builddir"/gui/marathon/BubbleLevel.qml \
+		"$pkgdir"/usr/share/ringlight/marathon/BubbleLevel.qml
+	install -Dm644 "$builddir"/gui/marathon/TogglePill.qml \
+		"$pkgdir"/usr/share/ringlight/marathon/TogglePill.qml
+	install -Dm644 "$builddir"/gui/marathon/Style.js \
+		"$pkgdir"/usr/share/ringlight/marathon/Style.js
+	install -Dm644 "$builddir"/LICENSE \
+		"$pkgdir"/usr/share/licenses/$pkgname/LICENSE
+	install -Dm644 "$builddir"/ringlight-boot.service \
+		"$pkgdir"/usr/lib/systemd/system/ringlight-boot.service
+	install -Dm644 "$builddir"/ringlight-live.service \
+		"$pkgdir"/usr/lib/systemd/system/ringlight-live.service
+	install -Dm644 "$builddir"/ringlight-sensor.service \
+		"$pkgdir"/usr/lib/systemd/system/ringlight-sensor.service
+	install -Dm644 "$builddir"/80-ringlight.preset \
+		"$pkgdir"/usr/lib/systemd/system-preset/80-ringlight.preset
+	install -Dm644 "$builddir"/meizu20-tools.desktop \
+		"$pkgdir"/usr/share/applications/meizu20-tools.desktop
+	sed -i 's|^Icon=meizu20-tools$|Icon=meizu20-tools-launcher|' \
+		"$pkgdir"/usr/share/applications/meizu20-tools.desktop
+	install -Dm644 "$builddir"/meizu20-tools.svg \
+		"$pkgdir"/usr/share/icons/hicolor/scalable/apps/meizu20-tools-launcher.svg
+	install -Dm644 "$builddir"/ringlight.conf \
+		"$pkgdir"/usr/lib/tmpfiles.d/ringlight.conf
+	install -Dm644 "$builddir"/50-ringlight-marathon.rules \
+		"$pkgdir"/usr/share/polkit-1/rules.d/50-ringlight-marathon.rules
+	install -Dm644 "$builddir"/org.meizu20.tools.policy \
+		"$pkgdir"/usr/share/polkit-1/actions/org.meizu20.tools.policy
+	install -Dm755 "$builddir"/led-helper \
+		"$pkgdir"/usr/lib/ringlight/led-helper
+	install -Dm755 "$builddir"/svqmi-test \
+		"$pkgdir"/usr/lib/ringlight/svqmi-test
+	install -Dm755 "$srcdir"/meizu20-tools.trigger \
+		"$pkgdir"/usr/bin/meizu20-tools.trigger
+}
+
+sha512sums="
+b042bfa0feb96978c2455138acde15418bc9ea5c06a290fa5113d01256837f7858e86cc7609118372d61c3ec69f6ce5e82d08a2e47c7fccfa2d9e7952c4fbd49  meizu20-tools-$_commit.tar.gz
+a49fc8006ae56d0634ac1175e0b8df5325555c3611942ce4150e4104d995dad3ce9bd924e6dfeec20f7c4c2a1aec2481f91d993656ae9238d70f6ab91b776238  marathon-launcher-size.patch
+9eb6b8e6ad9f2697a5996248d446861f9d574e56c755c1f0523d29416a425293696d03dcb6ad76e6a7e59c9961acc779339e71313c625018ed093f8834cd4e66  meizu20-tools.trigger
+"
