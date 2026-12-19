@@ -72,11 +72,16 @@ for d in /etc/NetworkManager/system-connections $CONFEXT/etc/NetworkManager/syst
 done
 [ $nm = 1 ] || echo "ok   wifi: no baked connections"
 
-init=$(debugfs -R "stat /usr/sbin/init" "$ROOT" 2> /dev/null | sed -n 's/^Fast link dest: "\(.*\)"$/\1/p')
-case $init in
-    *systemd) echo "ok   init: /usr/sbin/init -> $init" ;;
-    *) bad "init: /usr/sbin/init -> '${init:-not a symlink}', not systemd" ;;
-esac
+# The pmOS initramfs calls switch_root with /sbin/init. An unpacked
+# package can replace the top-level /sbin symlink while /usr/sbin/init
+# still points to systemd, so check the path used at boot as well.
+for path in /usr/sbin/init /sbin/init; do
+    init=$(debugfs -R "stat $path" "$ROOT" 2> /dev/null | sed -n 's/^Fast link dest: "\(.*\)"$/\1/p')
+    case $init in
+        *systemd) echo "ok   init: $path -> $init" ;;
+        *) bad "init: $path must point to systemd (found '${init:-no symlink}')" ;;
+    esac
+done
 
 dir=$(dirname "$SUMS")
 [ -s "$SUMS" ] || bad "sums: $SUMS is empty"
