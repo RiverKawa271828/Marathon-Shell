@@ -1,0 +1,21 @@
+# The provider database lacks China Broadnet. Keep its manual APN
+# available, since NM can autoconnect before it learns the SIM operator.
+[connection]
+id=meizu-mobile-data
+uuid=30e37ba8-54b4-4df5-953d-9570be1d05c8
+type=gsm
+autoconnect=false
+
+[gsm]
+apn=cbnet
+sim-operator-id=46015
+
+[ipv4]
+dns-search=cellular
+method=auto
+
+[ipv6]
+addr-gen-mode=default
+method=disabled
+
+[proxy]

@@ -1,0 +1,22 @@
+# Use the provider database's internet APN (cmnet for China Mobile).
+# Keep the UUID from the original China Mobile profile for upgrades.
+# The search domain lets NM publish carrier DNS to resolved while Wi-Fi
+# owns the default route.
+[connection]
+id=meizu-mobile-data-auto
+uuid=66605443-662a-462b-91f7-96f76e4d4197
+type=gsm
+autoconnect=true
+
+[gsm]
+auto-config=true
+
+[ipv4]
+dns-search=cellular
+method=auto
+
+[ipv6]
+addr-gen-mode=default
+method=disabled
+
+[proxy]

@@ -1,0 +1,12 @@
+[Unit]
+Description=Meizu 20: runtime power config (THP madvise / cpuidle menu / uclamp)
+# nura r109-r113 runtime power config adapted for Marathon (greetd session).
+After=greetd.service
+
+[Service]
+Type=oneshot
+ExecStart=/bin/sh /usr/lib/meizu20/meizu-power-config.sh
+TimeoutStartSec=120
+
+[Install]
+WantedBy=graphical.target

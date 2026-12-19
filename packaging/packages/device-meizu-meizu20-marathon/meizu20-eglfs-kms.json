@@ -1,0 +1,7 @@
+{
+    "device": "/dev/dri/card0",
+    "hwcursor": false,
+    "outputs": [
+        { "name": "DSI-1", "mode": "current", "primary": true }
+    ]
+}

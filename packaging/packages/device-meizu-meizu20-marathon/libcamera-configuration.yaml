@@ -1,0 +1,7 @@
+version: 1
+configuration:
+  software_isp:
+    # The CAMSS input keeps its kernel buffers. Only processed output uses this heap.
+    use_system_heap: true
+    # The binned front sensor is Gr-first on this board.
+    s5kgd2sp03_binned_grbg: true

@@ -1,0 +1,27 @@
+# DRAFT: rename to socs/sm8550.toml once a device manifest references it.
+# Not read by tools/devices/devices.py while the name ends in .proposed.
+#
+# Facts shared by every SM8550 board. The Meizu 20 (m2381) is the first
+# board this was written for; keep board-specific values in its device
+# manifest.
+schema = 1
+id = "sm8550"
+name = "Qualcomm Snapdragon 8 Gen 2"
+arch = "aarch64"
+cpu = "1x Cortex-X3 @ 3.2 GHz + 2x Cortex-A715 + 2x Cortex-A710 + 3x Cortex-A510"
+display_controller = "MDSS DPU + MIPI DSI"
+
+[gpu]
+name = "Adreno 740"
+render_node = "/dev/dri/renderD128"
+
+# Never measured under Marathon: MSAA stays off until a frame-time test
+# says otherwise (same rule as sdm845.toml).
+[gpu.stacks.mesa-freedreno]
+driver = "msm (freedreno)"
+gles_max = "3.2"
+msaa = false
+
+[profile]
+# The nura daily governor; ondemand ramps too late for touch-driven work.
+cpu_governor = "schedutil"

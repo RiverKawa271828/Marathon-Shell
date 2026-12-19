@@ -1,0 +1,10 @@
+# Meizu 20 (m2381): the SSC accel/proximity type tags, without which
+# iio-sensor-proxy sees only ssc-light ssc-compass and the sensors never
+# register even with the SSC chain fully up (live-proven 2026-12-09:
+# HasAccelerometer/HasProximity false -> true after this tag landed;
+# ssccli sampled the accel fine the whole time).
+# Source: nura main postmarketos-base-ui
+# (rootfs-usr-lib-udev-rules.d-90-iio-sensor-proxy-proximity-sensor-enable.rules),
+# absent from the duranium base-ui snapshot this image bakes.
+SUBSYSTEM=="misc", KERNEL=="fastrpc-adsp*", ENV{IIO_SENSOR_PROXY_TYPE}+="ssc-accel ssc-proximity"
+SUBSYSTEM=="misc", KERNEL=="fastrpc-sdsp*", ENV{IIO_SENSOR_PROXY_TYPE}+="ssc-accel ssc-proximity"
