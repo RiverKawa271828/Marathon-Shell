@@ -178,14 +178,6 @@ namespace {
             list.set(controls::FrameDurationLimits, {kFrameDuration, kFrameDuration});
     }
 
-    // A photo's buffer, mapped, and the allocator that owns it.
-    struct StillHold {
-        std::shared_ptr<FrameBufferAllocator> allocator;
-        void                                 *data;
-        size_t                                length;
-        int                                   fd;
-    };
-
 } // namespace
 
 CameraSession::CameraSession()
@@ -323,13 +315,6 @@ void CameraSession::reconcile() {
     }
     if (reconfigure && !configureViewfinder(wanted.size))
         return;
-    if (!m_configured) {
-        if (const int ret = m_camera->configure(m_config.get()); ret < 0) {
-            fail(QStringLiteral("Could not configure the camera: %1").arg(strerror(-ret)));
-            return;
-        }
-        m_configured = true;
-    }
     if (!startViewfinder())
         return;
     emit streamingChanged(true);
@@ -370,28 +355,29 @@ bool CameraSession::open(const QString &id) {
 void CameraSession::close() {
     if (!m_camera)
         return;
-    m_requests.clear();
-    for (const auto &[buffer, mapping] : m_mappings)
-        munmap(const_cast<uchar *>(mapping.data), mapping.length);
-    m_mappings.clear();
-    m_allocator.reset();
-    m_config.reset();
-    m_configured = false;
-    m_size       = {};
+    clearViewfinderBuffers();
     m_camera->requestCompleted.disconnect(this);
     m_camera->release();
     m_camera.reset();
     m_cameraId.clear();
 }
 
-bool CameraSession::configureViewfinder(const QSize &size) {
+void CameraSession::clearViewfinderBuffers() {
+    {
+        QMutexLocker locked(&m_controlLock);
+        m_triggerRequest = nullptr;
+        m_scanning       = false;
+    }
     m_requests.clear();
     for (const auto &[buffer, mapping] : m_mappings)
         munmap(const_cast<uchar *>(mapping.data), mapping.length);
     m_mappings.clear();
     m_allocator.reset();
     m_config.reset();
-    m_configured = false;
+}
+
+bool CameraSession::configureViewfinder(const QSize &size) {
+    clearViewfinderBuffers();
     m_pool.clear();
 
     std::unique_ptr<CameraConfiguration> config =
@@ -437,7 +423,6 @@ bool CameraSession::configureViewfinder(const QSize &size) {
     m_allocator  = std::move(allocator);
     m_config     = std::move(config);
     m_size       = size;
-    m_configured = true;
     qWarning().noquote() << "[CameraSession] Viewfinder"
                          << QString::fromStdString(m_config->at(0).toString());
     return true;
@@ -601,34 +586,26 @@ void CameraSession::requestCompleted(Request *request) {
         if (--m_stillFrames != 0)
             return;
         const StreamConfiguration &stream = request->buffers().begin()->first->configuration();
-        auto *hold = new StillHold{m_stillAllocator, nullptr, mappedLength(buffer),
-                                   buffer->planes().front().fd.get()};
-        hold->data = mmap(nullptr, hold->length, PROT_READ, MAP_SHARED, hold->fd, 0);
+        const size_t length = mappedLength(buffer);
+        const auto &plane = buffer->planes().front();
+        const int fd = plane.fd.get();
+        void *const data = mmap(nullptr, length, PROT_READ, MAP_SHARED, fd, 0);
         QImage image;
-        if (hold->data != MAP_FAILED && stream.pixelFormat == formats::NV12) {
-            syncForCpu(hold->fd, true);
-            image =
-                QImage(int(stream.size.width), int(stream.size.height), QImage::Format_RGBX8888);
-            nv12ToRgbx(static_cast<const uchar *>(hold->data) + buffer->planes().front().offset,
-                       stream.stride, int(stream.size.height), 1, image);
-            syncForCpu(hold->fd, false);
-            munmap(hold->data, hold->length);
-            delete hold;
-        } else if (hold->data != MAP_FAILED) {
-            syncForCpu(hold->fd, true);
-            image = QImage(
-                static_cast<const uchar *>(hold->data) + buffer->planes().front().offset,
-                int(stream.size.width), int(stream.size.height), int(stream.stride),
-                QImage::Format_RGBX8888,
-                [](void *info) {
-                    auto *held = static_cast<StillHold *>(info);
-                    syncForCpu(held->fd, false);
-                    munmap(held->data, held->length);
-                    delete held;
-                },
-                hold);
-        } else {
-            delete hold;
+        if (data != MAP_FAILED) {
+            const auto *pixels = static_cast<const uchar *>(data) + plane.offset;
+            const int width = int(stream.size.width), height = int(stream.size.height);
+            syncForCpu(fd, true);
+            if (stream.pixelFormat == formats::NV12) {
+                image = QImage(width, height, QImage::Format_RGBX8888);
+                if (!image.isNull())
+                    nv12ToRgbx(pixels, stream.stride, height, 1, image);
+            } else {
+                // The viewfinder can reuse the DMA heap while the photo is being saved.
+                image = QImage(pixels, width, height, int(stream.stride), QImage::Format_RGBX8888)
+                            .copy();
+            }
+            syncForCpu(fd, false);
+            munmap(data, length);
         }
         emit stillCaptured(image);
         QMetaObject::invokeMethod(this, &CameraSession::finishStill, Qt::QueuedConnection);
@@ -735,17 +712,26 @@ void CameraSession::takeStill(const QSize &size) {
         return;
     }
     stopCamera();
-    m_configured = false;
+    // The last preview is already a copy. Release its DMA buffers before
+    // asking the still stream for a separate set from the same heap.
+    clearViewfinderBuffers();
     std::unique_ptr<CameraConfiguration> config =
         m_camera->generateConfiguration({StreamRole::StillCapture});
+    if (!config || config->empty()) {
+        emit error(QStringLiteral("Could not configure a photo stream"));
+        emit stillFinished();
+        reconcile();
+        return;
+    }
     StreamConfiguration &stream = config->at(0);
     stream.pixelFormat          = kFormat;
     stream.size                 = Size(size.width(), size.height());
     stream.bufferCount          = kStillFrames;
-    auto allocator              = std::make_shared<FrameBufferAllocator>(m_camera);
+    auto allocator              = std::make_unique<FrameBufferAllocator>(m_camera);
     if (config->validate() == CameraConfiguration::Invalid ||
         (stream.pixelFormat != kFormat && stream.pixelFormat != formats::NV12) ||
         m_camera->configure(config.get()) < 0 || allocator->allocate(stream.stream()) < 0) {
+        allocator.reset();
         emit error(QStringLiteral("Could not take a photo at %1x%2")
                        .arg(QString::number(size.width()), QString::number(size.height())));
         emit stillFinished();
@@ -756,8 +742,17 @@ void CameraSession::takeStill(const QSize &size) {
     m_stillAllocator = std::move(allocator);
     for (const std::unique_ptr<FrameBuffer> &buffer : m_stillAllocator->buffers(stream.stream())) {
         std::unique_ptr<Request> request = m_camera->createRequest(kStillCookie);
-        request->addBuffer(stream.stream(), buffer.get());
+        if (!request || request->addBuffer(stream.stream(), buffer.get()) < 0) {
+            emit error(QStringLiteral("Could not prepare a photo request"));
+            finishStill();
+            return;
+        }
         m_stillRequests.push_back(std::move(request));
+    }
+    if (m_stillRequests.empty()) {
+        emit error(QStringLiteral("No photo buffers available"));
+        finishStill();
+        return;
     }
     // Reconfigured, the autofocus starts a new scan: the photo keeps the lens where it was.
     ControlList &first = m_stillRequests.front()->controls();
@@ -781,8 +776,13 @@ void CameraSession::takeStill(const QSize &size) {
         finishStill();
         return;
     }
-    for (const std::unique_ptr<Request> &request : m_stillRequests)
-        m_camera->queueRequest(request.get());
+    for (const std::unique_ptr<Request> &request : m_stillRequests) {
+        if (m_camera->queueRequest(request.get()) < 0) {
+            emit error(QStringLiteral("Could not queue a photo request"));
+            finishStill();
+            return;
+        }
+    }
 }
 
 void CameraSession::finishStill() {

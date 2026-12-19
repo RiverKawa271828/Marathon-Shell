@@ -88,6 +88,7 @@ SettingsBase {
         // Labels for several back cameras, e.g. normal, macro and wide angle
         // ["1.0", "2.0", "0.6"] (backCameraLabels() above).
         property var backCameraLabels: []
+        property int backCameraRotationOffset: 0
 
         property int portraitCaptureButtonLocation: 3
         property int landscapeCaptureButtonLocation: 5

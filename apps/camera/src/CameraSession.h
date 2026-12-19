@@ -130,6 +130,7 @@ class CameraSession : public QObject {
     void                                            reconcile();
     bool                                            open(const QString &id);
     void                                            close();
+    void                                            clearViewfinderBuffers();
     bool                                            configureViewfinder(const QSize &size);
     bool                                            startViewfinder();
     void                                            stopCamera();
@@ -145,8 +146,6 @@ class CameraSession : public QObject {
     QString                                         m_cameraId;
     std::unique_ptr<libcamera::CameraConfiguration> m_config;
     QSize                                           m_size;
-    // The camera runs m_config, not a photo's.
-    bool                                              m_configured = false;
     std::unique_ptr<libcamera::FrameBufferAllocator>  m_allocator;
     std::vector<std::unique_ptr<libcamera::Request>>  m_requests;
     std::map<const libcamera::FrameBuffer *, Mapping> m_mappings;
@@ -179,7 +178,7 @@ class CameraSession : public QObject {
     std::atomic<bool>   m_reconcilePosted{false};
 
     // A photo: its buffers, and the frames left until its own.
-    std::shared_ptr<libcamera::FrameBufferAllocator> m_stillAllocator;
+    std::unique_ptr<libcamera::FrameBufferAllocator> m_stillAllocator;
     std::vector<std::unique_ptr<libcamera::Request>> m_stillRequests;
     std::atomic<int>                                 m_stillFrames{0};
     bool                                             m_stillActive = false;
