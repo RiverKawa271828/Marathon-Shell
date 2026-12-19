@@ -124,7 +124,12 @@ else
     fi
 
     echo "==> stage 1: host prerequisites"
-    bash "$LIB/check-host.sh"
+    # Only QEMU's boot/verify harness needs its emulator and firmware tools.
+    if [ "$PACKAGES_ONLY" -eq 1 ] || [ "$DEVICE" != "qemu-aarch64" ]; then
+        bash "$LIB/check-host.sh" packages
+    else
+        bash "$LIB/check-host.sh" qemu
+    fi
     bash "$LIB/check-build-storage.sh" "${MARATHON_BUILD_DIR:-$HOME/.cache/marathon-build}" \
         "${XDG_CACHE_HOME:-$HOME/.cache}/mkosi" ${MARATHON_APK_WORK_DIR:+"$MARATHON_APK_WORK_DIR"}
 
