@@ -47,6 +47,7 @@ tar -C "$PILOT_SRC" --exclude=crates/target --exclude=apps/pilot/target \
     -czf "$WORK_DIR/source.tar.gz" crates apps/pilot apps/reef tools/keel-launcher
 
 podman run --rm -i \
+    ${MARATHON_PODMAN_ARCH_ARGS:-} \
     --net=host \
     -e PILOT_PKGS="$PILOT_PKGS" \
     -e CARGO_HOME=/work/cargo \

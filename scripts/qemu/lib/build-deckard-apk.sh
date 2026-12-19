@@ -30,6 +30,7 @@ if [ -n "${DECKARD_SRC:-}" ]; then
 fi
 
 podman run --rm -i \
+    ${MARATHON_PODMAN_ARCH_ARGS:-} \
     --security-opt label=disable \
     --net=host \
     -e LOCAL_COMMIT="$LOCAL_COMMIT" \

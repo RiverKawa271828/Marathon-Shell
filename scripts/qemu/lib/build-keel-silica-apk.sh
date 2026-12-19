@@ -35,6 +35,7 @@ git -C "$KEEL_SRC" archive --format=tar.gz --prefix=Marathon-Shell-main/ \
 echo "keel source: $KEEL_SRC @ $(git -C "$KEEL_SRC" rev-parse --short HEAD)"
 
 podman run --rm -i \
+    ${MARATHON_PODMAN_ARCH_ARGS:-} \
     --net=host \
     -e TARGET="$TARGET" \
     -v "$APORTS_SRC:/aports-src:z,ro" \
