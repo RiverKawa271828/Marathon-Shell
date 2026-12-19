@@ -1,8 +1,7 @@
 # Meizu 20 toolbox for Marathon OS: LED ring effects + shake trigger + boot
 # animation + GNSS/compass GUI (standalone pure-QtQuick frontend, zero KF6
 # deps). License: GPL-3.0-or-later, from
-# github.com/RiverKawa271828/meizu20-tools (pinned GitHub Release tarball,
-# same shape as nura's device/downstream/meizu20-tools aport).
+# github.com/RiverKawa271828/meizu20-tools (pinned source commit).
 #
 # Differences from the Plasma/Nura build:
 #  - depends: NO kirigami/kirigami-addons — the GUI auto-selects
@@ -23,11 +22,10 @@
 #  - NO system preset beyond 80-ringlight.preset (shake sensor enabled,
 #    boot show disabled — same semantics as on pmOS).
 #
-# Checksums are recomputed by scripts/qemu/lib/build-aport-apk.sh
-# (`abuild -F checksum`) from the pinned URL; SKIP like keel-silica's.
 pkgname=meizu20-tools
 pkgver=0.2.0
 pkgrel=52
+_commit=c970c257d45ddc21b1935660deb7de6eaa15e305
 pkgdesc="Meizu 20 toolbox for Marathon: LED ring effects + shake trigger + boot animation + GNSS/compass GUI"
 url="https://github.com/RiverKawa271828/meizu20-tools"
 license="GPL-3.0-or-later"
@@ -36,8 +34,10 @@ triggers="meizu20-tools.trigger=/usr/bin"
 depends="libssc iproute2"
 options="!check"
 makedepends="qt6-qtbase-dev qt6-qtdeclarative-dev glib-dev libssc-dev"
-source="$pkgname-$pkgver-r$pkgrel.tar.gz::https://github.com/RiverKawa271828/meizu20-tools/releases/download/v$pkgver-r$pkgrel/$pkgname-$pkgver-r$pkgrel.tar.gz"
-builddir="$srcdir/$pkgname-$pkgver-r$pkgrel"
+source="$pkgname-$_commit.tar.gz::https://github.com/RiverKawa271828/meizu20-tools/archive/$_commit.tar.gz
+	meizu20-tools.trigger
+	"
+builddir="$srcdir/$pkgname-$_commit"
 
 build() {
 	# C engine: explicit list — ringlight-sensor.c must NOT glob in (it
@@ -112,10 +112,11 @@ package() {
 		"$pkgdir"/usr/lib/ringlight/led-helper
 	install -Dm755 "$builddir"/svqmi-test \
 		"$pkgdir"/usr/lib/ringlight/svqmi-test
-	install -Dm755 "$builddir"/meizu20-tools.trigger \
+	install -Dm755 "$srcdir"/meizu20-tools.trigger \
 		"$pkgdir"/usr/bin/meizu20-tools.trigger
 }
 
 sha512sums="
-SKIP  meizu20-tools-0.2.0-r52.tar.gz
+b042bfa0feb96978c2455138acde15418bc9ea5c06a290fa5113d01256837f7858e86cc7609118372d61c3ec69f6ce5e82d08a2e47c7fccfa2d9e7952c4fbd49  meizu20-tools-$_commit.tar.gz
+e504ac1845f50b406c6ac5d919a820240e309f1ac70a3ad56436144924a32c7d87835f851da3a75dd52c8d1dc81431ded27183424f9d86494aa2eacedf70da47  meizu20-tools.trigger
 "

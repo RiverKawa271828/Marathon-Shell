@@ -20,9 +20,8 @@ Item {
     // shows beyond it, even while it zooms from one camera to another.
     property size frameSize
     readonly property CameraController _controller: source ? source.controller : null
-    readonly property var _shown: source ? source.availableCameras.find(c => c.deviceId === _controller.viewfinderCameraId) : undefined
-    readonly property bool _front: !!_shown && _shown.position === Camera.FrontFace
-    readonly property int _rotation: _controller ? (_front ? (360 - _controller.viewfinderRotation) % 360 : _controller.viewfinderRotation) : 0
+    readonly property bool _front: !!source && source.viewfinderMirrored
+    readonly property int _rotation: source ? source.viewfinderRotation : 0
 
     // How much nearer the next camera's view is than the one shown (its zoom
     // over the shown zoom); 0 for the camera on the other side.

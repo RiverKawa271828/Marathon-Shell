@@ -1,0 +1,41 @@
+Subject: [PATCH] software_isp: Pad EGL output and allow the system heap
+
+Freedreno rejects the 1400x1050 linear render target when the DMA-BUF
+ends at the last visible row. Allocate whole blocks of four rows while
+keeping the visible dimensions and stride unchanged.
+
+Processed buffers on IOMMU-equipped boards can use the system heap.
+Let a board opt in when its CMA heap is too small for still capture.
+
+diff --git a/src/libcamera/software_isp/debayer_egl.cpp b/src/libcamera/software_isp/debayer_egl.cpp
+--- a/src/libcamera/software_isp/debayer_egl.cpp
++++ b/src/libcamera/software_isp/debayer_egl.cpp
+@@ -374,7 +374,9 @@
+ DebayerEGL::strideAndFrameSize(const PixelFormat &outputFormat, const Size &size)
+ {
+-	/* Align stride to 256 bytes as a generic GPU memory access alignment */
++	/* Linear Adreno render targets also need storage for whole four-row blocks. */
+ 	const PixelFormatInfo &info = PixelFormatInfo::info(outputFormat);
+-	return std::make_tuple(info.stride(size.width, 0, 256), info.frameSize(size, 256));
++	const Size allocationSize(size.width, utils::alignUp(size.height, 4u));
++	return std::make_tuple(info.stride(size.width, 0, 256),
++			       info.frameSize(allocationSize, 256));
+ }
+ 
+diff --git a/src/libcamera/software_isp/software_isp.cpp b/src/libcamera/software_isp/software_isp.cpp
+--- a/src/libcamera/software_isp/software_isp.cpp
++++ b/src/libcamera/software_isp/software_isp.cpp
+@@ -82,7 +82,10 @@
+ 			 ControlInfoMap *ipaControls)
+ 	: sensor_(sensor), ispWorkerThread_("SWIspWorker"),
+-	  dmaHeap_(DmaBufAllocator::DmaBufAllocatorFlag::CmaHeap |
+-		   DmaBufAllocator::DmaBufAllocatorFlag::SystemHeap |
+-		   DmaBufAllocator::DmaBufAllocatorFlag::UDmaBuf)
++	  dmaHeap_(pipe->cameraManager()->_d()->configuration()
++			   .option<bool>({ "software_isp", "use_system_heap" }).value_or(false)
++		   ? DmaBufAllocator::DmaBufAllocatorFlag::SystemHeap
++		   : DmaBufAllocator::DmaBufAllocatorFlag::CmaHeap |
++		     DmaBufAllocator::DmaBufAllocatorFlag::SystemHeap |
++		     DmaBufAllocator::DmaBufAllocatorFlag::UDmaBuf)
+ {
+ 	if (!dmaHeap_.isValid()) {

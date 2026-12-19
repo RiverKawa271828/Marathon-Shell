@@ -141,6 +141,7 @@ CameraController::CameraController(QObject *parent)
 
 // The session closes the camera, finishing a recording, as its thread ends.
 CameraController::~CameraController() {
+    setTorch(false);
     m_thread.quit();
     m_thread.wait();
 }
@@ -192,12 +193,12 @@ void CameraController::start() {
 
 void CameraController::stop() {
     m_wantStreaming = false;
+    setTorch(false);
     want();
 }
 
 void CameraController::release() {
-    m_wantStreaming = false;
-    want();
+    stop();
     QMetaObject::invokeMethod(m_session, &CameraSession::release, Qt::QueuedConnection);
     if (m_videoSink)
         m_videoSink->present(QImage());
@@ -546,6 +547,7 @@ QString CameraController::cameraId() const {
 void CameraController::setCameraId(const QString &id) {
     if (id == cameraId())
         return;
+    setTorch(false);
     m_cameraId = id;
     for (int i = 0; i < m_cameras.size(); ++i) {
         if (m_cameras.at(i).id == id)
@@ -630,6 +632,11 @@ void CameraController::setTorch(bool on) {
 // The torch mode's light is on while the camera runs; a photo's flash lights
 // it only around the photo.
 void CameraController::followTorch() {
+    if (!m_wantStreaming || (m_currentCameraIndex < m_cameras.size() &&
+                            positionOf(m_cameras.at(m_currentCameraIndex)) == FrontFace)) {
+        setTorch(false);
+        return;
+    }
     if (m_still.first.isEmpty())
         setTorch(m_flashMode == kFlashTorch && m_active);
 }

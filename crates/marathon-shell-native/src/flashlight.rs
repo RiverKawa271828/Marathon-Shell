@@ -1,4 +1,4 @@
-//! `Flashlight`: the torch LED under `/sys/class/leds`, written on the I/O
+//! `Flashlight`: torch LEDs under `/sys/class/leds`, written on the I/O
 //! thread: a flash driver can sit behind I2C. Camera apps light it over D-Bus
 //! (`Flashlight1`) for a photo's flash and a video's light.
 
@@ -42,16 +42,18 @@ pub(crate) fn available() -> bool {
 pub struct FlashlightRust {
     available: bool,
     enabled: bool,
-    led: Option<(PathBuf, i32)>,
+    leds: Vec<TorchLed>,
+    writing: bool,
 }
 
 impl cxx_qt::Initialize for Flashlight {
     fn initialize(mut self: Pin<&mut Self>) {
-        let led = find_led(Path::new("/sys/class/leds"));
+        let compatible = std::fs::read("/proc/device-tree/compatible").unwrap_or_default();
+        let leds = find_leds(Path::new("/sys/class/leds"), &compatible);
         let mut rust = self.as_mut().rust_mut();
-        rust.available = led.is_some();
+        rust.available = !leds.is_empty();
         AVAILABLE.store(rust.available, Ordering::Relaxed);
-        rust.led = led;
+        rust.leds = leds;
         // Android's torch follows the shell's (Deckard's camera HAL).
         self.as_mut()
             .on_enabled_changed(|obj| ipc::signal("Flashlight", "TorchChanged", (obj.enabled,)))
@@ -73,26 +75,45 @@ impl Flashlight {
 
     /// Whether the torch is on now.
     fn light(mut self: Pin<&mut Self>, on: bool) -> bool {
-        let Some((dir, max)) = self.led.clone() else {
+        if !self.available {
             return false;
-        };
-        if on == self.enabled {
-            return on;
         }
+        if on != self.enabled {
+            set!(self, enabled, enabled_changed, on);
+            if !self.writing {
+                self.apply_light();
+            }
+        }
+        on
+    }
+
+    fn apply_light(mut self: Pin<&mut Self>) {
+        let on = self.enabled;
+        let leds = self.leds.clone();
+        self.as_mut().rust_mut().writing = true;
         let qt = self.qt_thread();
         io::spawn(async move {
-            let level = if on { max.min(255) } else { 0 };
-            if let Err(e) =
-                blocking::unblock(move || std::fs::write(dir.join("brightness"), level.to_string()))
-                    .await
-            {
-                log::warn("flashlight", e);
-                qt.queue(move |mut obj| set!(obj, enabled, enabled_changed, !on))
-                    .ok();
-            }
+            let actual = blocking::unblock(move || {
+                if let Err(error) = write_leds(&leds, on) {
+                    log::warn("flashlight", error);
+                    return leds.iter().any(|led| {
+                        io::read::<i32>(&led.brightness).is_some_and(|level| level > 0)
+                    });
+                }
+                on
+            })
+            .await;
+            qt.queue(move |mut obj| {
+                obj.as_mut().rust_mut().writing = false;
+                if obj.enabled != on {
+                    // Apply the newest request after the previous write finishes.
+                    obj.apply_light();
+                } else if actual != on {
+                    set!(obj, enabled, enabled_changed, actual);
+                }
+            })
+            .ok();
         });
-        set!(self, enabled, enabled_changed, on);
-        on
     }
 }
 
@@ -122,8 +143,64 @@ impl Flashlight1 {
     }
 }
 
-/// The torch's directory and `max_brightness`.
-fn find_led(root: &Path) -> Option<(PathBuf, i32)> {
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct TorchLed {
+    brightness: PathBuf,
+    level: i32,
+}
+
+impl TorchLed {
+    fn find(dir: &Path, limit: i32) -> Option<Self> {
+        let brightness = dir.join("brightness");
+        if !brightness.exists() {
+            return None;
+        }
+        let level = io::read::<i32>(dir.join("max_brightness"))
+            .filter(|m| *m > 0)
+            .map_or(limit, |max| max.min(limit));
+        Some(Self { brightness, level })
+    }
+
+    fn write(&self, on: bool) -> std::io::Result<()> {
+        let level = if on { self.level } else { 0 };
+        std::fs::write(&self.brightness, level.to_string())
+    }
+}
+
+fn write_leds(leds: &[TorchLed], on: bool) -> std::io::Result<()> {
+    if on {
+        let result = leds.iter().try_for_each(|led| led.write(true));
+        if result.is_ok() {
+            return result;
+        }
+        if let Err(error) = write_leds(leds, false) {
+            log::warn("flashlight", error);
+        }
+        return result;
+    }
+
+    // Try both channels even if one disappeared or rejected the write.
+    leds.iter()
+        .fold(Ok(()), |result, led| result.and(led.write(false)))
+}
+
+fn find_leds(root: &Path, compatible: &[u8]) -> Vec<TorchLed> {
+    if compatible
+        .split(|byte| *byte == 0)
+        .any(|id| id == b"meizu,meizu-20")
+    {
+        // The PM8550's white:flash node is unwired on this board. Both
+        // SY7808 channels use the stock torch limit of 17 (~300 mA each).
+        return ["white:flash_1", "white:flash_2"]
+            .into_iter()
+            .map(|name| TorchLed::find(&root.join(name), 17))
+            .collect::<Option<Vec<_>>>()
+            .unwrap_or_default();
+    }
+    find_led(root).into_iter().collect()
+}
+
+fn find_led(root: &Path) -> Option<TorchLed> {
     let mut names: Vec<String> = std::fs::read_dir(root)
         .ok()?
         .flatten()
@@ -134,33 +211,65 @@ fn find_led(root: &Path) -> Option<(PathBuf, i32)> {
         let n = n.to_lowercase();
         n.contains("torch") || n.contains("flash") || (n.contains("camera") && n.contains("led"))
     })?;
-    let dir = root.join(name);
-    if !dir.join("brightness").exists() {
-        return None;
-    }
-    let max = io::read(dir.join("max_brightness"))
-        .filter(|m| *m > 0)
-        .unwrap_or(255);
-    Some((dir, max))
+    TorchLed::find(&root.join(name), 255)
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used, reason = "tests")]
 mod tests {
-    #[allow(clippy::unwrap_used, reason = "tests")]
-    #[test]
-    fn the_torch_is_the_flash_led_not_the_first() {
+    use super::{find_leds, write_leds};
+
+    fn led_fixture(entries: &[(&str, i32)]) -> tempfile::TempDir {
         let root = tempfile::tempdir().unwrap();
-        for (name, max) in [("green:status", "1"), ("white:flash", "15")] {
+        for (name, max) in entries {
             let dir = root.path().join(name);
             std::fs::create_dir(&dir).unwrap();
             std::fs::write(dir.join("brightness"), "0").unwrap();
-            std::fs::write(dir.join("max_brightness"), max).unwrap();
+            std::fs::write(dir.join("max_brightness"), max.to_string()).unwrap();
         }
+        root
+    }
+
+    #[test]
+    fn the_torch_is_the_flash_led_not_the_first() {
+        let root = led_fixture(&[("green:status", 1), ("white:flash", 15)]);
+        let leds = find_leds(root.path(), b"");
         assert_eq!(
-            super::find_led(root.path()),
-            Some((root.path().join("white:flash"), 15))
+            leds,
+            [super::TorchLed {
+                brightness: root.path().join("white:flash/brightness"),
+                level: 15,
+            }]
         );
         std::fs::remove_dir_all(root.path().join("white:flash")).unwrap();
-        assert_eq!(super::find_led(root.path()), None);
+        assert!(find_leds(root.path(), b"").is_empty());
+    }
+
+    #[test]
+    fn meizu_torch_drives_both_sy7808_channels() {
+        let root = led_fixture(&[
+            ("white:flash", 255),
+            ("white:flash_1", 60),
+            ("white:flash_2", 12),
+        ]);
+        let compatible = b"meizu,meizu-20\0qcom,sm8550\0";
+        let leds = find_leds(root.path(), compatible);
+        let levels = || {
+            ["white:flash", "white:flash_1", "white:flash_2"]
+                .map(|name| super::io::read(root.path().join(name).join("brightness")))
+        };
+        write_leds(&leds, true).unwrap();
+        assert_eq!(levels(), [Some(0), Some(17), Some(12)]);
+        write_leds(&leds, false).unwrap();
+        assert_eq!(levels(), [Some(0), Some(0), Some(0)]);
+
+        std::fs::remove_file(&leds[1].brightness).unwrap();
+        std::fs::create_dir(&leds[1].brightness).unwrap();
+        assert!(write_leds(&leds, true).is_err());
+        assert_eq!(levels(), [Some(0), Some(0), None]);
+        assert!(find_leds(root.path(), b"qcom,sm8550\0").len() == 1);
+
+        std::fs::remove_dir_all(root.path().join("white:flash_2")).unwrap();
+        assert!(find_leds(root.path(), compatible).is_empty());
     }
 }

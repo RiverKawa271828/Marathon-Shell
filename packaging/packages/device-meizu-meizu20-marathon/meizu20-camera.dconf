@@ -1,0 +1,6 @@
+[apps/camera]
+# libcamera lists the rear sensors by output size: 3P9, GN5, then 5E9.
+backCameraLabels=['0.6', '1', '0']
+backCameraRotationOffset=180
+deviceId='/base/soc@0/cci@ac15000/i2c-bus@1/camera-sensor@3d'
+previousBackFacingDeviceId='/base/soc@0/cci@ac15000/i2c-bus@1/camera-sensor@3d'

@@ -84,7 +84,7 @@ FocusScope {
             return 1;
         const r = camera.viewfinder.resolution;
         const aspect = r.width > 0 && r.height > 0 ? r.height / r.width : (Settings.aspectRatio === CameraConfigs.AspectRatio_16_9 ? 9 / 16 : 3 / 4);
-        return camera.controller.viewfinderRotation % 180 !== 0 ? 1 / aspect : aspect;
+        return camera.viewfinderRotation % 180 !== 0 ? 1 / aspect : aspect;
     }
     // The picture fills the width, and may run a little past the window's
     // top and bottom (a square picture on a square phone's window); one much

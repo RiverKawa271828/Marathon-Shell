@@ -19,13 +19,14 @@
 #   meizu20-duranium-<date>-<rev>.esp.img       flash to recovery_a
 #   meizu20-duranium-<date>-<rev>.root.ext4     flash to userdata
 #   meizu20-duranium-<date>-<rev>.root.ext4.zst
+#   meizu20-duranium-<date>-<rev>.dtb         device tree for Mu's FdtBlob
 #   meizu20-duranium-<date>-<rev>.SHA256SUMS
 # scripts/flash/flash-meizu20.sh flashes them (manual fastboot; red lines:
 # never touch xbl/abl/tz/modem/dtbo_b/super/modemst*/persist/boot_b).
 #
 # The two-legs rule (BRINGUP.md): the ESP kernel and the root's
-# /usr/lib/modules must come from the same kernel apk build - enforced
-# below by comparing kernel.release between the apk and the root image.
+# /usr/lib/modules must come from the same kernel apk build. Compare the
+# installed APK identity and check its DTB against the paired Mu firmware.
 #
 # Arguments go to scripts/build-image.sh.
 #
@@ -90,14 +91,13 @@ if [ "$(uname -m)" != "aarch64" ]; then
 fi
 
 bash "$SCRIPT_DIR/build-image.sh" meizu-meizu20 "$@"
+[ "${PACKAGES_ONLY:-0}" -eq 0 ] || exit 0
 
 DURANIUM_DIR="${MARATHON_BUILD_DIR:-$HOME/.cache/marathon-build}/duranium"
 OUT_DIR="$DURANIUM_DIR/mkosi.output/meizu-meizu20_marathon_edge"
 VERSION="$(cat "$DURANIUM_DIR/mkosi.version")"
 set -- "$OUT_DIR/meizu-meizu20_marathon_edge_$VERSION".root-*.raw
 ROOT_RAW="$1"
-KERNEL_APK=$(ls -t "$DURANIUM_DIR"/mkosi.packages/linux-meizu-meizu20-*.apk 2>/dev/null | head -1) || true
-[ -n "$KERNEL_APK" ] || { echo "error: no linux-meizu-meizu20 apk in $DURANIUM_DIR/mkosi.packages" >&2; exit 1; }
 NAME="meizu20-duranium-$(date +%Y%m%d)-$(git -C "$REPO" rev-parse --short HEAD)"
 mkdir -p "$DEST"
 
@@ -105,14 +105,27 @@ WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 
 echo "==> two-legs check: kernel apk vs root image"
-APK_REL="$(tar -xOzf "$KERNEL_APK" usr/share/kernel/meizu-meizu20/kernel.release)"
-IMG_REL="$(debugfs -R 'cat /usr/share/kernel/meizu-meizu20/kernel.release' "$ROOT_RAW" 2>/dev/null | tail -1)"
-if [ "$APK_REL" != "$IMG_REL" ]; then
-    echo "error: the root image carries kernel '$IMG_REL' but the ESP apk builds '$APK_REL'" >&2
-    echo "       (the ESP kernel and /usr/lib/modules must be the same apk build)" >&2
+KERNEL=linux-meizu-meizu20
+IMG_KERNEL=$(debugfs -R 'cat /usr/lib/apk/db/installed' "$ROOT_RAW" 2>/dev/null |
+    awk -v p="$KERNEL" '/^C:/ { c = substr($0, 3) } /^P:/ { n = substr($0, 3) }
+        /^V:/ && n == p { print n, substr($0, 3), c }')
+read -r _ IMG_VERSION IMG_ID <<< "$IMG_KERNEL"
+KERNEL_APK="$DURANIUM_DIR/mkosi.packages/$KERNEL-$IMG_VERSION.apk"
+if [ -z "$IMG_ID" ] || [ ! -f "$KERNEL_APK" ] ||
+    [ "$(python3 "$SCRIPT_DIR/ci/apk-identity" "$KERNEL_APK")" != "$IMG_KERNEL" ]; then
+    echo "error: the ESP kernel APK must match the root image's installed kernel build ($IMG_KERNEL)" >&2
     exit 1
 fi
-echo "    kernel.release = $APK_REL"
+echo "    $IMG_KERNEL"
+
+DTB_PATH=boot/dtbs/qcom/sm8550-meizu-20.dtb
+DTB_NAME=sm8550-meizu-20.dtb
+tar -xOzf "$KERNEL_APK" "$DTB_PATH" > "$WORK/$DTB_NAME"
+if ! debugfs -R "cat /$DTB_PATH" "$ROOT_RAW" 2>/dev/null | cmp -s "$WORK/$DTB_NAME" -; then
+    echo "error: the root image's Meizu 20 DTB differs from the kernel APK" >&2
+    exit 1
+fi
+(cd "$WORK" && sha256sum -c "$REPO/devices/meizu/meizu20/mu-fdtblob.sha256")
 
 echo "==> extracting kernel + initramfs"
 tar -xOzf "$KERNEL_APK" boot/vmlinuz-efi > "$WORK/vmlinuz-efi"
@@ -189,7 +202,8 @@ mv "$ROOT_RAW" "$DEST/$NAME.root.ext4"
 rm -f "$OUT_DIR"/meizu-meizu20_marathon_edge_"$VERSION".raw 2>/dev/null || true
 e2fsck -fn "$DEST/$NAME.root.ext4"
 zstd -T0 -10 -f "$DEST/$NAME.root.ext4" -o "$DEST/$NAME.root.ext4.zst"
-(cd "$DEST" && sha256sum "$NAME.esp.img" "$NAME.root.ext4" "$NAME.root.ext4.zst" > "$NAME.SHA256SUMS")
+mv "$WORK/$DTB_NAME" "$DEST/$NAME.dtb"
+(cd "$DEST" && sha256sum "$NAME.esp.img" "$NAME.root.ext4" "$NAME.root.ext4.zst" "$NAME.dtb" > "$NAME.SHA256SUMS")
 echo "==> $DEST/$NAME.esp.img  (flash to recovery_a)"
 echo "==> $DEST/$NAME.root.ext4  (flash to userdata)"
 cat "$DEST/$NAME.SHA256SUMS"

@@ -12,7 +12,8 @@
 #   - no NetworkManager connection is baked in;
 #   - /sbin/init is systemd;
 #   - the Meizu 20 image uses the PAS/IPA blacklist override, carrier APN
-#     profiles, the PHY-based WoWLAN unit and the Deckard start rule;
+#     profiles, the PHY-based WoWLAN unit, the Deckard start rule and the
+#     matching camera, autofocus and toolbox files;
 #   - every file SHA256SUMS lists is a regular file beside it, not a
 #     symlink, and matches its hash;
 #   - each APORT named is installed at the pkgver-pkgrel of its APKBUILD in
@@ -138,6 +139,29 @@ for aport in "$@"; do
             echo "ok   meizu20: Deckard Polkit start rule matches marathon-android"
         else
             bad "meizu20: Deckard Polkit start rule is missing or differs from marathon-android"
+        fi
+
+        for entry in '/etc/dconf/profile/user dconf-profile-user' \
+            '/etc/dconf/db/meizu20.d/50-camera meizu20-camera.dconf' \
+            '/etc/libcamera/configuration.yaml libcamera-configuration.yaml'; do
+            read -r path source <<< "$entry"
+            cmp -s <(cat_img "$path") "$APORTS/$aport/$source" ||
+                bad "meizu20: $path is missing or differs from the device package"
+        done
+        exists /etc/dconf/db/meizu20 || bad "meizu20: compiled camera defaults are missing"
+        cmp -s <(cat_img /usr/share/libcamera/ipa/softisp/s5kgn5sp.yaml) \
+            "$APORTS/libcamera/s5kgn5sp.yaml" || bad "meizu20: GN5 tuning is missing or differs from libcamera"
+
+        kernel_release=$(cat_img /usr/share/kernel/meizu-meizu20/kernel.release)
+        module="/usr/lib/modules/$kernel_release/kernel/drivers/media/i2c/dw9768.ko"
+        if ! exists "$module.zst" && ! exists "$module"; then
+            bad "meizu20: GN5 focus lens module is missing"
+        fi
+        for path in /usr/bin/ringlight-gui /usr/share/ringlight/marathon/Main.qml; do
+            exists "$path" || bad "meizu20: toolbox is missing $path"
+        done
+        if ! cat_img /usr/share/applications/meizu20-tools.desktop | grep -Fxq 'Exec=/usr/bin/ringlight-gui'; then
+            bad "meizu20: toolbox desktop launcher is missing or has the wrong command"
         fi
     fi
 done

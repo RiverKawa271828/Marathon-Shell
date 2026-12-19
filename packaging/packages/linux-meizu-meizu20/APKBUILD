@@ -6,9 +6,8 @@
 # a GitHub release asset, regenerated per round with:
 #   git -C <fork> archive --format=tar.gz \
 #     --prefix=linux-meizu-meizu20-fork-v$pkgver/ meizu20-t4b
-# The config is byte-identical to nura's linux-meizu-meizu20 r181 so the first
-# Marathon image boots with exactly the inputs the daily nura rootfs boots
-# with. Re-validate on device for every rebuild.
+# Marathon adds the GN5 lens binding and enables the DW9768 driver on top of
+# the Nura kernel and config.
 #
 # Boot chain (see devices/meizu/meizu20/BOOT-CHAINS.md): Mu-Silicium in boot_b
 # reads \nura\boot.conf from the ESP (recovery_a), hands the kernel its command
@@ -31,7 +30,7 @@
 # dropped (-74.3 mW idle), and build/package narrowed to single DTB + Image.
 pkgname=linux-meizu-meizu20
 pkgver=7.3.0_rc6
-pkgrel=184
+pkgrel=185
 _flavor="meizu-meizu20"
 pkgdesc="Mainline kernel for Meizu 20 (SM8550)"
 arch="aarch64"
@@ -57,6 +56,8 @@ makedepends="
 	zstd
 	"
 source="linux-meizu-meizu20-fork-v$pkgver.tar.gz::https://github.com/RiverKawa271828/linux-mobile-ports/releases/download/v7.3.0_rc6-r184/linux-meizu-meizu20-fork-v$pkgver.tar.gz
+	0001-dt-bindings-media-add-giantec-gt9764.patch
+	0002-meizu20-connect-gn5-focus-lens.patch
 	config-$_flavor.$arch
 	"
 builddir="$srcdir/linux-meizu-meizu20-fork-v$pkgver"
@@ -110,5 +111,7 @@ package() {
 
 sha512sums="
 3a4b6053fc5ce45503f7a556d887e615eda848df6de5a4664ca14e2cd4ee2cf18efe4decb4b6a4ef2e4e1220fb5faa937f45d36e8bd822bfeca0d9ac6b99b9af  linux-meizu-meizu20-fork-v7.3.0_rc6.tar.gz
-c13a752a6845bdbe884b4f426e899a19612188206a9775596be6d397075f122aca1fd99f2f28c814a71eb1024e20d1f91843804fc2e1f15787fafa9e1122f007  config-meizu-meizu20.aarch64
+1a54c2fdaead9ec26bfa078e600f65a049adeb2e820b6daa3d41859ba2eb758442210260c2ecad1281224d806255934ae811bb8265e46101e70d228588b7a74c  0001-dt-bindings-media-add-giantec-gt9764.patch
+dce5479e63a7542427b4943234e68bff5e029dfeb797cba5b55ab5ee390d5ee99c8ae84db968eaf3b4166f03f6125d2d1f02379c11d444ba5cffb1f2c71a6eb0  0002-meizu20-connect-gn5-focus-lens.patch
+66e86075877c680ce0e75541684a0821cfc0404bfcb1b236b09fbb7be5c595dda97c6e770cffe66daaa88385a2a0798583fd3b6d89363d7b6818f89da041f996  config-meizu-meizu20.aarch64
 "

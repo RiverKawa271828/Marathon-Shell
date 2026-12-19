@@ -178,7 +178,10 @@ QtObject {
     // How far the sensor's frames turn clockwise to stand upright. A front
     // camera's rotation is Android's orientation, seen from the scene: the
     // mirrored viewfinder and the picture turn the other way.
-    readonly property int orientation: _device ? (position === Camera.FrontFace ? (360 - _device.rotation) % 360 : _device.rotation) : 0
+    readonly property int orientation: _device ? uprightRotation(_device.rotation, position) : 0
+    readonly property var _shownDevice: availableCameras.find(c => c.deviceId === controller.viewfinderCameraId)
+    readonly property bool viewfinderMirrored: !!_shownDevice && _shownDevice.position === Camera.FrontFace
+    readonly property int viewfinderRotation: uprightRotation(controller.viewfinderRotation, _shownDevice ? _shownDevice.position : Camera.UnspecifiedPosition)
     property real digitalZoom: 1.0
     readonly property real maximumDigitalZoom: controller.maxZoom
     readonly property var availableCameras: controller.cameras.map(c => ({
@@ -292,16 +295,20 @@ QtObject {
         controller.unlockFocus();
     }
 
+    function uprightRotation(rotation, position) {
+        if (position === Camera.FrontFace)
+            return (360 - rotation) % 360;
+        const offset = position === Camera.BackFace ? Settings.global.backCameraRotationOffset : 0;
+        return ((rotation + offset) % 360 + 360) % 360;
+    }
+
     // A point of the viewfinder as shown (0..1 each way: turned upright,
     // mirrored for a front camera, zoomed) as a point of the camera's frame.
     function frameAt(u, v) {
-        const shown = availableCameras.find(c => c.deviceId === controller.viewfinderCameraId);
-        const front = !!shown && shown.position === Camera.FrontFace;
-        const turn = front ? (360 - controller.viewfinderRotation) % 360 : controller.viewfinderRotation;
-        if (front)
+        if (viewfinderMirrored)
             u = 1 - u;
         let x = u, y = v;
-        switch (turn) {
+        switch (viewfinderRotation) {
         case 90:
             [x, y] = [v, 1 - u];
             break;
