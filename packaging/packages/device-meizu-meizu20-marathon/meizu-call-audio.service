@@ -1,0 +1,15 @@
+[Unit]
+Description=Meizu 20 AudioReach voice call audio
+After=ModemManager.service meizu-audio-route.service
+Wants=ModemManager.service
+ConditionPathExists=/lib/firmware/qcom/sm8550/meizu/voice-earpiece.mzv
+ConditionPathExists=/lib/firmware/qcom/sm8550/meizu/voice-speaker.mzv
+
+[Service]
+ExecStart=/usr/lib/meizu20/meizu-call-audio
+Restart=on-failure
+RestartSec=3
+KillMode=mixed
+
+[Install]
+WantedBy=multi-user.target

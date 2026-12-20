@@ -30,7 +30,7 @@
 # dropped (-74.3 mW idle), and build/package narrowed to single DTB + Image.
 pkgname=linux-meizu-meizu20
 pkgver=7.3.0_rc6
-pkgrel=185
+pkgrel=186
 _flavor="meizu-meizu20"
 pkgdesc="Mainline kernel for Meizu 20 (SM8550)"
 arch="aarch64"
@@ -58,6 +58,7 @@ makedepends="
 source="linux-meizu-meizu20-fork-v$pkgver.tar.gz::https://github.com/RiverKawa271828/linux-mobile-ports/releases/download/v7.3.0_rc6-r184/linux-meizu-meizu20-fork-v$pkgver.tar.gz
 	0001-dt-bindings-media-add-giantec-gt9764.patch
 	0002-meizu20-connect-gn5-focus-lens.patch
+	0003-meizu20-audioreach-voice.patch
 	config-$_flavor.$arch
 	"
 builddir="$srcdir/linux-meizu-meizu20-fork-v$pkgver"
@@ -110,6 +111,7 @@ package() {
 }
 
 sha512sums="
+c22dcb1cf677ac9610f0cc762b1ac4f6823e7fbc7b2c6674c7d88d6e3b0037efc159a81edce42ffe85f52ddaebeb71ce96be6366848b12b9169faed7a1e645ba  0003-meizu20-audioreach-voice.patch
 3a4b6053fc5ce45503f7a556d887e615eda848df6de5a4664ca14e2cd4ee2cf18efe4decb4b6a4ef2e4e1220fb5faa937f45d36e8bd822bfeca0d9ac6b99b9af  linux-meizu-meizu20-fork-v7.3.0_rc6.tar.gz
 1a54c2fdaead9ec26bfa078e600f65a049adeb2e820b6daa3d41859ba2eb758442210260c2ecad1281224d806255934ae811bb8265e46101e70d228588b7a74c  0001-dt-bindings-media-add-giantec-gt9764.patch
 dce5479e63a7542427b4943234e68bff5e029dfeb797cba5b55ab5ee390d5ee99c8ae84db968eaf3b4166f03f6125d2d1f02379c11d444ba5cffb1f2c71a6eb0  0002-meizu20-connect-gn5-focus-lens.patch

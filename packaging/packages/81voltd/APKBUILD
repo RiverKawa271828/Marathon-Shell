@@ -1,0 +1,30 @@
+pkgname=81voltd
+pkgver=1.2.0
+pkgrel=0
+pkgdesc="IMS data service for Qualcomm QRTR modems"
+url="https://gitlab.postmarketos.org/modem/81voltd"
+arch="aarch64"
+license="GPL-2.0-or-later"
+depends="modemmanager"
+makedepends="libqmi-dev linux-headers meson modemmanager-dev qrtr-dev"
+options="!check"
+subpackages="$pkgname-doc $pkgname-systemd"
+source="$pkgname-$pkgver.tar.gz::$url/-/archive/v$pkgver/$pkgname-v$pkgver.tar.gz
+	81voltd.service
+	"
+builddir="$srcdir/$pkgname-v$pkgver"
+
+build() {
+	abuild-meson . output
+	meson compile -C output
+}
+
+package() {
+	DESTDIR="$pkgdir" meson install --no-rebuild -C output
+	install -Dm644 "$srcdir/81voltd.service" "$pkgdir/usr/lib/systemd/system/81voltd.service"
+}
+
+sha512sums="
+23927aae6a0e4585a7f31589fe033a0fbe2dc65f820206d3e9427ee5d5b0cc7e8dea7d1240c50a1f3b6fe8b78da58a28dace779293c31cea613e5cf1499377fe  81voltd-1.2.0.tar.gz
+fbd514a5b5732888f052aa49cedcfe85ce53b8c8a5091a7c07e8432ccfa638159a4292b1675aaa35937593032bfd92c7872832352c1e175d668954a909fd36be  81voltd.service
+"

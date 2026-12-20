@@ -32,7 +32,7 @@
 # modprobe config to allow both the PAS remoteprocs and IPA to probe.
 pkgname=device-meizu-meizu20-marathon
 pkgver=1.0.0
-pkgrel=15
+pkgrel=16
 pkgdesc="Meizu 20 Marathon session, UI profile and hardware services"
 url="https://github.com/RiverKawa271828/Marathon-Shell"
 arch="aarch64"
@@ -44,6 +44,8 @@ depends="
 	marathon-android
 	firmware-meizu-meizu20
 	modemmanager-meizu20
+	81voltd
+	81voltd-systemd
 	iio-sensor-proxy-meizu20
 	iio-sensor-proxy-meizu20-systemd
 	iio-sensor-proxy-meizu20-udev
@@ -61,6 +63,7 @@ depends="
 	python3
 	curl
 	alsa-ucm-conf
+	alsa-utils
 	meizu20-tools
 	"
 makedepends="build-base dconf pkgconf libqmi-dev glib-dev"
@@ -82,6 +85,7 @@ source="device-profile.conf meizu20-shell-session meizu20-eglfs-kms.json
  meizu-bind-nfc-haptics.sh meizu-bind-nfc-haptics.service 70-meizu20-vibra.rules
  MEIZU20.conf HiFi.conf MEIZU20-tplg.bin
  meizu-sndcard-bind.sh meizu-sndcard-bind.service meizu-audio-route.sh meizu-audio-route.service
+ meizu-call-audio meizu-call-audio.service
  dconf-profile-user meizu20-camera.dconf libcamera-configuration.yaml
  73-meizu20-dma-heap.rules meizu20-dma-heap.conf 60-meizu20-uinput.rules meizu20-uinput.conf
  meizu20-remoteproc.conf
@@ -267,6 +271,8 @@ package() {
 	install -Dm644 "$srcdir/meizu-background-a510.conf" \
 		"$pkgdir/usr/lib/systemd/user/background.slice.d/50-meizu-power.conf"
 
+	install -Dm755 "$srcdir/meizu-call-audio" "$pkgdir/usr/lib/meizu20/meizu-call-audio"
+
 	# Boot services (fresh-install enablement via the preset).
 	install -Dm644 "$srcdir/50-device-meizu-meizu20-marathon.preset" \
 		"$pkgdir/usr/lib/systemd/system-preset/50-device-meizu-meizu20-marathon.preset"
@@ -274,7 +280,7 @@ package() {
 		meizu-quiet meizu-grow-rootfs meizu-power-config \
 		meizu-dsp-mount devshell meizu-sensorspd meizu-sensors-ready \
 		meizu-sensors-barrier meizu-bind-nfc-haptics meizu-sndcard-bind \
-		meizu-audio-route cell-keeper mm-dial cell-mm-rescue \
+		meizu-audio-route meizu-call-audio cell-keeper mm-dial cell-mm-rescue \
 		meizu-gnss-qrtr-wait meizu-gnss-xtra; do
 		install -Dm644 "$srcdir/$u.service" "$pkgdir/usr/lib/systemd/system/$u.service"
 	done
@@ -288,6 +294,8 @@ package() {
 }
 
 sha512sums="
+621634806a25aacddac0b0d01d5eda0028c00b023ba09b998745b9e8d19902dc164bd463a87c2cc3bb062e9f042b38d84ca0bf744c6998e96a041a4e12adc9ed  meizu-call-audio
+098b4fb4a5fffc838ccc935cd572945da09af8c3cc68fbdbb6554001773642831eec95b3d84d32a4220a929f68069ff6a8f81a58427a12ad2a9e912b66a1b280  meizu-call-audio.service
 41a76822df4fb4d1868f8b3c2e2318f6769793e034fe9c2c0dc232876d10dfe8e730891ea7759091bc4817853fc81956b684388cb6bc5fd8fc5c4c44063a90bb  dconf-profile-user
 bdf5b236c0f69e2c12cdb9ee5e5a7554a4f4d4b540b89751f8c2baa045681fcd66f5605e8a4a4a6cb573f45f669bb48489725ec9aab415d0a13ad141a522af0b  meizu20-camera.dconf
 2a7559cd04de51821d3769e31946ffc5b324b59b98a2e46147ca3d3001b483d92cb8ca8af0967803c11834b6dd745c4f6680f78b06cc28bf26527c00b02116d2  libcamera-configuration.yaml
@@ -297,7 +305,7 @@ aa42f11814a3110af42e535c8f32c0f972a7a8b166e27f6a817332c4273bfcee6ea755eb0e515683
 27a65df3d34733fd82a5459c9bd44358d9c4bb8c0a0d9e431b84b791db29cc0ec5761e6e86d9d74cc428301224c156bd094b1532c055ff48cf4291d93e841ebe  greetd-meizu20.toml
 eb67142506ac19a38f6578fbda84126fe4d0bacf9df3c796f9d5cccf44eee4d6e936c8ec6333cded2e52ac27ee9cd1bce2daea19a9e0394a42790597d4b85255  50-meizu20-session.conf
 ef5c1273c56ab1bd18cf183ed41efd948da8ecef6688f45d5c31cb23ca6e17e82da386a14499c6bf0a2f83833c7bbb52b92d3515ef9fdb3be0306279eeff7c93  60-meizu20-watchdog.conf
-e9c91e6dc7048c5c1d6b3d03620b08065688db77ca0300ca53813ac8b5b124a99a2b196d745aa0c3444a57f8c68e8118bc0bfe1d2699df4ab72ee7c81e4ddeb9  50-device-meizu-meizu20-marathon.preset
+2ecb59898c617fae1430051c9eb1b86b363a6f0bd14c69ae07d31873aa3001e16d55e33d7b9203b1f37a6d240722f0aa04a0e8b603f61412fd10c5747375b35e  50-device-meizu-meizu20-marathon.preset
 efc26aed138aad77b16de657c74395ba92aef8c5855554de88069f7e3956b7705a427c366b0d0f79113fdf26d779babe52da8d6befdb81370b01f42323917362  deckard.cfg
 6386e9dc7f9dbfa83abd81bd4786c39c365f0dd91cf5ec85d601c23860840da15026ea5e741cfcc7682b42e08e89f886fdbcee641358077d5e527a7293c7fe57  meizu-touch-load.sh
 48ef95afe39a985a923e786813bd822bd08afdf1702edb32f3ae25962bd92069ba3d4f65564aabf67e894bd296b59998035518fa7c75b56df8a138ad15a2e9a1  meizu-amps-load.sh

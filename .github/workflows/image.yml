@@ -308,7 +308,7 @@ jobs:
                 deckard marathon-base-config postmarketos-ui-marathon"
               aports="linux-meizu-meizu20 device-meizu-meizu20-marathon device-meizu-meizu20
                 firmware-meizu-meizu20 modemmanager-meizu20 iio-sensor-proxy-meizu20
-                hexagonrpcd-meizu20 tqftpserv-meizu20 meizu20-tools marathon-phone marathon-android" ;;
+                hexagonrpcd-meizu20 tqftpserv-meizu20 meizu20-tools 81voltd marathon-phone marathon-android" ;;
             *) echo "unknown device: $DEVICE" >&2; exit 1 ;;
           esac
           sums=$(ls "$out"/*.SHA256SUMS)

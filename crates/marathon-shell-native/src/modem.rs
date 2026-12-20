@@ -2019,6 +2019,11 @@ async fn act(
                 .await?
                 .start()
                 .await
+                .inspect_err(|error| {
+                    let reason = format!("Start: {error}");
+                    qt.queue(move |obj| obj.call_failed(&QString::from(reason.as_str())))
+                        .ok();
+                })
         }
         Command::Call(call, action) => {
             let call = CallProxy::builder(bus).path(call).build().await?;

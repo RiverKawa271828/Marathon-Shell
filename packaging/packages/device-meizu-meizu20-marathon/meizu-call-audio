@@ -1,0 +1,171 @@
+#!/usr/bin/python3
+"""Drive the Meizu 20 hostless AudioReach voice path from ModemManager."""
+import errno
+import json
+import os
+from pathlib import Path
+import pwd
+import selectors
+import signal
+import subprocess
+
+MODEM_MANAGER = "org.freedesktop.ModemManager1"
+CALL = MODEM_MANAGER + ".Call"
+VOICE = MODEM_MANAGER + ".Modem.Voice"
+PROPERTIES = "org.freedesktop.DBus.Properties"
+AUDIO = "org.marathonos.Audio"
+MIC_CONTROLS = {
+    "VA DEC0 MUX": "0",
+    "VA DEC1 MUX": "0",
+    "VA DMIC MUX0": "1",
+    "VA DMIC MUX1": "2",
+    "VA_AIF1_CAP Mixer DEC0": "on",
+    "VA_AIF1_CAP Mixer DEC1": "on",
+}
+
+
+def bus_call(bus, *args, **kwargs):
+    result = subprocess.run(
+        ["busctl", bus, "--json=short", "--timeout=2", "call", *args],
+        text=True, capture_output=True, timeout=3, **kwargs,
+    )
+    return json.loads(result.stdout)["data"][0] if result.returncode == 0 else {}
+
+
+def call_active():
+    objects = bus_call(
+        "--system", MODEM_MANAGER, "/org/freedesktop/ModemManager1",
+        "org.freedesktop.DBus.ObjectManager", "GetManagedObjects",
+    )
+    # The modem owns ringback on outgoing calls. Incoming ringing uses
+    # the media path until the modem marks the call active.
+    for modem, interfaces in objects.items():
+        if VOICE not in interfaces:
+            continue
+        paths = bus_call("--system", MODEM_MANAGER, modem, VOICE, "ListCalls")
+        for path in paths:
+            state = bus_call("--system", MODEM_MANAGER, path, PROPERTIES,
+                             "Get", "ss", CALL, "State")
+            if state.get("data") in (1, 2, 4):
+                return True
+    return False
+
+
+def audio_settings(account):
+    runtime = f"/run/user/{account.pw_uid}"
+    try:
+        props = bus_call(
+            "--user", AUDIO, "/org/marathonos/Audio",
+            PROPERTIES, "GetAll", "s", AUDIO + "1",
+            user=account.pw_uid, group=account.pw_gid, extra_groups=[],
+            env={**os.environ, "XDG_RUNTIME_DIR": runtime,
+                 "DBUS_SESSION_BUS_ADDRESS": f"unix:path={runtime}/bus"},
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        props = {}
+    mode = "speaker" if props.get("Speakerphone", {}).get("data") is True else "earpiece"
+    muted = props.get("InputMuted", {}).get("data") is not False
+    return mode, muted
+
+
+def mixer(cmd, name, *args):
+    return subprocess.run(
+        ["amixer", "-c", "MEIZU20", cmd, f"name={name}", *args],
+        check=True, text=True, capture_output=True, timeout=3,
+    ).stdout
+
+
+def prepare_mic(saved):
+    for name, value in MIC_CONTROLS.items():
+        status = mixer("cget", name)
+        original = next(line.partition("values=")[2] for line in status.splitlines()
+                        if line.lstrip().startswith(": values="))
+        saved[name] = original
+        mixer("cset", name, value)
+
+
+def restore_mic(saved):
+    for name, value in reversed(list(saved.items())):
+        try:
+            mixer("cset", name, value)
+        except (OSError, subprocess.SubprocessError) as error:
+            print(f"Restoring microphone control {name}: {error}", flush=True)
+    saved.clear()
+
+
+def stop_call(sysfs, saved):
+    try:
+        sysfs.write_text("off\n")
+    except OSError as error:
+        if error.errno != errno.ENOENT:
+            print(f"Stopping call audio: {error}", flush=True)
+    finally:
+        restore_mic(saved)
+
+
+def main():
+    account = pwd.getpwnam("user")
+    saved = {}
+    sysfs = None
+    current_mode = "off"
+    current_mute = None
+    last_error = None
+    with subprocess.Popen(
+        ["busctl", "--system", "monitor",
+         f"--match=type='signal',sender='{MODEM_MANAGER}',"
+         f"interface='{CALL}',member='StateChanged'",
+         f"--match=type='signal',sender='{MODEM_MANAGER}',interface='{VOICE}'",
+         f"--match=type='signal',sender='{MODEM_MANAGER}',"
+         "interface='org.freedesktop.DBus.ObjectManager'",
+         "--match=type='signal',sender='org.freedesktop.DBus',"
+         f"member='NameOwnerChanged',arg0='{MODEM_MANAGER}'"],
+        stdout=subprocess.PIPE, bufsize=0,
+    ) as monitor, selectors.DefaultSelector() as events:
+        events.register(monitor.stdout, selectors.EVENT_READ)
+        try:
+            while True:
+                if call_active():
+                    if sysfs is None or not sysfs.exists():
+                        sysfs = next(Path("/sys/bus/aprbus/devices").glob("*/voice_route"), None)
+                    if sysfs is not None:
+                        wanted_mode, muted = audio_settings(account)
+                        try:
+                            if wanted_mode != current_mode:
+                                if not saved:
+                                    prepare_mic(saved)
+                                sysfs.write_text(wanted_mode + "\n")
+                                current_mode, current_mute = wanted_mode, None
+                                print(f"Call audio: {current_mode}", flush=True)
+                            if muted != current_mute:
+                                sysfs.with_name("voice_mute").write_text(f"{int(muted)}\n")
+                                current_mute = muted
+                            last_error = None
+                        except (OSError, ValueError, StopIteration, subprocess.SubprocessError) as error:
+                            if str(error) != last_error:
+                                print(f"Setting call audio: {error}", flush=True)
+                                last_error = str(error)
+                            stop_call(sysfs, saved)
+                            current_mode, current_mute = "off", None
+                    timeout = 1
+                else:
+                    if sysfs is not None and (current_mode != "off" or saved):
+                        stop_call(sysfs, saved)
+                    current_mode, current_mute, last_error = "off", None, None
+                    timeout = None
+                if events.select(timeout) and not monitor.stdout.read(65536):
+                    raise RuntimeError("ModemManager monitor exited")
+        finally:
+            if sysfs is not None:
+                stop_call(sysfs, saved)
+            monitor.terminate()
+
+
+if __name__ == "__main__":
+    def stop(_signal, _frame):
+        raise KeyboardInterrupt
+
+    signal.signal(signal.SIGTERM, stop)
+    try:
+        main()
+    except KeyboardInterrupt:
+        pass

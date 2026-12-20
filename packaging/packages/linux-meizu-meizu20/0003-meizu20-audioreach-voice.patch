@@ -1,0 +1,945 @@
+diff --git a/sound/soc/qcom/qdsp6/Makefile b/sound/soc/qcom/qdsp6/Makefile
+--- a/sound/soc/qcom/qdsp6/Makefile
++++ b/sound/soc/qcom/qdsp6/Makefile
+@@ -1,6 +1,6 @@
+ # SPDX-License-Identifier: GPL-2.0-only
+ snd-q6dsp-common-y := q6dsp-common.o q6dsp-lpass-ports.o q6dsp-lpass-clocks.o
+-snd-q6apm-y := q6apm.o audioreach.o topology.o
++snd-q6apm-y := q6apm.o audioreach.o topology.o q6apm-meizu-voice.o
+ 
+ obj-$(CONFIG_SND_SOC_QDSP6_COMMON) += snd-q6dsp-common.o
+ obj-$(CONFIG_SND_SOC_QDSP6_CORE) += q6core.o
+diff --git a/sound/soc/qcom/qdsp6/q6apm.c b/sound/soc/qcom/qdsp6/q6apm.c
+--- a/sound/soc/qcom/qdsp6/q6apm.c
++++ b/sound/soc/qcom/qdsp6/q6apm.c
+@@ -43,6 +43,10 @@
+ 	struct audioreach_graph_info *info;
+ 	struct audioreach_graph *graph;
+ 	int id;
++
++	guard(mutex)(&apm->graph_lock);
++	if (apm->voice_owns_endpoints)
++		return ERR_PTR(-EBUSY);
+ 
+ 	mutex_lock(&apm->lock);
+ 	graph = idr_find(&apm->graph_idr, graph_id);
+@@ -882,6 +886,7 @@
+ 	dev_set_drvdata(dev, apm);
+ 
+ 	mutex_init(&apm->lock);
++	mutex_init(&apm->graph_lock);
+ 	apm->dev = dev;
+ 	apm->gdev = gdev;
+ 	init_waitqueue_head(&apm->wait);
+@@ -907,12 +912,19 @@
+ 	ret = of_platform_populate(dev->of_node, NULL, NULL, dev);
+ 	if (ret)
+ 		snd_soc_unregister_component(dev);
++	else {
++		int voice_ret = q6apm_meizu_voice_init(apm);
++
++		if (voice_ret)
++			dev_warn(dev, "Meizu voice control unavailable: %d\n", voice_ret);
++	}
+ 
+ 	return ret;
+ }
+ 
+ static void apm_remove(gpr_device_t *gdev)
+ {
++	q6apm_meizu_voice_remove(dev_get_drvdata(&gdev->dev));
+ 	of_platform_depopulate(&gdev->dev);
+ 	snd_soc_unregister_component(&gdev->dev);
+ }
+diff --git a/sound/soc/qcom/qdsp6/q6apm.h b/sound/soc/qcom/qdsp6/q6apm.h
+--- a/sound/soc/qcom/qdsp6/q6apm.h
++++ b/sound/soc/qcom/qdsp6/q6apm.h
+@@ -50,7 +50,25 @@
+ #define APM_LAST_BUFFER_FLAG			BIT(30)
+ #define NO_TIMESTAMP				0xFF00
+ 
++struct q6apm_meizu_voice;
++
++enum q6apm_meizu_voice_route {
++	Q6APM_MEIZU_VOICE_OFF,
++	Q6APM_MEIZU_VOICE_EARPIECE,
++	Q6APM_MEIZU_VOICE_SPEAKER,
++};
++
++struct q6apm_meizu_voice_board {
++	int (*route)(struct q6apm_meizu_voice_board *board,
++		     enum q6apm_meizu_voice_route route);
++	int (*mute)(struct q6apm_meizu_voice_board *board, bool mute);
++};
++
+ struct q6apm {
++	struct q6apm_meizu_voice *voice;
++	struct q6apm_meizu_voice_board *voice_board;
++	struct mutex graph_lock; /* serializes media graph open and Meizu voice setup */
++	bool voice_owns_endpoints;
+ 	struct device *dev;
+ 	gpr_port_t *port;
+ 	gpr_device_t *gdev;
+@@ -166,4 +184,15 @@
+ 			   phys_addr_t pphys, uint32_t size);
+ 
+ int q6apm_register_watermark_event(struct q6apm_graph *graph, int watermark_bytes, int num_levels);
++int q6apm_meizu_voice_init(struct q6apm *apm);
++void q6apm_meizu_voice_remove(struct q6apm *apm);
++#if IS_REACHABLE(CONFIG_SND_SOC_QDSP6_APM)
++void q6apm_meizu_voice_set_board(struct device *dev,
++			       struct q6apm_meizu_voice_board *board);
++#else
++static inline void q6apm_meizu_voice_set_board(struct device *dev,
++					     struct q6apm_meizu_voice_board *board)
++{
++}
++#endif
+ #endif /* __APM_GRAPH_ */
+diff --git a/sound/soc/qcom/qdsp6/q6apm-lpass-dais.c b/sound/soc/qcom/qdsp6/q6apm-lpass-dais.c
+--- a/sound/soc/qcom/qdsp6/q6apm-lpass-dais.c
++++ b/sound/soc/qcom/qdsp6/q6apm-lpass-dais.c
+@@ -325,6 +325,14 @@
+ 		return -EINVAL;
+ 	}
+ 
++	if (sysclk && !freq) {
++		if (*enabled) {
++			clk_disable_unprepare(sysclk);
++			*enabled = false;
++		}
++		return 0;
++	}
++
+ 	if (sysclk) {
+ 		ret = clk_set_rate(sysclk, freq);
+ 		if (ret) {
+diff --git a/sound/soc/qcom/qdsp6/q6apm-meizu-voice.c b/sound/soc/qcom/qdsp6/q6apm-meizu-voice.c
+new file mode 100644
+--- /dev/null
++++ b/sound/soc/qcom/qdsp6/q6apm-meizu-voice.c
+@@ -0,0 +1,569 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/* SM8550 Meizu 20 AudioReach hostless voice graph control. */
++#include <linux/completion.h>
++#include <linux/dma-mapping.h>
++#include <linux/firmware.h>
++#include <linux/iommu.h>
++#include <linux/of_platform.h>
++#include <linux/sizes.h>
++#include <linux/sysfs.h>
++#include <linux/unaligned.h>
++
++#include "q6apm.h"
++
++#define MEIZU_VOICE_TX_CHANNELS_PARAM	0x08001310
++#define MEIZU_VOICE_VSID_PARAM	0x080011bc
++#define MEIZU_VOICE_VSID		0x11c05000
++#define MEIZU_VOICE_MAGIC	0x31565a4d /* MZV1 */
++#define MEIZU_VOICE_MAX_SUBGRAPHS	16
++#define MEIZU_VOICE_DMA_SIZE	SZ_16K
++#define MEIZU_VOICE_RATE		48000
++#define MEIZU_VOICE_RX_EARPIECE	0x4615
++#define MEIZU_VOICE_RX_SPEAKER	0x43b1
++#define MEIZU_VOICE_TX_DMIC	0x43af
++
++/* Firmware words are little endian. Subgraph IDs precede the two payloads. */
++struct meizu_voice_header {
++	__le32 magic;
++	__le32 subgraphs;
++	__le32 open_size;
++	__le32 config_size;
++} __packed;
++
++struct meizu_voice_graph {
++	u32 ids[MEIZU_VOICE_MAX_SUBGRAPHS];
++	unsigned int count;
++};
++
++struct q6apm_meizu_voice {
++	struct q6apm *apm;
++	spinlock_t reply_lock;
++	struct completion reply;
++	gpr_port_t *port;
++	struct device *dma_dev;
++	void *dma_buf;
++	dma_addr_t dma_addr;
++	u64 dsp_addr;
++	u32 map;
++	u32 token;
++	u32 expected;
++	u32 reply_opcode;
++	int status;
++	bool mapping_uncertain;
++	bool start_sent;
++	bool board_on;
++	struct meizu_voice_graph graph;
++	unsigned int mode;
++};
++
++static const char * const voice_modes[] = { "off", "earpiece", "speaker" };
++static const char * const voice_firmware[] = {
++	[1] = "qcom/sm8550/meizu/voice-earpiece.mzv",
++	[2] = "qcom/sm8550/meizu/voice-speaker.mzv",
++};
++
++static int voice_callback(const struct gpr_resp_pkt *pkt, void *priv, int unused)
++{
++	struct q6apm_meizu_voice *voice = priv;
++	unsigned long flags;
++	const __le32 *data = pkt->payload;
++
++	spin_lock_irqsave(&voice->reply_lock, flags);
++	if (!voice->expected || pkt->hdr.token != voice->token)
++		goto unlock;
++
++	if (pkt->hdr.opcode == GPR_BASIC_RSP_RESULT && pkt->payload_size >= 8 &&
++	    get_unaligned_le32(data) == voice->expected) {
++		u32 status = get_unaligned_le32(data + 1);
++
++		if (status)
++			dev_dbg(voice->apm->dev, "voice DSP opcode %#x rejected: %#x\n",
++				voice->expected, status);
++		voice->status = status ? -EREMOTEIO : 0;
++		if (!voice->status && voice->reply_opcode)
++			goto unlock;
++	} else if (voice->reply_opcode && pkt->hdr.opcode == voice->reply_opcode &&
++		   pkt->payload_size >= 4) {
++		voice->map = get_unaligned_le32(data);
++		voice->status = voice->map ? 0 : -EPROTO;
++	} else {
++		goto unlock;
++	}
++
++	voice->expected = 0;
++	complete(&voice->reply);
++unlock:
++	spin_unlock_irqrestore(&voice->reply_lock, flags);
++	return 0;
++}
++
++static int voice_send(struct q6apm_meizu_voice *voice, struct gpr_pkt *pkt, u32 response)
++{
++	unsigned long flags;
++	int ret;
++
++	reinit_completion(&voice->reply);
++	spin_lock_irqsave(&voice->reply_lock, flags);
++	pkt->hdr.token = ++voice->token;
++	voice->expected = pkt->hdr.opcode;
++	voice->reply_opcode = response;
++	spin_unlock_irqrestore(&voice->reply_lock, flags);
++
++	ret = gpr_send_port_pkt(voice->port, pkt);
++	if (ret >= 0) {
++		if (wait_for_completion_timeout(&voice->reply, 5 * HZ))
++			return voice->status;
++		ret = -ETIMEDOUT;
++	}
++
++	spin_lock_irqsave(&voice->reply_lock, flags);
++	voice->expected = 0;
++	spin_unlock_irqrestore(&voice->reply_lock, flags);
++	return ret;
++}
++
++static int voice_map(struct q6apm_meizu_voice *voice)
++{
++	struct {
++		struct apm_cmd_shared_mem_map_regions cmd;
++		struct apm_shared_map_region_payload region;
++	} __packed map = {
++		.cmd = { .mem_pool_id = APM_MEMORY_MAP_SHMEM8_4K_POOL, .num_regions = 1 },
++		.region = {
++			.shm_addr_lsw = lower_32_bits(voice->dsp_addr),
++			.shm_addr_msw = upper_32_bits(voice->dsp_addr),
++			.mem_size_bytes = MEIZU_VOICE_DMA_SIZE,
++		},
++	};
++	struct gpr_pkt *pkt __free(kfree) = audioreach_alloc_apm_pkt(sizeof(map),
++		APM_CMD_SHARED_MEM_MAP_REGIONS, 0, voice->port->id);
++	int ret;
++
++	if (IS_ERR(pkt))
++		return PTR_ERR(pkt);
++	memcpy(pkt->payload, &map, sizeof(map));
++	ret = voice_send(voice, pkt, APM_CMD_RSP_SHARED_MEM_MAP_REGIONS);
++	if (ret == -ETIMEDOUT)
++		voice->mapping_uncertain = true;
++	return ret;
++}
++
++static int voice_unmap(struct q6apm_meizu_voice *voice)
++{
++	struct gpr_pkt *pkt __free(kfree) = NULL;
++	int ret;
++
++	if (!voice->map)
++		return 0;
++
++	pkt = audioreach_alloc_apm_pkt(sizeof(u32), APM_CMD_SHARED_MEM_UNMAP_REGIONS,
++				     0, voice->port->id);
++	if (IS_ERR(pkt))
++		return PTR_ERR(pkt);
++	pkt->payload[0] = voice->map;
++	ret = voice_send(voice, pkt, 0);
++	if (!ret)
++		voice->map = 0;
++	return ret;
++}
++
++static int voice_command(struct q6apm_meizu_voice *voice, u32 opcode, u32 dest,
++			 const void *data, size_t size, bool mapped)
++{
++	struct gpr_pkt *pkt __free(kfree) = audioreach_alloc_cmd_pkt(mapped ? 0 : size,
++			opcode, 0, voice->port->id, dest);
++	struct apm_cmd_header *header;
++
++	if (IS_ERR(pkt))
++		return PTR_ERR(pkt);
++
++	header = (void *)pkt->payload;
++	if (mapped) {
++		if (!voice->map || size > MEIZU_VOICE_DMA_SIZE)
++			return -EINVAL;
++		memcpy(voice->dma_buf, data, size);
++		dma_wmb();
++		header->payload_address_lsw = lower_32_bits(voice->dsp_addr);
++		header->payload_address_msw = upper_32_bits(voice->dsp_addr);
++		header->mem_map_handle = voice->map;
++		header->payload_size = size;
++	} else {
++		memcpy(header + 1, data, size);
++	}
++	return voice_send(voice, pkt, 0);
++}
++
++static int voice_manage(struct q6apm_meizu_voice *voice, u32 opcode)
++{
++	u32 payload[ALIGN(5 + MEIZU_VOICE_MAX_SUBGRAPHS, 2)] = {
++		APM_MODULE_INSTANCE_ID, APM_PARAM_ID_SUB_GRAPH_LIST,
++		(voice->graph.count + 1) * sizeof(u32), 0, voice->graph.count,
++	};
++	size_t size = ALIGN((5 + voice->graph.count) * sizeof(u32), 8);
++
++	memcpy(payload + 5, voice->graph.ids, voice->graph.count * sizeof(u32));
++	return voice_command(voice, opcode, APM_MODULE_INSTANCE_ID, payload, size, false);
++}
++
++static int voice_close(struct q6apm_meizu_voice *voice)
++{
++	int ret = 0;
++
++	if (voice->graph.count) {
++		if (voice->start_sent)
++			voice_manage(voice, APM_CMD_GRAPH_STOP);
++		ret = voice_manage(voice, APM_CMD_GRAPH_CLOSE);
++		if (!ret) {
++			voice->start_sent = false;
++			voice->graph.count = 0;
++		}
++	}
++
++	WRITE_ONCE(voice->mode, Q6APM_MEIZU_VOICE_OFF);
++	if (voice->board_on) {
++		struct q6apm_meizu_voice_board *board = voice->apm->voice_board;
++
++		board->route(board, Q6APM_MEIZU_VOICE_OFF);
++		voice->board_on = false;
++	}
++	return ret ?: voice_unmap(voice);
++}
++
++static bool voice_params_valid(const u8 *payload, size_t remaining)
++{
++	size_t size;
++
++	while (remaining >= APM_MODULE_PARAM_DATA_SIZE) {
++		size = get_unaligned_le32(payload + 8);
++		if (size > remaining - APM_MODULE_PARAM_DATA_SIZE ||
++		    get_unaligned_le32(payload + 12))
++			return false;
++		size = ALIGN(size + APM_MODULE_PARAM_DATA_SIZE, 8);
++		if (size > remaining)
++			return false;
++		payload += size;
++		remaining -= size;
++	}
++	return !remaining;
++}
++
++static int voice_set_endpoints(struct q6apm_meizu_voice *voice, unsigned int mode)
++{
++	u32 rx = mode == 1 ? MEIZU_VOICE_RX_EARPIECE : MEIZU_VOICE_RX_SPEAKER;
++	u16 channels = mode == 1 ? 1 : 2;
++	struct {
++		struct apm_module_param_data header;
++		struct param_id_i2s_intf_cfg cfg;
++		u32 pad;
++	} __packed i2s = {
++		.header = { rx, PARAM_ID_I2S_INTF_CFG, sizeof(i2s.cfg), 0 },
++		.cfg = { 0, I2S_INTF_TYPE_SECONDARY, I2S_SD0, CONFIG_I2S_WS_SRC_INTERNAL },
++	};
++	struct {
++		struct apm_module_param_data header;
++		struct param_id_codec_dma_intf_cfg cfg;
++		u32 pad;
++	} __packed dma = {
++		.header = { MEIZU_VOICE_TX_DMIC, PARAM_ID_CODEC_DMA_INTF_CFG, sizeof(dma.cfg), 0 },
++		/* VA macro TX0, two active DMIC channels. */
++		.cfg = { 3, 1, BIT(0) | BIT(1) },
++	};
++	struct {
++		struct apm_module_param_data header;
++		struct param_id_hw_ep_mf cfg;
++		u32 pad;
++	} __packed rx_format = {
++		.header = { rx, PARAM_ID_HW_EP_MF_CFG, sizeof(rx_format.cfg), 0 },
++		.cfg = { MEIZU_VOICE_RATE, 24, channels, 1 },
++	}, tx_format = {
++		.header = { MEIZU_VOICE_TX_DMIC, PARAM_ID_HW_EP_MF_CFG, sizeof(tx_format.cfg), 0 },
++		.cfg = { MEIZU_VOICE_RATE, 16, 2, 1 },
++	};
++	const u32 tx_channels[] = {
++		VCPM_MODULE_INSTANCE_ID, MEIZU_VOICE_TX_CHANNELS_PARAM, 8, 0,
++		MEIZU_VOICE_VSID, 2,
++	};
++	int ret;
++
++	ret = voice_command(voice, APM_CMD_SET_CFG, APM_MODULE_INSTANCE_ID, &i2s, sizeof(i2s), false);
++	if (!ret)
++		ret = voice_command(voice, APM_CMD_SET_CFG, APM_MODULE_INSTANCE_ID,
++				    &rx_format, sizeof(rx_format), false);
++	if (!ret)
++		ret = voice_command(voice, APM_CMD_SET_CFG, APM_MODULE_INSTANCE_ID,
++				    &dma, sizeof(dma), false);
++	if (!ret)
++		ret = voice_command(voice, APM_CMD_SET_CFG, APM_MODULE_INSTANCE_ID,
++				    &tx_format, sizeof(tx_format), false);
++	if (!ret)
++		ret = voice_command(voice, APM_CMD_SET_CFG, VCPM_MODULE_INSTANCE_ID,
++				    tx_channels, sizeof(tx_channels), false);
++	return ret;
++}
++
++static int voice_alloc_transport(struct q6apm_meizu_voice *voice);
++
++static int voice_start(struct q6apm_meizu_voice *voice, unsigned int mode)
++{
++	struct q6apm_meizu_voice_board *board = voice->apm->voice_board;
++	const struct firmware *firmware;
++	const struct meizu_voice_header *header;
++	const u8 *ids, *open, *config;
++	u32 num, open_size, config_size;
++	u32 vsid[] = { VCPM_MODULE_INSTANCE_ID, MEIZU_VOICE_VSID_PARAM,
++		       sizeof(u32), 0, MEIZU_VOICE_VSID, 0 };
++	unsigned int i, j;
++	int ret;
++
++	if (voice->mapping_uncertain)
++		return -EIO;
++	if (!board)
++		return -ENODEV;
++
++	ret = request_firmware(&firmware, voice_firmware[mode], voice->apm->dev);
++	if (ret)
++		return ret;
++
++	ret = -EINVAL;
++	if (firmware->size < sizeof(*header))
++		goto release;
++	header = (const void *)firmware->data;
++	num = le32_to_cpu(header->subgraphs);
++	open_size = le32_to_cpu(header->open_size);
++	config_size = le32_to_cpu(header->config_size);
++	if (le32_to_cpu(header->magic) != MEIZU_VOICE_MAGIC ||
++	    !num || num > MEIZU_VOICE_MAX_SUBGRAPHS ||
++	    !open_size || open_size > MEIZU_VOICE_DMA_SIZE ||
++	    !config_size || config_size > MEIZU_VOICE_DMA_SIZE ||
++	    firmware->size != sizeof(*header) + num * sizeof(u32) + open_size + config_size)
++		goto release;
++
++	ids = firmware->data + sizeof(*header);
++	open = ids + num * sizeof(u32);
++	config = open + open_size;
++	if (!voice_params_valid(open, open_size) || !voice_params_valid(config, config_size))
++		goto release;
++
++	for (i = 0; i < num; i++) {
++		u32 id = get_unaligned_le32(ids + i * sizeof(u32));
++
++		if ((id >> 24) != 0xb0)
++			goto release;
++		for (j = 0; j < i; j++)
++			if (voice->graph.ids[j] == id)
++				goto release;
++		voice->graph.ids[i] = id;
++	}
++
++	if (!voice->port) {
++		ret = voice_alloc_transport(voice);
++		if (ret)
++			goto release;
++	}
++
++	ret = voice_map(voice);
++	if (ret)
++		goto release;
++
++	voice->graph.count = num;
++	ret = voice_command(voice, APM_CMD_GRAPH_OPEN, APM_MODULE_INSTANCE_ID,
++			    open, open_size, true);
++	if (!ret)
++		ret = voice_command(voice, APM_CMD_SET_CFG, VCPM_MODULE_INSTANCE_ID,
++				    vsid, sizeof(vsid), false);
++	if (!ret)
++		ret = voice_command(voice, APM_CMD_SET_CFG, APM_MODULE_INSTANCE_ID,
++				    config, config_size, true);
++	if (!ret)
++		ret = voice_set_endpoints(voice, mode);
++	if (!ret)
++		ret = voice_manage(voice, APM_CMD_GRAPH_PREPARE);
++	if (!ret) {
++		ret = board->route(board, mode);
++		voice->board_on = !ret;
++	}
++	if (!ret) {
++		voice->start_sent = true;
++		ret = voice_manage(voice, APM_CMD_GRAPH_START);
++	}
++	if (ret) {
++		int cleanup = voice_close(voice);
++
++		if (cleanup)
++			dev_err(voice->apm->dev, "voice graph cleanup failed: %d\n", cleanup);
++	} else {
++		WRITE_ONCE(voice->mode, mode);
++	}
++release:
++	release_firmware(firmware);
++	return ret;
++}
++
++static ssize_t voice_route_show(struct device *dev, struct device_attribute *attr,
++				char *buf)
++{
++	struct q6apm *apm = dev_get_drvdata(dev);
++	struct q6apm_meizu_voice *voice = apm->voice;
++
++	return sysfs_emit(buf, "%s\n", voice_modes[READ_ONCE(voice->mode)]);
++}
++
++static ssize_t voice_route_store(struct device *dev, struct device_attribute *attr,
++				 const char *buf, size_t count)
++{
++	struct q6apm *apm = dev_get_drvdata(dev);
++	struct q6apm_meizu_voice *voice = apm->voice;
++	int mode = sysfs_match_string(voice_modes, buf);
++	int ret = 0;
++
++	if (mode < 0)
++		return mode;
++
++	guard(mutex)(&apm->graph_lock);
++	if (mode) {
++		guard(mutex)(&apm->lock);
++		if (!idr_is_empty(&apm->graph_idr))
++			return -EBUSY;
++	}
++	if (mode != voice->mode || (!mode && (voice->graph.count || voice->map))) {
++		ret = voice_close(voice);
++		if (!ret && mode)
++			ret = voice_start(voice, mode);
++	}
++	apm->voice_owns_endpoints = voice->graph.count != 0;
++	if (ret)
++		dev_err_ratelimited(dev, "voice route %s failed: %d\n", voice_modes[mode], ret);
++	return ret ? ret : count;
++}
++static DEVICE_ATTR_RW(voice_route);
++
++static ssize_t voice_mute_store(struct device *dev, struct device_attribute *attr,
++				const char *buf, size_t count)
++{
++	struct q6apm *apm = dev_get_drvdata(dev);
++	bool mute;
++	int ret;
++
++	ret = kstrtobool(buf, &mute);
++	if (ret)
++		return ret;
++
++	guard(mutex)(&apm->graph_lock);
++	if (!apm->voice->mode || !apm->voice_board)
++		return -ENODEV;
++
++	ret = apm->voice_board->mute(apm->voice_board, mute);
++	return ret ? ret : count;
++}
++static DEVICE_ATTR_WO(voice_mute);
++
++static struct attribute *voice_attrs[] = {
++	&dev_attr_voice_route.attr,
++	&dev_attr_voice_mute.attr,
++	NULL,
++};
++ATTRIBUTE_GROUPS(voice);
++
++static int voice_alloc_transport(struct q6apm_meizu_voice *voice)
++{
++	struct q6apm *apm = voice->apm;
++	struct of_phandle_args args;
++	struct device_node *node;
++	struct platform_device *dais;
++	int ret;
++
++	node = of_get_child_by_name(apm->dev->of_node, "dais");
++	if (!node)
++		return -ENODEV;
++	ret = of_parse_phandle_with_args(node, "iommus", "#iommu-cells", 0, &args);
++	dais = !ret ? of_find_device_by_node(node) : NULL;
++	of_node_put(node);
++	if (ret)
++		return ret;
++	of_node_put(args.np);
++	if (!dais)
++		return -ENODEV;
++
++	voice->dma_dev = &dais->dev;
++	if (!device_iommu_mapped(voice->dma_dev)) {
++		ret = -ENODEV;
++		goto put_dev;
++	}
++
++	voice->dma_buf = dma_alloc_coherent(voice->dma_dev, MEIZU_VOICE_DMA_SIZE,
++					   &voice->dma_addr, GFP_KERNEL);
++	if (!voice->dma_buf) {
++		ret = -ENOMEM;
++		goto put_dev;
++	}
++
++	/* Same ADSP stream-ID encoding as the normal q6apm PCM mappings. */
++	voice->dsp_addr = voice->dma_addr | ((u64)(args.args[0] & GENMASK(3, 0)) << 32);
++	voice->port = gpr_alloc_port(apm->gdev, apm->dev, voice_callback, voice);
++	if (!IS_ERR(voice->port))
++		return 0;
++
++	ret = PTR_ERR(voice->port);
++	voice->port = NULL;
++	dma_free_coherent(voice->dma_dev, MEIZU_VOICE_DMA_SIZE, voice->dma_buf, voice->dma_addr);
++put_dev:
++	put_device(voice->dma_dev);
++	return ret;
++}
++
++int q6apm_meizu_voice_init(struct q6apm *apm)
++{
++	struct q6apm_meizu_voice *voice;
++	int ret;
++
++	if (!of_machine_is_compatible("meizu,meizu-20"))
++		return 0;
++
++	voice = devm_kzalloc(apm->dev, sizeof(*voice), GFP_KERNEL);
++	if (!voice)
++		return -ENOMEM;
++	voice->apm = apm;
++	spin_lock_init(&voice->reply_lock);
++	init_completion(&voice->reply);
++
++	apm->voice = voice;
++	ret = sysfs_create_groups(&apm->dev->kobj, voice_groups);
++	if (ret)
++		apm->voice = NULL;
++	return ret;
++}
++
++void q6apm_meizu_voice_set_board(struct device *dev,
++			       struct q6apm_meizu_voice_board *board)
++{
++	struct q6apm *apm = dev_get_drvdata(dev);
++
++	guard(mutex)(&apm->graph_lock);
++	if (!board && apm->voice) {
++		if (voice_close(apm->voice))
++			dev_warn(dev, "voice graph could not be closed during card removal\n");
++		apm->voice_owns_endpoints = apm->voice->graph.count != 0;
++	}
++	apm->voice_board = board;
++}
++EXPORT_SYMBOL_GPL(q6apm_meizu_voice_set_board);
++
++void q6apm_meizu_voice_remove(struct q6apm *apm)
++{
++	struct q6apm_meizu_voice *voice = apm->voice;
++
++	if (!voice)
++		return;
++
++	sysfs_remove_groups(&apm->dev->kobj, voice_groups);
++	guard(mutex)(&apm->graph_lock);
++	if (voice->port) {
++		if (voice_close(voice))
++			dev_warn(apm->dev, "voice graph could not be closed during removal\n");
++		gpr_free_port(voice->port);
++		dma_free_coherent(voice->dma_dev, MEIZU_VOICE_DMA_SIZE,
++				  voice->dma_buf, voice->dma_addr);
++		put_device(voice->dma_dev);
++	}
++	apm->voice = NULL;
++}
+diff --git a/sound/soc/qcom/sc8280xp.c b/sound/soc/qcom/sc8280xp.c
+--- a/sound/soc/qcom/sc8280xp.c
++++ b/sound/soc/qcom/sc8280xp.c
+@@ -4,6 +4,7 @@
+ #include <dt-bindings/sound/qcom,q6afe.h>
+ #include <linux/module.h>
+ #include <linux/platform_device.h>
++#include <linux/pm_runtime.h>
+ #include <sound/soc.h>
+ #include <sound/soc-dapm.h>
+ #include <sound/pcm.h>
+@@ -72,6 +73,7 @@
+ 	bool mi2s_bclk_enable;
+ 	unsigned int mi2s_bclk_factor;
+ 	bool wcd_jack;
++	bool meizu_voice;
+ 	int (*snd_prepare)(struct snd_pcm_substream *substream);
+ };
+ 
+@@ -82,6 +84,12 @@
+ 	struct snd_soc_jack dp_jack[8];
+ 	const struct qcom_snd_soc_common *priv;
+ 	bool jack_setup;
++	struct q6apm_meizu_voice_board voice;
++	struct snd_soc_pcm_runtime *voice_rx;
++	struct snd_soc_pcm_runtime *voice_tx;
++	struct device *voice_apm;
++	struct snd_soc_dai *voice_amp;
++	bool voice_pin_enabled[2];
+ };
+ 
+ static inline int sc8280xp_get_mclk_freq(struct snd_pcm_hw_params *params)
+@@ -382,18 +390,194 @@
+ 	.prepare = sc8280xp_snd_prepare,
+ };
+ 
++static void meizu_voice_link_exit(struct snd_soc_pcm_runtime *rtd);
++
+ static void sc8280xp_add_be_ops(struct snd_soc_card *card)
+ {
+ 	struct snd_soc_dai_link *link;
++	struct sc8280xp_snd_data *data = snd_soc_card_get_drvdata(card);
+ 	int i;
+ 
+ 	for_each_card_prelinks(card, i, link) {
+ 		if (link->no_pcm == 1) {
+ 			link->init = sc8280xp_snd_init;
++			if (data->priv->meizu_voice)
++				link->exit = meizu_voice_link_exit;
+ 			link->be_hw_params_fixup = sc8280xp_be_hw_params_fixup;
+ 			link->ops = &sc8280xp_be_ops;
+ 		}
+ 	}
++}
++
++#define MEIZU_VOICE_RATE		48000
++#define MEIZU_VOICE_BCLK	(MEIZU_VOICE_RATE * 2 * 32)
++
++static const char * const meizu_voice_pins[] = { "RCV SPK", "SPK SPK" };
++
++static int meizu_voice_configure_codec(struct snd_soc_pcm_runtime *rtd,
++				       struct snd_soc_dai *dai, int stream,
++				       snd_pcm_format_t format)
++{
++	struct snd_pcm_substream *substream = rtd->pcm->streams[stream].substream;
++	struct snd_pcm_hw_params params = {};
++	const struct snd_soc_dai_ops *ops = dai->driver->ops;
++	struct snd_interval *rate = hw_param_interval(&params, SNDRV_PCM_HW_PARAM_RATE);
++
++	if (!substream || !ops || !ops->hw_params)
++		return -ENODEV;
++
++	rate->min = rate->max = MEIZU_VOICE_RATE;
++	snd_mask_set_format(hw_param_mask(&params, SNDRV_PCM_HW_PARAM_FORMAT), format);
++	return ops->hw_params(substream, &params, dai);
++}
++
++static void meizu_voice_board_off(struct sc8280xp_snd_data *data)
++{
++	struct snd_soc_dai *cpu = snd_soc_rtd_to_cpu(data->voice_rx, 0);
++	struct snd_soc_dai *mic = snd_soc_rtd_to_codec(data->voice_tx, 0);
++	struct snd_soc_dapm_context *dapm = snd_soc_card_to_dapm(data->voice_rx->card);
++	struct snd_soc_dai *amp = data->voice_amp;
++	int i;
++
++	if (!amp)
++		return;
++
++	snd_soc_dapm_stream_event(data->voice_rx, SNDRV_PCM_STREAM_PLAYBACK,
++				  SND_SOC_DAPM_STREAM_STOP);
++	snd_soc_dapm_stream_event(data->voice_tx, SNDRV_PCM_STREAM_CAPTURE,
++				  SND_SOC_DAPM_STREAM_STOP);
++	for (i = 0; i < ARRAY_SIZE(meizu_voice_pins); i++) {
++		if (data->voice_pin_enabled[i])
++			snd_soc_dapm_enable_pin(dapm, meizu_voice_pins[i]);
++		else
++			snd_soc_dapm_disable_pin(dapm, meizu_voice_pins[i]);
++	}
++	snd_soc_dapm_sync(dapm);
++	snd_soc_dai_set_tdm_slot(amp, 0, 0, 0, 0);
++	snd_soc_dai_set_sysclk(cpu, LPAIF_MI2S_BCLK, 0, SND_SOC_CLOCK_OUT);
++	snd_soc_dai_set_sysclk(cpu, LPAIF_MI2S_MCLK, 0, SND_SOC_CLOCK_OUT);
++	pm_runtime_put_autosuspend(mic->dev);
++	pm_runtime_put_autosuspend(amp->dev);
++	data->voice_amp = NULL;
++}
++
++static int meizu_voice_board_route(struct q6apm_meizu_voice_board *board,
++				    enum q6apm_meizu_voice_route route)
++{
++	struct sc8280xp_snd_data *data = container_of(board, struct sc8280xp_snd_data, voice);
++	struct snd_soc_dai *cpu = snd_soc_rtd_to_cpu(data->voice_rx, 0);
++	struct snd_soc_dai *mic = snd_soc_rtd_to_codec(data->voice_tx, 0);
++	struct snd_soc_dapm_context *dapm = snd_soc_card_to_dapm(data->voice_rx->card);
++	struct snd_soc_dai *amp;
++	const char *prefix = route == Q6APM_MEIZU_VOICE_EARPIECE ? "RCV" : "SPK";
++	unsigned int pin = route == Q6APM_MEIZU_VOICE_EARPIECE ? 0 : 1;
++	int i, ret;
++
++	if (route == Q6APM_MEIZU_VOICE_OFF) {
++		meizu_voice_board_off(data);
++		return 0;
++	}
++
++	for_each_rtd_codec_dais(data->voice_rx, i, amp) {
++		if (amp->component->name_prefix && !strcmp(amp->component->name_prefix, prefix))
++			break;
++	}
++	if (i == data->voice_rx->dai_link->num_codecs)
++		return -ENODEV;
++
++	ret = pm_runtime_resume_and_get(amp->dev);
++	if (ret < 0)
++		return ret;
++	ret = pm_runtime_resume_and_get(mic->dev);
++	if (ret < 0) {
++		pm_runtime_put_autosuspend(amp->dev);
++		return ret;
++	}
++
++	data->voice_amp = amp;
++	for (i = 0; i < ARRAY_SIZE(meizu_voice_pins); i++)
++		data->voice_pin_enabled[i] = snd_soc_dapm_get_pin_status(dapm, meizu_voice_pins[i]);
++
++	ret = snd_soc_dai_set_sysclk(cpu, LPAIF_MI2S_MCLK,
++				     I2S_MCLK_RATE(MEIZU_VOICE_RATE), SND_SOC_CLOCK_OUT);
++	if (!ret)
++		ret = snd_soc_dai_set_sysclk(cpu, LPAIF_MI2S_BCLK,
++					     MEIZU_VOICE_BCLK, SND_SOC_CLOCK_OUT);
++	if (!ret)
++		ret = snd_soc_dai_set_fmt(amp, data->priv->codec_dai_fmt);
++	if (!ret)
++		ret = snd_soc_dai_set_tdm_slot(amp, 0, 0, 2, 32);
++	if (!ret)
++		ret = meizu_voice_configure_codec(data->voice_rx, amp, SNDRV_PCM_STREAM_PLAYBACK,
++						 SNDRV_PCM_FORMAT_S24_LE);
++	if (!ret)
++		ret = meizu_voice_configure_codec(data->voice_tx, mic, SNDRV_PCM_STREAM_CAPTURE,
++						 SNDRV_PCM_FORMAT_S16_LE);
++	if (!ret)
++		ret = snd_soc_dapm_disable_pin(dapm, meizu_voice_pins[!pin]);
++	if (!ret)
++		ret = snd_soc_dapm_enable_pin(dapm, meizu_voice_pins[pin]);
++	if (ret) {
++		meizu_voice_board_off(data);
++		return ret;
++	}
++
++	snd_soc_dapm_stream_event(data->voice_tx, SNDRV_PCM_STREAM_CAPTURE,
++				  SND_SOC_DAPM_STREAM_START);
++	snd_soc_dapm_stream_event(data->voice_rx, SNDRV_PCM_STREAM_PLAYBACK,
++				  SND_SOC_DAPM_STREAM_START);
++	snd_soc_dai_digital_mute(amp, 0, SNDRV_PCM_STREAM_PLAYBACK);
++	ret = snd_soc_dai_digital_mute(mic, 1, SNDRV_PCM_STREAM_CAPTURE);
++	if (ret)
++		meizu_voice_board_off(data);
++	return ret;
++}
++
++static int meizu_voice_board_mute(struct q6apm_meizu_voice_board *board, bool mute)
++{
++	struct sc8280xp_snd_data *data = container_of(board, struct sc8280xp_snd_data, voice);
++	struct snd_soc_dai *mic = snd_soc_rtd_to_codec(data->voice_tx, 0);
++
++	return snd_soc_dai_digital_mute(mic, mute, SNDRV_PCM_STREAM_CAPTURE);
++}
++
++static int meizu_voice_card_probe(struct snd_soc_card *card)
++{
++	struct sc8280xp_snd_data *data = snd_soc_card_get_drvdata(card);
++	struct snd_soc_pcm_runtime *rtd;
++
++	for_each_card_rtds(card, rtd) {
++		struct snd_soc_dai *cpu = snd_soc_rtd_to_cpu(rtd, 0);
++
++		if (!rtd->dai_link->no_pcm)
++			continue;
++		if (cpu->id == SECONDARY_MI2S_RX)
++			data->voice_rx = rtd;
++		else if (cpu->id == TX_CODEC_DMA_TX_3)
++			data->voice_tx = rtd;
++	}
++	if (!data->voice_rx || !data->voice_tx)
++		return 0;
++
++	data->voice.route = meizu_voice_board_route;
++	data->voice.mute = meizu_voice_board_mute;
++	data->voice_apm = snd_soc_rtd_to_cpu(data->voice_rx, 0)->dev->parent;
++	q6apm_meizu_voice_set_board(data->voice_apm, &data->voice);
++	return 0;
++}
++
++static void meizu_voice_link_exit(struct snd_soc_pcm_runtime *rtd)
++{
++	struct sc8280xp_snd_data *data = snd_soc_card_get_drvdata(rtd->card);
++
++	if (rtd != data->voice_rx && rtd != data->voice_tx)
++		return;
++
++	if (data->voice_apm)
++		q6apm_meizu_voice_set_board(data->voice_apm, NULL);
++	data->voice_apm = NULL;
++	data->voice_rx = NULL;
++	data->voice_tx = NULL;
+ }
+ 
+ static int sc8280xp_platform_probe(struct platform_device *pdev)
+@@ -426,6 +610,8 @@
+ 	card->num_dapm_routes = data->priv->num_dapm_routes;
+ 	card->controls = data->priv->controls;
+ 	card->num_controls = data->priv->num_controls;
++	if (data->priv->meizu_voice)
++		card->late_probe = meizu_voice_card_probe;
+ 
+ 	ret = qcom_snd_parse_of(card);
+ 	if (ret)
+@@ -551,6 +737,7 @@
+ 	.mi2s_mclk_enable = true,
+ 	.mi2s_bclk_enable = true,
+ 	.mi2s_bclk_factor = 2,
++	.meizu_voice = true,
+ 	.codec_dai_fmt = SND_SOC_DAIFMT_BC_FC |
+ 			 SND_SOC_DAIFMT_NB_NF |
+ 			 SND_SOC_DAIFMT_I2S,
+diff --git a/sound/soc/soc-dapm.c b/sound/soc/soc-dapm.c
+--- a/sound/soc/soc-dapm.c
++++ b/sound/soc/soc-dapm.c
+@@ -4677,6 +4677,7 @@
+ 	dapm_stream_event(rtd, stream, event);
+ 	snd_soc_dapm_mutex_unlock(card);
+ }
++EXPORT_SYMBOL_GPL(snd_soc_dapm_stream_event);
+ 
+ void snd_soc_dapm_stream_stop(struct snd_soc_pcm_runtime *rtd, int stream)
+ {
