@@ -63,7 +63,6 @@ depends="
 	python3
 	curl
 	alsa-ucm-conf
-	alsa-utils
 	meizu20-tools
 	"
 makedepends="build-base dconf pkgconf libqmi-dev glib-dev"
