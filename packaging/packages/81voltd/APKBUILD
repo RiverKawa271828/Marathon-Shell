@@ -1,6 +1,7 @@
 pkgname=81voltd
 pkgver=1.2.0
-pkgrel=0
+# Keep the local build above the postmarketOS 1.2.0-r1 packages.
+pkgrel=2
 pkgdesc="IMS data service for Qualcomm QRTR modems"
 url="https://gitlab.postmarketos.org/modem/81voltd"
 arch="aarch64"
