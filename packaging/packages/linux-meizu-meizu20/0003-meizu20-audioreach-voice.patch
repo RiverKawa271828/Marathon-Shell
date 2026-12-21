@@ -118,7 +118,7 @@ diff --git a/sound/soc/qcom/qdsp6/q6apm-meizu-voice.c b/sound/soc/qcom/qdsp6/q6a
 new file mode 100644
 --- /dev/null
 +++ b/sound/soc/qcom/qdsp6/q6apm-meizu-voice.c
-@@ -0,0 +1,569 @@
+@@ -0,0 +1,578 @@
 +// SPDX-License-Identifier: GPL-2.0-only
 +/* SM8550 Meizu 20 AudioReach hostless voice graph control. */
 +#include <linux/completion.h>
@@ -347,7 +347,13 @@ new file mode 100644
 +		board->route(board, Q6APM_MEIZU_VOICE_OFF);
 +		voice->board_on = false;
 +	}
-+	return ret ?: voice_unmap(voice);
++	if (ret)
++		return ret;
++	ret = voice_unmap(voice);
++	/* A clean unmap also proves a past map timeout is over. */
++	if (!ret)
++		voice->mapping_uncertain = false;
++	return ret;
 +}
 +
 +static bool voice_params_valid(const u8 *payload, size_t remaining)
@@ -486,12 +492,15 @@ new file mode 100644
 +	if (ret)
 +		goto release;
 +
-+	voice->graph.count = num;
 +	ret = voice_command(voice, APM_CMD_GRAPH_OPEN, APM_MODULE_INSTANCE_ID,
 +			    open, open_size, true);
-+	if (!ret)
++	/* Track the subgraphs only once the DSP accepted the open; closing a
++	 * graph it rejected wedges every later route until the next reboot. */
++	if (!ret) {
++		voice->graph.count = num;
 +		ret = voice_command(voice, APM_CMD_SET_CFG, VCPM_MODULE_INSTANCE_ID,
 +				    vsid, sizeof(vsid), false);
++	}
 +	if (!ret)
 +		ret = voice_command(voice, APM_CMD_SET_CFG, APM_MODULE_INSTANCE_ID,
 +				    config, config_size, true);
