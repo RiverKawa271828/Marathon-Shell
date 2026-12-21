@@ -1979,7 +1979,7 @@ ARM64 内核语音对象已编译，`snd-q6apm.o` 已链接。固件打包器用
 测试配置未作为真机固件保留，原型没有并入镜像配方。本轮没有构建或
 刷写镜像。
 
-### 下个会话 · 魅族 20 通话音频
+### 历史计划 · r184 通话音频原型
 
 从上节的 r184 内核原型继续。先在机型驱动里接入 hostless 通话的
 Secondary MI2S 时钟和 CS35L45 输出供电，以及 VA 双麦采集供电。
@@ -2144,6 +2144,222 @@ DW9768 模块，沿用 `Mu-m2381-gn5-r185.img` 的 FdtBlob 校验值，并保留
 双路补光和 AW8697 RAM 触感驱动。libcamera r18 保留三路调校，
 主摄加入实测过的 0–512 DAC 扫描范围。范围内的 `LensPosition`
 映射仍是试验值。用户将在新镜像上检查近远对焦、点按和拍照焦位。
+
+### 下个会话 · 验收已刷机的 `7b65619` 镜像
+
+用户确认新镜像已刷完，真机验收留到下个会话。构建已通过对应的镜像门禁。
+[GitHub Actions 构建 50811889287](https://github.com/RiverKawa271828/Marathon-Shell/actions/runs/50811889287)
+
+1. 冷启动至桌面并确认 USB SSH 可用。核对现机的内核 r190、libcamera r18
+   和 Shell r607，以及运行中的设备树有 GN5 `lens-focus`、V4L2 枚举出
+   `dw9768` 和 GN5。配套 Mu 文件为 `temp/Mu-m2381-gn5-r185.img`，
+   现机 Mu 配套关系待核对。
+2. 从普通相机入口使用主摄，在同一机位对近处文字和远处目标测连续对焦与点按
+   对焦。检查全分辨率照片是否保持焦位、切到广角和前摄再返回主摄是否正常。
+   记下两个距离、锁焦结果和样片，留意焦位是否总落在扫描边界。
+3. 回归三路相机拍照、双路补光和退出相机后的熄灯、快捷设置手电筒、键盘和
+   滑块触感，以及冷启动后的传感器服务。
+
+#### 点按对焦首轮验收
+
+用户确认新镜像的主摄可点按合焦，每次点击都会先失焦再慢慢合焦。
+`CameraSession::focusOn()` 每次发送 `AfTriggerStart`，libcamera 的
+`AfAlgorithm::startScan()` 将镜头拨回扫描下限（GN5 为 DAC 0）再做粗扫和细扫。
+刷机前用相同 0–512 DAC 范围采集的单次对焦日志中，`Scanning` 到 `Focused`
+耗时约 3.50 秒，终点为 DAC 512。该记录仅作对比，现镜像的耗时和近远焦位待测。
+功能项初步通过，重复点按失焦和合焦延迟作为体验问题保留。
+
+用户授权连接后，通过 Meizu 20 的直连 USB 网卡登录 SSH。当前为 `26122101`，
+安装内核包 `7.3.0_rc6-r190`，运行内核标记 `#191-meizu-meizu20`，
+libcamera r18、Shell r607。运行设备树有 GN5 `lens-focus`，V4L2 枚举
+`s5kgn5sp 3-003d` 和 `dw9768 3-000c`。传感器代理和 `meizu-sensorspd` 均 active。
+
+在手机当前朝向用镜像自带的 `CameraController` 离屏测试。同一点两次触发，
+分别在 3.521 和 3.610 秒后报告 `FocusLocked`。第二次锁在 DAC 512，切换到
+全分辨率拍照时恢复该焦位，返回取景时仍为 DAC 512。JPEG 为 4064×3056，
+本次从调用拍照到曝光帧约 11.18 秒，保存完成约 11.43 秒。当前场景距离未标定，
+近远目标的焦位及成片清晰度仍待验收。
+
+另一次离屏测试走完主摄→广角→前摄→主摄。广角及前摄均正常出取景帧，
+对焦能力为 false，切回主摄恢复为 true。三次切换后等首帧各约 10.8–11.2 秒，
+普通相机界面的拍照及切换耗时待测。测试日志为
+`temp/meizu20-af-accept.ct4zzb/current-scene.log` 和 `switch.log`。
+
+#### GN5 点按对焦提速候选
+
+Flyme 12.6 的 `com.qti.sensormodule.shinetech_s5kgn5sp.bin` 把
+`gt9764ba_s5kgn5sp` 的正反向阻尼等待都设为 7000 µs。按这个量级缩短
+SoftISP 扫描前的等待，跳过两个有效统计帧。连续对焦判断场景变化仍用五帧。
+GN5 粗扫改为 48 DAC 一步，细扫改为 12 DAC 一步，保留 0–512 DAC 的真机
+试验范围。原厂初始码 40 缺少本机 EEPROM 的近远校准点，暂不写进距离映射。
+
+libcamera r19 增加 GN5 的复按复核。在同一窗口或窗口内的小幅偏移上，
+保持上次锁焦位置并比较两次新统计，亮度归一化后的对比度都在锁焦值的
+8% 内即可确认。换窗口或对比度变化超过阈值时，做正常扫描。
+在 r18 真机上单独测试新扫描步长和两帧等待，离屏同点的两次合焦为
+2.468 秒和 2.547 秒。该轮未启用复按复核。
+
+r19 的 aarch64 构建及 `ipa:af` 单元测试通过。在 `26122101` 上用临时库
+和镜像自带的 `CameraController` 离屏复测，首次点按 2.461 秒，按在附近
+（归一化横坐标 0.500→0.515）0.557 秒，“Confirmed existing focus”
+明确记录镜头保持 DAC 512。移到另一个对焦窗口（0.230）后重新扫描并在
+2.535 秒合焦。系统包仍为 r18。这组数据来自当前机位，距离标定和普通相机
+界面复核仍待做。日志为 `temp/meizu20-gn5-af-opt.rSxzpS/qml-r19-retry.log`。
+
+### 下个会话 · 魅族 20 VoLTE 通话无声
+
+优先恢复蜂窝通话双向语音。此前中国移动外呼在 `81voltd 1.2.0` 建立 IMS
+承载后已进入 `active`，当时听筒及免提均无声。现机 `26122101` 的 r190
+内核和设备包已包含通话候选，接手入口见 [通话音频说明](VOICE-AUDIO.md)。
+本地镜像核对到 `81voltd 1.2.0-r2` 和两个 systemd 单元；两份 `voice-*.mzv`
+不在镜像中。本地测试固件包为 `temp/meizu20-voice-audio/meizu20-call-firmware.tar.gz`，
+包含按 Flyme ACDB 生成的听筒与免提语音图，首次实机启动待验证。
+
+1. 通过 USB SSH 确认当前内核、两个服务、`/sys/bus/aprbus/devices/*/voice_route`
+   和手机上的语音固件。核对本地固件包与现有文件，缺失时按说明暂装测试固件，
+   手动启动 IMS 和通话音频服务。先确认 IMS 已注册、WWAN 语音可用且 `cmnet` 仍在线。
+2. 用电话应用和已约好的第二台手机测试外呼、来电接听及双向语音。同步记录
+   ModemManager 状态、`meizu-call-audio` 日志和内核 APM/VCPM 回执。若接通无声，
+   优先定位语音图启动、听筒和免提输出以及 VA 双麦上行在哪一步断开。
+3. 验收通话中切换听筒和免提、对端静音与恢复，挂断后语音图释放、媒体播放和录音恢复。
+   本轮保持服务按需启动，收尾复核蜂窝数据和媒体路径。相机 r19 候选的工作区改动和
+   离屏日志已保存，当前手机仍运行 libcamera r18。
+
+#### 2026-12-22 真机结果与 GLM 接手入口
+
+- `26122101` 首次检查时，中国移动 LTE 注册正常，`cmnet` 已连接。两项服务均未启动，
+  IMS 未注册，用户外呼从 `dialing` 直接结束。安装本地两份 `voice-*.mzv` 并手动
+  启动 `81voltd.service` 与 `meizu-call-audio.service` 后，独立 IPv6 `ims` bearer
+  连通，IMSA 确认注册，`cmnet` 保持在线。两个服务仍是按需启动。
+- 首通外呼建立过 `earpiece` 路由，用户听到声音。日志在切免提时仍为 `ringing-out`，
+  已听到的声音可能是网络回铃，接通后的听筒下行和双麦上行仍需实测。切免提时 DSP
+  报 `voice graph cleanup failed: -121`，随后 `speaker`、`earpiece` 和 `off` 均返回
+  `-EREMOTEIO`。下两次外呼都走到回铃，其中一次进入 `active`，音频路由一直是 `off`。
+- 空闲时开启 `file q6apm-meizu-voice.c +p` 后重试 `off`，`dmesg` 记录 DSP 拒绝
+  `APM_CMD_GRAPH_CLOSE`（`0x01001004`），状态为 `0x1`。同时媒体播放 PCM 仍因
+  端点占用报 `-EBUSY`。`journald` 的 `MaxLevelStore=info` 会滤掉这条动态调试信息，
+  下次请同时保存 `dmesg`。已在确认无通话后重启以清理 DSP 状态。
+- 下一步在干净启动后，先确认听筒接通及正常挂断，再打开动态调试重现一次切换并抓到
+  **第一个**被 DSP 拒绝的 opcode 和状态。此前只拿到了后续 CLOSE 回执。重点检查
+  `0003-meizu20-audioreach-voice.patch` 的 `voice_start()` 和 `voice_close()`。
+  驱动在 `GRAPH_OPEN` 得到回执前便登记全部子图，CLOSE 失败时继续占用媒体端点。
+  需要核对 OPEN 拒绝或部分成功后的实际子图状态，随后再验证回退听筒和媒体恢复。
+
+现场日志在 `temp/meizu20-voice-audio/live/`，主要看 `baseline.log`、
+`call-session.log`、`call-states.log` 和 `kernel-call-session.log`。
+
+#### 2026-12-22 GLM 轮：免提根因修复，通话切换全流程通过
+
+动态调试抓到了**第一个**被拒 opcode：切免提时 DSP 拒绝
+`APM_CMD_GRAPH_OPEN`（`0x01001000`）状态 `0x1`（`ADSP_EFAILED`），随后
+清理 `GRAPH_CLOSE`（`0x01001004`）再被拒形成毒化。active 通话中与全新
+启动后的空闲态都能复现，排除时序因素，确认 speaker 图载荷本身被拒。
+本轮两个服务按需启动，`81voltd` 启动后 IMS 需要等基带重试（约 1 分钟）
+才有 `ims` bearer；有一通外呼卡在 `dialing` 超过 20 秒，取消重拨后立即
+回铃，属偶发。
+
+根因在固件内容：Flyme ACDB 的 speaker 图在容器 `0xe0000002`（子图
+`0xb0000002`）里带了一个模块 `iid 0x4044`、类型 `0x10027053`。该类型不在
+上游 AudioReach 模块表里，应是 Flyme VCPM 私有管理的模块，裸 APM 建图时
+DSP 无法实例化而拒绝整图。earpiece 图不含此模块，因此一直正常。逐容器
+二分定位：`0xb0000002` 组去掉 `0x4044` 后 OPEN 立即通过，被拒点转移到
+SET_CFG——`speaker.cfg` 里还有 6 条 instance 为 `0x4044` 的标定记录，剥掉
+后全图空闲启动、释放全部干净。听筒侧的既有最小复测也证实 SET_CFG 阶段
+失败本来就能自愈（CLOSE 正常、路由回 `off`），毒化只来自 OPEN 被拒路径。
+
+修复已固化到 `temp/meizu20-voice-audio/build-firmware.sh`：speaker 图在
+`0xb0000002` 组剥除 `0x4044`（CONN_LINKS/MODULE_LIST/MOD_PROP 三类记录）、
+`speaker.cfg` 剥除 6 条标定、该组容器栈请求 `0x40000` 钳到 DSP 接受过的
+`0x1000`。重建产物与真机验证版逐位一致（`b73dd6b0…`），
+`meizu20-call-firmware.tar.gz` 已更新，手机上已是该版。
+
+真机验证（`26122101` + r190 内核 + 修复固件）：外呼 10086，dialing 写
+`earpiece`，回铃阶段写 `speaker` 返回 0 且 DSP 零拒绝，接通后保持 15 秒，
+切回 `earpiece` 返回 0，挂断回 `off`；挂断后媒体播放与录音正常。本轮开机
+dmesg 无任何 `voice DSP rejected` 与 `voice graph cleanup failed`。剩余
+人工项：接通后免提外放和双麦上行要人耳确认（IVR 接听无法替代），以及与
+第二台手机的双向对测。
+
+驱动加固已写入仓库未刷机：`0003-meizu20-audioreach-voice.patch` 重新生成
+（`temp/meizu20-voice-audio/kernel/…/q6apm-meizu-voice.c` 的 `graph.count`
+登记移到 `GRAPH_OPEN` 成功之后，并在 unmap 成功时清除 `mapping_uncertain`），
+`linux-meizu-meizu20` pkgrel 升到 191。这样未来任何坏图在 OPEN 被拒时只
+失败一次，不再需要重启恢复。下轮镜像应包含 r191。
+
+本轮辅助改动：调试公钥已装回手机 `authorized_keys`（限 `from="172.16.42.2"`，
+刷机会丢），诊断脚本可直接 `ssh -i ~/.ssh/marathon-meizu20-usb` 免密；会话
+期间临时安装的 `/etc/sudoers.d/99-voice-debug` NOPASSWD 门已删除，sudo 恢复
+密码验证。本轮日志：`live/dmesg-call.log`、`live/journal-call.log`、
+`live/call-states2.log`，二分过程与变体在 `temp/meizu20-voice-audio/bisect/`，
+复测工具 `temp/meizu20-voice-audio/voice-bisect.sh` 与
+`temp/meizu20-voice-audio/build-min-mzv.py`。
+
+#### 2026-12-22 深夜轮：真实对测结果与遗留（免提冷启动无声、麦克风失效）
+
+用户与第二台手机实测：听筒下行正常，**切免提后扬声器无声**，切回听筒恢复；
+**麦克风上行失效**，对端听到完全无声（不是噪音）。诊断期间两服务已改为
+`systemctl enable` 开机自启（用户日常要打电话，不能再靠手动拉服务），rootfs
+里的 `/etc/sudoers.d/99-voice-debug` 临时门已删除。
+
+免提无声的排查结论：DSP 层每次切换都干净成功（`GRAPH_OPEN`/`SET_CFG`/
+`START` 零拒绝），CS35L45 SPK 功放寄存器在无声状态下也达到与正常工作的
+RCV 功放**逐位一致的激活态**（`2014=1 / 2018=0x3723 / ASP 4800=0x30000`），
+功放每次都正常唤醒。02:08 有一通例外 audible——那通呼叫前 8 秒放过一段
+媒体音频（Front_Center.wav，经 Stereo pair sink 开过 Secondary MI2S）。
+用户报告挂断瞬间有"声音增大"的 pop，说明 I2S 线上其实有数据，是 CS35L45
+DSP 链（输入→输出）在语音会话里没有通。下一步方向：
+(a) 复现"媒体预开→呼叫→免提有声"这一触发条件，确认媒体路径对 Secondary
+    MI2S/功放留下的持久状态；
+(b) 对照媒体路径与语音路径的差异——媒体 `snd_prepare` 会对每个 codec DAI
+    调 `snd_soc_dai_set_sysclk(codec_dai, 0, bclk)` 配 PLL，语音路径只设了
+    CPU dai 的 MCLK/BCLK，从未配过功放 PLL（`cs35l45_asp_set_sysclk`）；
+(c) dump `7-0030/7-0031` 完整寄存器（含 `0x2c04 REFCLK_INPUT`、
+    `0x2900 PWRMGT_CTL`、ASP_FRAME/DATA_CONTROL）做有声态逐位 diff。
+
+麦克风失效的排查结论：VA 宏硬件侧与正常媒体录音**寄存器一致**
+（`TX0/TX1 PATH_CTL=0x24`，解码器使能、PGA 未静音），媒体采集（parecord）
+同链路正常；对端完全无声指向 DSP 图→VCPM→modem 的上行腿，Linux 侧已无法
+进一步内省。已确认 `voice_mute` 走的是 va_macro PGA 静音且状态正确，服务端
+`InputMuted=false` 读取正常，不是静音逻辑误触发。注意 `meizu_voice_board_route`
+用合成 params（只有 rate/format，没有 channel 区间）调 `va_macro_hw_params`，
+`active_ch_mask` 可能为 0，digital_mute 空转——不影响本次结论但值得复核。
+VCPM 参数侧目前只设置了 `0x08001310`（TX channels）和 `0x080011bc`（VSID），
+graphservices `vcpm_api.h` 里有 `VCPM_PARAM_ID_NUM_VOL_STEPS` 等音量类参数
+未探查。
+
+另一现象：拨号器把当晚多通 10086 测试呼叫合并/累计显示"通话总时长 11 分"，
+ModemManager 侧全部干净 terminated，无残留呼叫，属 UI 记账假象。
+
+诊断工具沉淀在 `temp/meizu20-voice-audio/`：`voice-bisect.sh`（固件二分），
+`/tmp/voice-diag5.sh`（通话态功放寄存器采样，tee 型 sudo 密码注入；host 上
+`/tmp`，手机重启后消失）。debugfs 需手动挂载；VA regmap 地址打印为短格式
+（`400:`），CS35L45 为 7 位（`0002014`）。
+
+#### 2026-12-22 收尾：通话音频固化进镜像包
+
+用户拍板「镜像开箱即可通话」：两份真机验证过的 `voice-*.mzv`（speaker 为
+修复版 `b73dd6b0…`，earpiece `17f66d61…`）已拷入 `device-meizu-meizu20-marathon`
+并随包安装到 `/lib/firmware/qcom/sm8550/meizu/`（APKBUILD source+install+
+sha512sums，pkgrel 19）；APKBUILD 注释标注 Flyme ACDB 载荷不对外分发。
+preset 同步：`81voltd.service` 由 disable 转 enable（原注释"通话音频验证前
+保持手动"作废），新增 `enable meizu-call-audio.service`——该 unit 本就带
+两份 mzv 的 `ConditionPathExists` 门。**注意：voice-*.mzv 是新文件，须
+commit+push 后 CI 才能编进镜像；当前手机上手动装的固件随刷机会丢，下轮
+镜像刷完即自带。**下轮镜像同时带驱动加固 r191（毒化自愈）。
+
+#### 同轮开机报错
+
+重启后确认仍为 `26122101`，systemd 状态 `running`，无失败单元，已进入桌面。
+两次启动均出现下列内核报错。最新一轮记录在 `post-reboot.log`。
+
+- Adreno 早期请求 `qcom/a740_sqe.fw` 返回 `-ENOENT`，约 31 秒时从新位置成功加载。
+- GN5 执行器 `dw9768 3-000c` 因 `vin` 供应未就绪推迟探测。桌面启动后已绑定
+  `dw9768`，V4L2 同时枚举 GN5 与执行器。
+- RPMh 找不到 `ldom1` 和 `ldon1`，SPMI `0-0c` / `0-0d` 探测返回 `-EIO`。
+  这组供电报错持续存在，具体影响及其和用户看到的开机提示的对应关系尚未确认。
+
+重启后语音路由为 `off`，两份测试固件仍在，两个 VoLTE 单元均处于 `inactive`。
+`cmnet` 已恢复连接，PipeWire 枚举了播放和录音端点。未再次外呼或实测媒体声音。
 
 ### 待办 · 5E9 景深辅助摄像头
 

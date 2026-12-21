@@ -32,7 +32,7 @@
 # modprobe config to allow both the PAS remoteprocs and IPA to probe.
 pkgname=device-meizu-meizu20-marathon
 pkgver=1.0.0
-pkgrel=18
+pkgrel=19
 pkgdesc="Meizu 20 Marathon session, UI profile and hardware services"
 url="https://github.com/RiverKawa271828/Marathon-Shell"
 arch="aarch64"
@@ -85,6 +85,7 @@ source="device-profile.conf meizu20-shell-session meizu20-eglfs-kms.json
  MEIZU20.conf HiFi.conf MEIZU20-tplg.bin
  meizu-sndcard-bind.sh meizu-sndcard-bind.service meizu-audio-route.sh meizu-audio-route.service
  meizu-call-audio meizu-call-audio.service
+ voice-earpiece.mzv voice-speaker.mzv
  dconf-profile-user meizu20-camera.dconf libcamera-configuration.yaml
  73-meizu20-dma-heap.rules meizu20-dma-heap.conf 60-meizu20-uinput.rules meizu20-uinput.conf
  meizu20-remoteproc.conf
@@ -271,6 +272,16 @@ package() {
 
 	install -Dm755 "$srcdir/meizu-call-audio" "$pkgdir/usr/lib/meizu20/meizu-call-audio"
 
+	# AudioReach voice call graphs (built from the Flyme ACDB by
+	# temp/meizu20-voice-audio/build-firmware.sh; the speaker graph is
+	# fixed there: Flyme VCPM module 0x4044 stripped, which the DSP
+	# rejects on raw APM GRAPH_OPEN). Shipped by user decision for
+	# out-of-the-box VoLTE audio; NOT for public redistribution.
+	install -Dm644 "$srcdir/voice-earpiece.mzv" \
+		"$pkgdir/lib/firmware/qcom/sm8550/meizu/voice-earpiece.mzv"
+	install -Dm644 "$srcdir/voice-speaker.mzv" \
+		"$pkgdir/lib/firmware/qcom/sm8550/meizu/voice-speaker.mzv"
+
 	# Boot services (fresh-install enablement via the preset).
 	install -Dm644 "$srcdir/50-device-meizu-meizu20-marathon.preset" \
 		"$pkgdir/usr/lib/systemd/system-preset/50-device-meizu-meizu20-marathon.preset"
@@ -292,6 +303,8 @@ package() {
 }
 
 sha512sums="
+9e2249b90250479deebfc023138469ff43a3bdc9a776c1c08fe3eef72167b6d04b09e9ea7e390edcd0b0a0b82fcc372bf526f1e23ea4945c27c428d09918fe5e  voice-earpiece.mzv
+f7e31d5efc1b78853e8459fe22eabffc34ad09deaec66394dedebbeed4a8cb85ad3b049504d210cccb244516be93a5cd417b155be092b61f051ed9e9b9127716  voice-speaker.mzv
 621634806a25aacddac0b0d01d5eda0028c00b023ba09b998745b9e8d19902dc164bd463a87c2cc3bb062e9f042b38d84ca0bf744c6998e96a041a4e12adc9ed  meizu-call-audio
 098b4fb4a5fffc838ccc935cd572945da09af8c3cc68fbdbb6554001773642831eec95b3d84d32a4220a929f68069ff6a8f81a58427a12ad2a9e912b66a1b280  meizu-call-audio.service
 41a76822df4fb4d1868f8b3c2e2318f6769793e034fe9c2c0dc232876d10dfe8e730891ea7759091bc4817853fc81956b684388cb6bc5fd8fc5c4c44063a90bb  dconf-profile-user
