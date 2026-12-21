@@ -1,9 +1,9 @@
 # Meizu 20 (m2381) — Marathon bring-up
 
-**Status: bring-up.** Marathon has booted on the device. The owner reported
-32 seconds on image `26121102`. See the [handoff](HANDOFF.md) for test
-results and open issues. The next candidate combines Shell `r603`, Deckard
-`r70`, and the Meizu overlay `1.0.0-r12`.
+**Status: owner smoke test passed on image `26121302`.** The owner flashed
+the image with Shell `r603`, Deckard `r70`, and Meizu overlay `1.0.0-r12`,
+and reported no issues in use. The measured boot-time reference is 32 seconds
+on `26121102`. See the [handoff](HANDOFF.md) for the release and device records.
 
 ## Current workflow
 
@@ -76,7 +76,7 @@ trying to make the phone look like a Librem 5.
 | Bluetooth | WCN7850 (`hci_uart`, btqca) | BlueZ, HID/audio verified | standard BlueZ |
 | Sensors | SSC on the ADSP (accel/gyro/mag) | hexagonrpcd + forked iio-sensor-proxy | must carry the SSC fork; no upstream IIO nodes |
 | Proximity / light | dual ToF (VL53L1 + Adaps ai11ba), no ALS | not driven | Marathon proximity/pocket features stay off |
-| Camera | S5K3P9 wide, S5KGN5 main, S5KGD2 front, S5K5E9 depth | CAMSS + libcamera; all four stream, GUI partial | later; expect AF/AWB/colour gaps |
+| Camera | S5K3P9 ultrawide, S5KGN5 main, S5KGD2 front, S5K5E9 depth | CAMSS + libcamera; all four stream, GUI partial | Four libcamera inputs enumerate; streaming and app capture are next. |
 | Haptics | AW8697 on i2c 0x5a | ff-memless, works | runtime probe; no profile key |
 | Flash | dual SY7808 | torch/flash working | later; Marathon torch uses LED class |
 | NFC | NCI controller on i2c0 0x28 | userspace masked by default | optional, after first light |
@@ -413,9 +413,21 @@ above and the handoff for acceptance of new candidates.
 
 ### Phase 7 — camera, NFC, extras
 
-- [ ] CAMSS/libcamera, starting with the 3P9 wide sensor.
-- [ ] Torch/flash, haptics and the notification LED.
-- [ ] NFC and fingerprint remain "not supported" until a driver exists.
+- [ ] Verify S5KGN5 main-camera autofocus with the matching kernel and Mu
+      firmware. Then verify Camera app capture across the main, ultrawide and
+      front cameras. See the [camera handoff](HANDOFF.md#下轮首项--魅族-20-相机).
+- [ ] Verify the Shell r604 torch toggle and camera torch on the device.
+      Direct sysfs writes to the two SY7808 channels returned `17/17` on
+      enable and `0/0` on disable.
+- [ ] Verify haptics in use and the notification LED.
+- [ ] NFC remains "not supported" until a driver exists.
+- [ ] Continue QFS4008 development in the `qfs4008-linux` repository at
+      `docs/meizu20/glm-handoff.md`. The signed TA initializes on the mainline
+      kernel, and a finger press drives a real sensor capture. Enrollment is
+      currently blocked at TA status `-160` from `enrollBegin` (104). Verify
+      enrollment, matching and rejection of an unenrolled finger before
+      integrating fprintd.
+      Verify the on-screen target, wake behavior and PIN fallback on-device.
 
 ### Phase 8 — image and updates
 

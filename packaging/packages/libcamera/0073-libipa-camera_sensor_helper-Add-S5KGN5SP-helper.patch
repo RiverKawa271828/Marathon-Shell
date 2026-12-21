@@ -1,0 +1,27 @@
+Subject: [PATCH] libipa: camera_sensor_helper: Add S5KGN5SP helper
+
+Use the Meizu 20 kernel driver gain-code scale and exposure margin
+so SoftISP AE can report and adjust the actual analogue gain.
+
+diff --git a/src/ipa/libipa/camera_sensor_helper.cpp b/src/ipa/libipa/camera_sensor_helper.cpp
+--- a/src/ipa/libipa/camera_sensor_helper.cpp
++++ b/src/ipa/libipa/camera_sensor_helper.cpp
+@@ -993,6 +993,18 @@
+ };
+ REGISTER_CAMERA_SENSOR_HELPER("ov13858", CameraSensorHelperOv13858)
+ 
++class CameraSensorHelperS5kgn5sp : public CameraSensorHelper
++{
++public:
++	CameraSensorHelperS5kgn5sp()
++	{
++		/* Match the V4L2 driver: register code 1024 is 1x. */
++		gain_ = AnalogueGainLinear{ 1, 0, 0, 1024 };
++		exposureMargin_ = 8;
++	}
++};
++REGISTER_CAMERA_SENSOR_HELPER("s5kgn5sp", CameraSensorHelperS5kgn5sp)
++
+ class CameraSensorHelperS5kjn1 : public CameraSensorHelper
+ {
+ public:

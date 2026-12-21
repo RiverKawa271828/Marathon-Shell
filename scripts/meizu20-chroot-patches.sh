@@ -18,6 +18,34 @@ if [ ! -e "$RUSTC_SH" ]; then
 	exit 1
 fi
 
+# Patch 0: custom apk signing keys. A chroot_native bootstrapped via
+# 'pmbootstrap chroot' does NOT receive them (only the full build-env
+# setup path installs keys), so 'pmbootstrap index' then rejects every
+# apk as UNTRUSTED (2026-12-08 round 22, after the storm rebuild).
+for k in "$PMB_D"/config_apk_keys/*.rsa.pub; do
+	[ -e "$k" ] || continue
+	case "$(basename "$k")" in
+		alpine-*) continue ;;
+	esac
+	if [ ! -e "$PMB_D/chroot_native/etc/apk/keys/$(basename "$k")" ]; then
+		sudo -n cp "$k" "$PMB_D/chroot_native/etc/apk/keys/" \
+			&& echo "keys: installed $(basename "$k")"
+	fi
+done
+
+# Patch 0b: /etc/abuild.conf needs PACKAGER_PRIVKEY or 'pmbootstrap
+# index' dies in abuild-sign with fopen(""): the key file itself is
+# bind-mounted at /home/pmos/.abuild (pmos-owned, readable), but a
+# chroot recreated via 'pmbootstrap chroot' never got the conf line.
+PRIVKEY_LINE='PACKAGER_PRIVKEY="/home/pmos/.abuild/pmos@local-6b172ec8.rsa"'
+if [ -e "$PMB_D/config_abuild/pmos@local-6b172ec8.rsa" ] \
+	&& ! sudo -n grep -q "^PACKAGER_PRIVKEY" \
+		"$PMB_D/chroot_native/etc/abuild.conf"; then
+	echo "$PRIVKEY_LINE" \
+		| sudo -n tee -a "$PMB_D/chroot_native/etc/abuild.conf" >/dev/null \
+		&& echo "abuild.conf: PACKAGER_PRIVKEY added"
+fi
+
 # Patch 1: crossdirect rustc.sh — the target branch used to put
 # -Clinker=rust-qemu-linker BEFORE "$@", so any user/meson '-C linker=cc'
 # came later and won; cc then runs under qemu with LD_LIBRARY_PATH=/native

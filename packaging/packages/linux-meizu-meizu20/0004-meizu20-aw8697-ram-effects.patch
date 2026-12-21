@@ -1,0 +1,391 @@
+Subject: [PATCH] Input: aw8697 - add optional Meizu 20 RAM haptics
+
+Retain ff-memless rumble. Validate and read back the optional stock bank before exposing four finite FF_CUSTOM one-shots.
+
+--- a/drivers/input/misc/aw8697.c
++++ b/drivers/input/misc/aw8697.c
+@@ -1,6 +1,6 @@
+ // SPDX-License-Identifier: GPL-2.0-only
+ /*
+- * Awinic AW8697 LRA haptic driver (minimal ff-memless, CONT mode)
++ * Awinic AW8697 LRA haptic driver for the Meizu 20
+  *
+  * Copyright (C) 2026 postmarketOS meizu20 port
+  *
+@@ -12,16 +12,21 @@
+  * waveform itself at the preset resonance frequency (closed-loop zero-cross
+  * tracking enabled), ff-memless only varies DRV_LVL and the input core's
+  * timer stops playback by driving the level back to zero.
++ * Optional FF_CUSTOM one-shots use presets from the Meizu 20 RAM bank.
+  */
+ 
+ #include <linux/delay.h>
++#include <linux/firmware.h>
+ #include <linux/gpio/consumer.h>
+ #include <linux/i2c.h>
+ #include <linux/input.h>
+ #include <linux/module.h>
+ #include <linux/mutex.h>
++#include <linux/of.h>
+ #include <linux/regmap.h>
+ #include <linux/slab.h>
++#include <linux/uaccess.h>
++#include <linux/unaligned.h>
+ #include <linux/workqueue.h>
+ 
+ #define AW8697_ID_REG				0x00
+@@ -129,6 +134,22 @@
+ #define AW8697_R_SPARE				0x68
+ #define AW8697_TIME_NZC				0x23
+ 
++#define AW8697_RAM_FIRMWARE		"awinic/meizu20-aw8697.bin"
++#define AW8697_RAM_BASE			0x800
++#define AW8697_RAM_LIMIT		0x2000
++#define AW8697_RAM_MAX_GAIN		0x60
++
++#define AW8697_SYSCTRL_RAMINIT		BIT(5)
++#define AW8697_SYSCTRL_PLAY_MODE_RAM	0
++#define AW8697_WAVSEQ1_REG		0x07
++#define AW8697_WAVLOOP1_REG		0x0f
++#define AW8697_BASE_ADDR_H_REG		0x21
++#define AW8697_PWMDBG_REG		0x2e
++#define AW8697_PWMDBG_RATE_MASK		GENMASK(6, 5)
++#define AW8697_RAM_GAIN_REG		0x39
++#define AW8697_RAMADDR_H_REG		0x40
++#define AW8697_RAMDATA_REG		0x42
++
+ struct aw8697 {
+ 	struct device *dev;
+ 	struct i2c_client *client;
+@@ -138,16 +159,31 @@
+ 	struct work_struct play_work;
+ 	struct mutex lock;
+ 	u16 level;
++	int (*rumble_upload)(struct input_dev *, struct ff_effect *, struct ff_effect *);
++	int (*rumble_playback)(struct input_dev *, int, int);
++	/* Requested playback and effect metadata use input->event_lock. */
++	u8 ram_effects[FF_GAIN];
++	int ram_id;
++	u8 ram_wave;
++	u8 ram_gain;
++	bool playing_ram;
+ };
+ 
++static bool aw8697_ram_noinc(struct device *dev, unsigned int reg)
++{
++	return reg == AW8697_RAMDATA_REG;
++}
++
+ static const struct regmap_config aw8697_regmap_config = {
+ 	.reg_bits = 8,
+ 	.val_bits = 8,
+ 	.cache_type = REGCACHE_NONE,
+ 	.max_register = 0xff,
++	.writeable_noinc_reg = aw8697_ram_noinc,
++	.readable_noinc_reg = aw8697_ram_noinc,
+ };
+ 
+-static int aw8697_start_cont(struct aw8697 *haptics)
++static int aw8697_start_cont(struct aw8697 *haptics, u16 level)
+ {
+ 	unsigned int val;
+ 	int err;
+@@ -245,7 +281,7 @@
+ 
+ 	/* drive level (scaled by ff-memless) + startup overdrive level */
+ 	err = regmap_write(haptics->regmap, AW8697_DRV_LVL_REG,
+-			   haptics->level * AW8697_DRV_LVL_MAX / 0xffff);
++			   level * AW8697_DRV_LVL_MAX / 0xffff);
+ 	if (err)
+ 		return err;
+ 	err = regmap_write(haptics->regmap, AW8697_DRV_LVL_OV_REG,
+@@ -280,17 +316,203 @@
+ 				  AW8697_SYSCTRL_STANDBY);
+ }
+ 
++static unsigned int aw8697_ram_samples(unsigned int wave)
++{
++	switch (wave) {
++	case 3:
++		return 374;
++	case 8:
++		return 139;
++	case 11:
++	case 13:
++		return 231;
++	default:
++		return 0;
++	}
++}
++
++static bool aw8697_valid_ram_bank(const struct firmware *fw)
++{
++	unsigned int first, last, next, count;
++	const u8 *desc;
++	u16 sum = 0;
++	size_t i;
++
++	if (fw->size < 5 + 13 * 4 || fw->size > 4 + AW8697_RAM_LIMIT - AW8697_RAM_BASE)
++		return false;
++	if (get_unaligned_be16(fw->data + 2) != AW8697_RAM_BASE)
++		return false;
++
++	for (i = 2; i < fw->size; i++)
++		sum += fw->data[i];
++	if (sum != get_unaligned_be16(fw->data))
++		return false;
++
++	desc = fw->data + 5;
++	first = get_unaligned_be16(desc);
++	last = AW8697_RAM_BASE + fw->size - 5;
++	if (first <= AW8697_RAM_BASE + 1 || first > last ||
++	    (first - AW8697_RAM_BASE - 1) % 4)
++		return false;
++	count = (first - AW8697_RAM_BASE - 1) / 4;
++	if (count < 13 || count > 127)
++		return false;
++
++	next = first;
++	for (i = 0; i < count; i++, desc += 4) {
++		unsigned int start = get_unaligned_be16(desc);
++		unsigned int end = get_unaligned_be16(desc + 2);
++		unsigned int samples = aw8697_ram_samples(i + 1);
++
++		if (start != next || end < start || end > last)
++			return false;
++		if (samples && end - start + 1 != samples)
++			return false;
++		next = end + 1;
++	}
++	return next == last + 1;
++}
++
++static int aw8697_load_ram(struct aw8697 *haptics, const struct firmware *fw)
++{
++	int err, clear_err;
++	size_t offset, len;
++	u8 readback[32];
++
++	if (!aw8697_valid_ram_bank(fw))
++		return -EINVAL;
++
++	err = regmap_set_bits(haptics->regmap, AW8697_SYSCTRL_REG, AW8697_SYSCTRL_RAMINIT);
++	if (err)
++		return err;
++	err = regmap_bulk_write(haptics->regmap, AW8697_BASE_ADDR_H_REG, fw->data + 2, 2);
++	if (!err)
++		err = regmap_bulk_write(haptics->regmap, AW8697_RAMADDR_H_REG, fw->data + 2, 2);
++	for (offset = 4; !err && offset < fw->size; offset += len) {
++		len = min_t(size_t, fw->size - offset, sizeof(readback));
++		err = regmap_noinc_write(haptics->regmap, AW8697_RAMDATA_REG, fw->data + offset, len);
++	}
++	if (!err)
++		err = regmap_bulk_write(haptics->regmap, AW8697_RAMADDR_H_REG, fw->data + 2, 2);
++	for (offset = 4; !err && offset < fw->size; offset += len) {
++		len = min_t(size_t, fw->size - offset, sizeof(readback));
++		err = regmap_noinc_read(haptics->regmap, AW8697_RAMDATA_REG, readback, len);
++		if (!err && memcmp(readback, fw->data + offset, len))
++			err = -EIO;
++	}
++	clear_err = regmap_clear_bits(haptics->regmap, AW8697_SYSCTRL_REG, AW8697_SYSCTRL_RAMINIT);
++	return err ?: clear_err;
++}
++
++static int aw8697_start_ram(struct aw8697 *haptics, u8 wave, u8 gain)
++{
++	const u8 seq[] = { wave, 0 };
++	int err;
++
++	err = aw8697_stop(haptics);
++	if (err)
++		return err;
++	err = regmap_update_bits(haptics->regmap, AW8697_PWMDBG_REG,
++				 AW8697_PWMDBG_RATE_MASK, FIELD_PREP(AW8697_PWMDBG_RATE_MASK, 2));
++	if (err)
++		return err;
++	err = regmap_bulk_write(haptics->regmap, AW8697_WAVSEQ1_REG, seq, sizeof(seq));
++	if (err)
++		return err;
++	err = regmap_write(haptics->regmap, AW8697_WAVLOOP1_REG, 0);
++	if (err)
++		return err;
++	err = regmap_write(haptics->regmap, AW8697_RAM_GAIN_REG, gain);
++	if (err)
++		return err;
++	err = regmap_update_bits(haptics->regmap, AW8697_SYSCTRL_REG,
++				 AW8697_SYSCTRL_PLAY_MODE_MASK | AW8697_SYSCTRL_BST_MODE_MASK |
++				 AW8697_SYSCTRL_WORK_MODE_MASK,
++				 AW8697_SYSCTRL_PLAY_MODE_RAM | AW8697_SYSCTRL_ACTIVE);
++	if (err)
++		return err;
++	return regmap_write(haptics->regmap, AW8697_GO_REG, AW8697_GO_BIT);
++}
++
++static bool aw8697_custom(const struct ff_effect *effect)
++{
++	return effect->type == FF_PERIODIC && effect->u.periodic.waveform == FF_CUSTOM;
++}
++
++/* FF_CUSTOM data is one s16 containing a stock RAM waveform index. */
++static int aw8697_upload(struct input_dev *input, struct ff_effect *effect,
++			 struct ff_effect *old)
++{
++	struct aw8697 *haptics = input_get_drvdata(input);
++	struct ff_periodic_effect *periodic = &effect->u.periodic;
++	s16 wave;
++
++	if (!aw8697_custom(effect))
++		return haptics->rumble_upload(input, effect, old);
++	if (periodic->custom_len != 1 || periodic->magnitude <= 0 || effect->replay.delay)
++		return -EINVAL;
++	if (copy_from_user(&wave, periodic->custom_data, sizeof(wave)))
++		return -EFAULT;
++	if (wave <= 0 || !aw8697_ram_samples(wave))
++		return -EINVAL;
++
++	scoped_guard(spinlock_irq, &input->event_lock)
++		haptics->ram_effects[effect->id] = wave;
++	return 0;
++}
++
++static int aw8697_playback(struct input_dev *input, int id, int count)
++{
++	struct aw8697 *haptics = input_get_drvdata(input);
++
++	if (!aw8697_custom(&input->ff->effects[id]))
++		return haptics->rumble_playback(input, id, count);
++	if (count == 0) {
++		if (id != haptics->ram_id)
++			return 0;
++		haptics->ram_id = -1;
++	} else if (count == 1) {
++		if (haptics->level)
++			return 0;
++		haptics->ram_id = id;
++		haptics->ram_wave = haptics->ram_effects[id];
++		haptics->ram_gain = input->ff->effects[id].u.periodic.magnitude *
++				   AW8697_RAM_MAX_GAIN / S16_MAX;
++	} else {
++		return -EINVAL;
++	}
++	schedule_work(&haptics->play_work);
++	return 0;
++}
++
+ static void aw8697_play_work(struct work_struct *work)
+ {
+ 	struct aw8697 *haptics = container_of(work, struct aw8697, play_work);
++	u16 level;
++	u8 wave = 0, gain = 0;
+ 	int err;
+ 
+ 	mutex_lock(&haptics->lock);
++	scoped_guard(spinlock_irq, &haptics->input->event_lock) {
++		level = haptics->level;
++		if (haptics->ram_id >= 0) {
++			wave = haptics->ram_wave;
++			gain = haptics->ram_gain;
++		}
++	}
+ 
+-	if (haptics->level)
+-		err = aw8697_start_cont(haptics);
+-	else
++	if (level) {
++		err = haptics->playing_ram ? aw8697_stop(haptics) : 0;
++		if (!err)
++			err = aw8697_start_cont(haptics, level);
++	} else if (wave && gain) {
++		err = aw8697_start_ram(haptics, wave, gain);
++	} else {
+ 		err = aw8697_stop(haptics);
++	}
++	haptics->playing_ram = wave && gain && !level && !err;
++	if (err)
++		aw8697_stop(haptics);
+ 
+ 	mutex_unlock(&haptics->lock);
+ 
+@@ -310,6 +532,8 @@
+ 	if (level == haptics->level)
+ 		return 0;
+ 
++	if (level)
++		haptics->ram_id = -1;
+ 	haptics->level = level;
+ 	schedule_work(&haptics->play_work);
+ 
+@@ -323,8 +547,12 @@
+ 	cancel_work_sync(&haptics->play_work);
+ 
+ 	mutex_lock(&haptics->lock);
+-	haptics->level = 0;
++	scoped_guard(spinlock_irq, &input->event_lock) {
++		haptics->level = 0;
++		haptics->ram_id = -1;
++	}
+ 	aw8697_stop(haptics);
++	haptics->playing_ram = false;
+ 	mutex_unlock(&haptics->lock);
+ }
+ 
+@@ -460,7 +688,9 @@
+ 
+ static int aw8697_probe(struct i2c_client *client)
+ {
++	const struct firmware *fw;
+ 	struct aw8697 *haptics;
++	bool ram_ready = false;
+ 	unsigned int id;
+ 	int err;
+ 
+@@ -471,6 +701,7 @@
+ 	haptics->dev = &client->dev;
+ 	haptics->client = client;
+ 	mutex_init(&haptics->lock);
++	haptics->ram_id = -1;
+ 	INIT_WORK(&haptics->play_work, aw8697_play_work);
+ 	i2c_set_clientdata(client, haptics);
+ 
+@@ -501,6 +732,21 @@
+ 		return dev_err_probe(haptics->dev, err,
+ 				     "Failed to init chip\n");
+ 
++	if (of_machine_is_compatible("meizu,meizu-20") &&
++	    !firmware_request_nowarn(&fw, AW8697_RAM_FIRMWARE, haptics->dev)) {
++		err = aw8697_load_ram(haptics, fw);
++		release_firmware(fw);
++		if (err) {
++			dev_warn(haptics->dev, "RAM haptics unavailable: %d\n", err);
++			aw8697_hw_reset(haptics);
++			err = aw8697_init(haptics);
++			if (err)
++				return err;
++		} else {
++			ram_ready = true;
++		}
++	}
++
+ 	err = devm_request_threaded_irq(haptics->dev, client->irq, NULL,
+ 					aw8697_irq, IRQF_ONESHOT, NULL,
+ 					haptics);
+@@ -522,6 +768,14 @@
+ 		return dev_err_probe(haptics->dev, err,
+ 				     "Failed to create FF device\n");
+ 
++	if (ram_ready) {
++		haptics->rumble_upload = haptics->input->ff->upload;
++		haptics->rumble_playback = haptics->input->ff->playback;
++		haptics->input->ff->upload = aw8697_upload;
++		haptics->input->ff->playback = aw8697_playback;
++		input_set_capability(haptics->input, EV_FF, FF_CUSTOM);
++	}
++
+ 	err = input_register_device(haptics->input);
+ 	if (err)
+ 		return dev_err_probe(haptics->dev, err,
+@@ -548,3 +802,4 @@
+ MODULE_AUTHOR("postmarketOS meizu20 port");
+ MODULE_DESCRIPTION("Awinic AW8697 LRA haptic driver");
+ MODULE_LICENSE("GPL");
++MODULE_FIRMWARE(AW8697_RAM_FIRMWARE);

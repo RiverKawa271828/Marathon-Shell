@@ -1,0 +1,66 @@
+# SPDX-License-Identifier: CC0-1.0
+%YAML 1.1
+---
+# Meizu 20 ultrawide. Flyme shinetech_s5k3p9sx04.
+# The refPtV1 daylight-locus ratios are inverted to get sensor gains.
+# Mix 55% Flyme cc13_ife_v2 (no flash, unity DRC, lux index 1–200)
+# with identity to limit amplification of the measured shadow tint.
+version: 1
+algorithms:
+  - BlackLevel:
+  - Awb:
+      algorithm: bayes
+      transversePos: 0.085
+      transverseNeg: 0.04
+      AwbMode:
+        Auto: { lo: 2500, hi: 10000 }
+      priors:
+        - lux: 0
+          ct: [ 2500, 10000 ]
+          probability: [ 1.0, 1.0 ]
+      colourGains:
+        - ct: 2300
+          gains: [ 0.947903, 3.061278 ]
+        - ct: 2850
+          gains: [ 1.174652, 2.448964 ]
+        - ct: 4000
+          gains: [ 1.628643, 2.088603 ]
+        - ct: 5000
+          gains: [ 1.914839, 1.576019 ]
+        - ct: 6500
+          gains: [ 2.207009, 1.359786 ]
+        - ct: 7500
+          gains: [ 2.488008, 1.227063 ]
+        - ct: 12000
+          gains: [ 5.140833, 0.894731 ]
+  - Ccm:
+      ccms:
+        - ct: 2500
+          ccm: [  1.532883, -0.510297, -0.022586,
+                 -0.264658,  1.485163, -0.220504,
+                 -0.177555, -0.375761,  1.553315 ]
+        - ct: 2700
+          ccm: [  1.502736, -0.478207, -0.024529,
+                 -0.221307,  1.357308, -0.136001,
+                 -0.088283, -0.478987,  1.567270 ]
+        - ct: 3300
+          ccm: [  1.502736, -0.478207, -0.024529,
+                 -0.221307,  1.357308, -0.136001,
+                 -0.088283, -0.478987,  1.567270 ]
+        - ct: 3600
+          ccm: [  1.501107, -0.571832,  0.070725,
+                 -0.120745,  1.259483, -0.138738,
+                  0.039634, -0.607328,  1.567694 ]
+        - ct: 4400
+          ccm: [  1.501107, -0.571832,  0.070725,
+                 -0.120745,  1.259483, -0.138738,
+                  0.039634, -0.607328,  1.567694 ]
+        - ct: 4700
+          ccm: [  1.523278, -0.564379,  0.041100,
+                 -0.141310,  1.253792, -0.112482,
+                 -0.013872, -0.582255,  1.596126 ]
+  - Adjust:
+      contrast: 0.90
+      saturation: 0.88
+  - Agc:
+...

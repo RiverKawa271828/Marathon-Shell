@@ -1,21 +1,16 @@
 #!/bin/sh
-# Meizu 20 (m2381): poll the system-bus SensorProxy until it reports
-# HasAccelerometer=true - i.e. until meizu-sensors-ready has re-announced
-# iio-sensor-proxy with the SSC accelerometer present - then return and
-# release plasma-mobile (ordered After=this unit), so kwin's single
-# SensorProxy claim at session start is a populated proxy.
-#
-# Exit 0 on timeout too: plasma must never be blocked by sensor trouble;
-# worst case is the pre-existing missing-rotation-tile behaviour.
-n=0
-while [ "$n" -lt 140 ]; do
-	if busctl get-property net.hadess.SensorProxy /net/hadess/SensorProxy \
-		net.hadess.SensorProxy HasAccelerometer 2>/dev/null | grep -q true
+# Give the background SSC discovery time to re-announce SensorProxy for
+# the shell's initial accelerometer check. Let greetd start if it is late.
+read -r uptime _ < /proc/uptime
+deadline=$(( ${uptime%%.*} + 30 ))
+while [ "${uptime%%.*}" -lt "$deadline" ]; do
+	if [ "$(busctl --timeout=1s get-property net.hadess.SensorProxy /net/hadess/SensorProxy \
+		net.hadess.SensorProxy HasAccelerometer 2>/dev/null)" = 'b true' ]
 	then
 		exit 0
 	fi
-	n=$((n + 1))
-	sleep 2
+	sleep 1
+	read -r uptime _ < /proc/uptime
 done
-echo "accel never reported ready; releasing plasma session anyway" >&2
+echo "Accelerometer still unavailable after 30 seconds; starting the desktop."
 exit 0

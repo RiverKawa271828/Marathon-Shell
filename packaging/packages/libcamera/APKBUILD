@@ -32,7 +32,7 @@ _pkgver=0.8.0
 _commit=5efdc682e5b54f7b9f793b1fbf99884d522fd9f9
 _gitdate=20261118
 pkgver=99999${_pkgver}_git$_gitdate
-pkgrel=15
+pkgrel=18
 pkgdesc="Linux camera framework"
 url="https://libcamera.org/"
 arch="aarch64 x86_64"
@@ -134,12 +134,16 @@ source="libcamera-$_commit.tar.gz::https://gitlab.freedesktop.org/camera/libcame
 	0070-ipa-mtk-isp6s-Add-an-Af-algorithm.patch
 	0071-software-isp-Fix-DMA-output-allocation.patch
 	0072-software-isp-Allow-correcting-the-GD2-binned-Bayer.patch
+	0073-libipa-camera_sensor_helper-Add-S5KGN5SP-helper.patch
+	0074-libipa-camera_sensor_helper-Add-S5K3P9SX-and-S5KGD2SP03.patch
 	s5kjn1.yaml
 	imx111.yaml
 	imx766.yaml
 	imx616.yaml
 	imx214.yaml
 	s5kgn5sp.yaml
+	s5k3p9sx.yaml
+	s5kgd2sp03.yaml
 	"
 builddir="$srcdir/$pkgname-$_commit"
 # gstreamer tests fail
@@ -182,7 +186,7 @@ package() {
 	install -Dm644 -t "$pkgdir"/usr/share/libcamera/ipa/softisp \
 		"$srcdir"/s5kjn1.yaml "$srcdir"/imx111.yaml \
 		"$srcdir"/imx766.yaml "$srcdir"/imx616.yaml "$srcdir"/imx214.yaml \
-		"$srcdir"/s5kgn5sp.yaml
+		"$srcdir"/s5kgn5sp.yaml "$srcdir"/s5k3p9sx.yaml "$srcdir"/s5kgd2sp03.yaml
 
 	# manual strip first..
 	scanelf --recursive \
@@ -304,10 +308,14 @@ a100ca68a08a316181c089a1b623b208343ee52509486b192c95260223a4f07a9df9db79e288e4a6
 ee273e58e1e047e06cd63c61149dceb0a059856377ac00b6c878ac084a2e3337ea2b58bd4beab3f2b7f7cafc825c7c9883b2c6ea6741be952d81f8be219d5b09  0070-ipa-mtk-isp6s-Add-an-Af-algorithm.patch
 0460ef29e60f35db33292c6cf000301234534b1edaa0d2344400076e34a48276c8d3a8a371292df3871d576cf77aeac06113c7c72925ff61ed03f38222780847  0071-software-isp-Fix-DMA-output-allocation.patch
 44b944c4133413d251d788ac532199d6bfde72403f875a9622315f7402dd64486d8873ee296493e1c5250d80089f30d0393a76637b9dd9ca3be64d7bdacaa094  0072-software-isp-Allow-correcting-the-GD2-binned-Bayer.patch
+c741570d38aacb12950aa8942d7e2e81e0f05c4e08f4886f472b5fd23f0bc4a28fd90db56bdc6ad8901d8429175c3888b60774f6d0f7e0cd9a7a2b80142b6cb7  0073-libipa-camera_sensor_helper-Add-S5KGN5SP-helper.patch
+6aadd74488c58f1edd17ea6df7f937a16dda04578a79d4f388875a5bbbade6985290d41e7f9738ee1ca545518b2893da8aac154a2a1af09d1fda2bbe19415e02  0074-libipa-camera_sensor_helper-Add-S5K3P9SX-and-S5KGD2SP03.patch
 1c9345a42c50624cc1f9b4f1a270375749ebcf20cce0cd777dbb2479aa9a105ce49d333d889d7405aca3d3a2f9fed8c3194d85ef27eecf69b7dabbaffad1ab01  s5kjn1.yaml
 a9e2cfad7a92c8f63fd097fcd02dd64bd7782a64b543431536ec1480494091c2e3872206bfb7546981fd08593a42a2337270e4f3ff40787b938843503b0b3065  imx111.yaml
 048767d37e3692dcedc96451dd581e279bd168e4aa761970a4a6b1fea1b9a6ea40c67205c36d0b0b6b6f520ac8394127d274a177e0ed4decb1eae38b7c620a54  imx766.yaml
 ba0879adeff0052576d8839f3d07c7c5d085dc3f934bfb3b582cc037aa1b2f26712317a9dcce5f60d850657899d83f1565645cf327dd1aad43030aba6f518812  imx616.yaml
 60c6be7e7914d40ac62179d3a29c77d7668dc6ba52eb458aeab56d036a7b207e45f6cd6d5499f987b1f652ccf4fe9c0c6c5f8a2f477765516147e91c16485195  imx214.yaml
-fed5592372ae0b214359feef00b12e5cbfa0c297fc7f183bb24b348d41b24fbd4a88726d3311cef2074a76d76c53741aa690165f8227539d29676e973b2ffd79  s5kgn5sp.yaml
+92c35c15c5882ad08d35a7230080eb55152f260bbcaface9cbe0ba4ad6aa23e179824933b3be666fa643495de6ded115b02de5d58ee7e018481fc55f86585204  s5kgn5sp.yaml
+d0b220525d3a3d8a3aaca0723cdb49913ed3712fcc94d3aaa96492bb8e4d9934cd025aa29f395e50b933cab2a2daf9a23f4cd24636633dc2c6b1ac79f345e22a  s5k3p9sx.yaml
+1b2e7103608d645039a961af37135b046171c88173e790f0ae9271c932435cdc252576039ce69460ea3f55fd80ff8386ae6ff8430be0918d33a906dc764d9ce0  s5kgd2sp03.yaml
 "

@@ -1,10 +1,11 @@
 //! `Haptics`: the vibration motor. An evdev force-feedback rumble (the
 //! Librem 5's pwm-vibrator, most mainline phones) has one effect uploaded at
-//! start, retimed and played per buzz; older boards have a sysfs node. Both
-//! are driven on the I/O thread.
+//! start, retimed and played per buzz; older boards have a sysfs node. The
+//! Meizu 20 can play stock touch presets through its optional RAM bank.
 
 use std::collections::VecDeque;
-use std::path::PathBuf;
+use std::os::fd::AsRawFd;
+use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::time::Duration;
 
@@ -80,12 +81,42 @@ impl Default for HapticsRust {
 
 const FULL: u16 = 0xFFFF;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Touch {
+    Light,
+    Medium,
+    Heavy,
+    Tick,
+}
+
+impl Touch {
+    const ALL: [Self; 4] = [Self::Light, Self::Medium, Self::Heavy, Self::Tick];
+
+    // Factory Meizu 20 RAM index and rounded-up duration at 24 kHz.
+    fn preset(self) -> (i16, i32) {
+        match self {
+            Self::Light => (8, 6),
+            Self::Medium => (13, 10),
+            Self::Heavy => (3, 16),
+            Self::Tick => (11, 10),
+        }
+    }
+
+    fn magnitude(self) -> u16 {
+        match self {
+            Self::Tick => 25_000,
+            _ => FULL,
+        }
+    }
+}
+
 /// Plays for `ms` at `magnitude`, or stops with none, then waits `wait` ms.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Step {
     magnitude: Option<u16>,
     ms: u16,
     wait: u16,
+    touch: Option<Touch>,
 }
 
 impl cxx_qt::Initialize for Haptics {
@@ -110,7 +141,7 @@ impl cxx_qt::Initialize for Haptics {
         let (tx, rx) = async_channel::bounded(16);
         let qt = self.qt_thread();
         io::spawn(async move {
-            let Some(motor) = blocking::unblock(Motor::find).await else {
+            let Some(motor) = blocking::unblock(move || Motor::find(strength)).await else {
                 return log::warn("haptics", "no vibrator");
             };
             qt.queue(|mut obj| set!(obj, available, available_changed, true))
@@ -153,12 +184,16 @@ impl Haptics {
         }
     }
 
-    fn feedback(&self, ms: i32, magnitude: u16) {
+    fn feedback(&self, ms: i32, touch: Touch) {
         let ms = match self.max_ms {
             0 => ms,
             max => ms.min(max.into()),
         };
-        self.play(rumble(ms, magnitude));
+        let mut steps = rumble(ms, touch.magnitude());
+        if ms >= touch.preset().1 {
+            steps[0].touch = Some(touch);
+        }
+        self.play(steps);
     }
 
     fn vibrate(&self, duration: i32) {
@@ -178,19 +213,19 @@ impl Haptics {
     }
 
     fn light(&self) {
-        self.feedback(10, FULL);
+        self.feedback(10, Touch::Light);
     }
 
     fn medium(&self) {
-        self.feedback(25, FULL);
+        self.feedback(25, Touch::Medium);
     }
 
     fn heavy(&self) {
-        self.feedback(50, FULL);
+        self.feedback(50, Touch::Heavy);
     }
 
     fn tick(&self) {
-        self.feedback(20, 25_000);
+        self.feedback(20, Touch::Tick);
     }
 }
 
@@ -245,6 +280,7 @@ fn rumble(duration: i32, magnitude: u16) -> Vec<Step> {
         magnitude: Some(magnitude),
         ms: ms(duration),
         wait: ms(duration).saturating_add(100),
+        touch: None,
     }]
 }
 
@@ -267,6 +303,7 @@ fn pattern_steps(pattern: impl Iterator<Item = i32>) -> Vec<Step> {
                 magnitude: on.then_some(FULL),
                 ms: if on { ms(d) } else { 0 },
                 wait: ms(d),
+                touch: None,
             }
         })
         .collect();
@@ -275,20 +312,105 @@ fn pattern_steps(pattern: impl Iterator<Item = i32>) -> Vec<Step> {
             magnitude: None,
             ms: 0,
             wait: 50,
+            touch: None,
         });
     }
     steps
 }
 
+struct RamEffects {
+    device: evdev::Device,
+    ids: [u16; Touch::ALL.len()],
+    active: Option<u16>,
+}
+
+impl RamEffects {
+    fn open(path: &Path, strength: u16) -> std::io::Result<Self> {
+        let device = evdev::Device::open(path)?;
+        let mut ids = [0; Touch::ALL.len()];
+        for (id, touch) in ids.iter_mut().zip(Touch::ALL) {
+            let mut wave = touch.preset().0;
+            let magnitude = (u32::from(touch.magnitude()) * u32::from(strength) / 200).max(1);
+            let periodic = libc::ff_periodic_effect {
+                waveform: FFEffectCode::FF_CUSTOM.0,
+                period: 0,
+                magnitude: i16::try_from(magnitude).unwrap_or(i16::MAX),
+                offset: 0,
+                phase: 0,
+                envelope: libc::ff_envelope {
+                    attack_length: 0,
+                    attack_level: 0,
+                    fade_length: 0,
+                    fade_level: 0,
+                },
+                custom_len: 1,
+                custom_data: &mut wave,
+            };
+            // libc models the ff_effect union as integer storage. The periodic
+            // member fits and is aligned in that storage on Linux.
+            const {
+                assert!(
+                    size_of::<libc::ff_periodic_effect>()
+                        <= size_of::<libc::ff_effect>() - std::mem::offset_of!(libc::ff_effect, u)
+                );
+                assert!(
+                    std::mem::offset_of!(libc::ff_effect, u)
+                        % std::mem::align_of::<libc::ff_periodic_effect>()
+                        == 0
+                );
+            }
+            let mut effect: libc::ff_effect = unsafe { std::mem::zeroed() };
+            effect.type_ = FFEffectCode::FF_PERIODIC.0;
+            effect.id = -1;
+            // The driver copies the waveform index synchronously during upload.
+            let result = unsafe {
+                std::ptr::addr_of_mut!(effect.u)
+                    .cast::<libc::ff_periodic_effect>()
+                    .write(periodic);
+                libc::ioctl(
+                    device.as_raw_fd(),
+                    libc::_IOW::<libc::ff_effect>(u32::from(b'E'), 0x80),
+                    &mut effect,
+                )
+            };
+            if result < 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            *id = u16::try_from(effect.id).map_err(std::io::Error::other)?;
+        }
+        Ok(Self {
+            device,
+            ids,
+            active: None,
+        })
+    }
+
+    fn play(&mut self, touch: Touch) -> std::io::Result<()> {
+        let id = self.ids[touch as usize];
+        self.device
+            .send_events(&[*evdev::FFEvent::new(FFEffectCode(id), 1)])?;
+        self.active = Some(id);
+        Ok(())
+    }
+
+    fn stop(&mut self) -> std::io::Result<()> {
+        if let Some(id) = self.active.take() {
+            self.device
+                .send_events(&[*evdev::FFEvent::new(FFEffectCode(id), 0)])?;
+        }
+        Ok(())
+    }
+}
+
 enum Motor {
-    Rumble(FFEffect),
+    Rumble(FFEffect, Option<RamEffects>),
     /// Writes the duration to start, 0 to stop.
     Sysfs(PathBuf),
 }
 
 impl Motor {
-    fn find() -> Option<Self> {
-        let rumble = evdev::enumerate().find_map(|(_, mut device)| {
+    fn find(strength: u16) -> Option<Self> {
+        let rumble = evdev::enumerate().find_map(|(path, mut device)| {
             if !on_board(device.input_id().bus_type())
                 || !device
                     .supported_ff()
@@ -296,10 +418,22 @@ impl Motor {
             {
                 return None;
             }
-            device.upload_ff_effect(effect(25, FULL)).ok()
+            let rumble = device.upload_ff_effect(effect(25, FULL)).ok()?;
+            let ram = if device.name() == Some("aw8697-haptics")
+                && device
+                    .supported_ff()
+                    .is_some_and(|ff| ff.contains(FFEffectCode::FF_CUSTOM))
+            {
+                RamEffects::open(&path, strength)
+                    .inspect_err(|err| log::warn("haptics", err))
+                    .ok()
+            } else {
+                None
+            };
+            Some(Self::Rumble(rumble, ram))
         });
-        if let Some(effect) = rumble {
-            return Some(Self::Rumble(effect));
+        if rumble.is_some() {
+            return rumble;
         }
         [
             "/sys/class/leds/vibrator/brightness",
@@ -313,9 +447,21 @@ impl Motor {
         .map(Self::Sysfs)
     }
 
-    fn play(&mut self, ms: u16, magnitude: u16) {
+    fn play(&mut self, ms: u16, magnitude: u16, touch: Option<Touch>) {
         let played = match self {
-            Self::Rumble(e) => e.update(effect(ms, magnitude)).and_then(|()| e.play(1)),
+            Self::Rumble(e, ram) => {
+                if let Some(ram) = ram {
+                    if let Some(touch) = touch {
+                        if e.stop().and_then(|()| ram.play(touch)).is_ok() {
+                            return;
+                        }
+                    }
+                    if let Err(err) = ram.stop() {
+                        log::warn("haptics", err);
+                    }
+                }
+                e.update(effect(ms, magnitude)).and_then(|()| e.play(1))
+            }
             Self::Sysfs(path) => std::fs::write(path, ms.to_string()),
         };
         if let Err(e) = played {
@@ -325,7 +471,11 @@ impl Motor {
 
     fn stop(&mut self) {
         let stopped = match self {
-            Self::Rumble(e) => e.stop(),
+            Self::Rumble(e, ram) => {
+                let result = e.stop();
+                let ram_result = ram.as_mut().map_or(Ok(()), RamEffects::stop);
+                result.and(ram_result)
+            }
             Self::Sysfs(path) => std::fs::write(path, "0"),
         };
         if let Err(e) = stopped {
@@ -382,7 +532,7 @@ async fn run(mut motor: Motor, requests: Receiver<Vec<Step>>) {
         match steps.pop_front() {
             Some(step) => {
                 match step.magnitude {
-                    Some(m) => motor.play(step.ms, m),
+                    Some(m) => motor.play(step.ms, m, step.touch),
                     None => motor.stop(),
                 }
                 wait = Some(Duration::from_millis(step.wait.into()));
@@ -409,11 +559,13 @@ mod tests {
             magnitude: Some(FULL),
             ms,
             wait: ms,
+            touch: None,
         };
         let off = |wait| Step {
             magnitude: None,
             ms: 0,
             wait,
+            touch: None,
         };
         assert_eq!(
             pattern_steps([500, 500, 200].into_iter()),
@@ -425,7 +577,8 @@ mod tests {
             [Step {
                 magnitude: Some(100),
                 ms: 25,
-                wait: 125
+                wait: 125,
+                touch: None,
             }]
         );
     }

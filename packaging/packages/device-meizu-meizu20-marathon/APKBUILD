@@ -32,7 +32,7 @@
 # modprobe config to allow both the PAS remoteprocs and IPA to probe.
 pkgname=device-meizu-meizu20-marathon
 pkgver=1.0.0
-pkgrel=16
+pkgrel=18
 pkgdesc="Meizu 20 Marathon session, UI profile and hardware services"
 url="https://github.com/RiverKawa271828/Marathon-Shell"
 arch="aarch64"
@@ -185,8 +185,7 @@ package() {
 	# enablement IS the activation path), so preset enable can't take it:
 	# link it into multi-user.target.wants directly. Without the unit the
 	# boot-time scan can't even run, sensors-ready's restart-by-name is a
-	# no-op, and the accel barrier eats its 300 s timeout every boot
-	# (2026-12-09 first-flash image: exactly that).
+	# no-op, leaving automatic rotation unavailable at session startup.
 	install -d "$pkgdir"/usr/lib/systemd/system/multi-user.target.wants
 	ln -s ../iio-sensor-proxy.service \
 		"$pkgdir"/usr/lib/systemd/system/multi-user.target.wants/iio-sensor-proxy.service
@@ -298,7 +297,7 @@ sha512sums="
 41a76822df4fb4d1868f8b3c2e2318f6769793e034fe9c2c0dc232876d10dfe8e730891ea7759091bc4817853fc81956b684388cb6bc5fd8fc5c4c44063a90bb  dconf-profile-user
 bdf5b236c0f69e2c12cdb9ee5e5a7554a4f4d4b540b89751f8c2baa045681fcd66f5605e8a4a4a6cb573f45f669bb48489725ec9aab415d0a13ad141a522af0b  meizu20-camera.dconf
 2a7559cd04de51821d3769e31946ffc5b324b59b98a2e46147ca3d3001b483d92cb8ca8af0967803c11834b6dd745c4f6680f78b06cc28bf26527c00b02116d2  libcamera-configuration.yaml
-fef380daa547761b4e2577730de3f9f512ec0134ad207b3c0f8c4c3623a74e43083ebdc9a997e062626dddcd7663f966dc8b27332baf528f3482353275cfabc5  device-profile.conf
+10ebcc30da8326ff2a5cd881aaaffa5f8188803001cc55bdaa51d4e90ebf1d94c70a868209b4764a15a9a99eebe1dedc6f8d07ca84b4b67c2d9070a3655919c3  device-profile.conf
 bf22ddc5097da24a0332e78ad45a8a82d2967e419815c19022270335bc75930f02e129e0987a01080e425e35fcf1eddaef1d0f86abcb6a03abf1cde295a39758  meizu20-shell-session
 aa42f11814a3110af42e535c8f32c0f972a7a8b166e27f6a817332c4273bfcee6ea755eb0e5156833bec535b280f88902b7b19e3b8d19d214ca72b1b23ab9d47  meizu20-eglfs-kms.json
 27a65df3d34733fd82a5459c9bd44358d9c4bb8c0a0d9e431b84b791db29cc0ec5761e6e86d9d74cc428301224c156bd094b1532c055ff48cf4291d93e841ebe  greetd-meizu20.toml
@@ -329,8 +328,8 @@ c979e37311a45a64500f7b405f6f78ccbf718eadc3f9b9444e654ec204d6d7a009b04aa3c9d38c40
 4761799a99b6ef16d127cce87c0deca7fb4ca011cac976c87059ff203bed540ac6475e6eceabafc0e8677acb81713d2f65dfea325d160065c34934a8940e6f66  meizu-sensors-root.tgz
 8ec0af5e241332999a3d2d13e187d6f858f8226e4c513828f76f4ae59186a20f3c3056d0a93103ed053905a462ad817e1b500c8148de782a33c6823862d9d03e  meizu-sensors-ready.sh
 4689a68dbcf154cd1cb7c417dab199ae71fca3f384e111961678afabcf7fa1a1482770b03e376352942d8d43286fd42628e479b9935922941f1ffc734687ee2d  meizu-sensors-ready.service
-6fbcb4544941410a661324cf63cdc7e63871b0a46ef40fbc81101f6cbfa053bb24d85d10535f6f0126935cecbd667705e4c06285fc7922b8025cf8e78e18b24c  meizu-sensors-barrier.sh
-0e8ed8eccb8b1cdc32834e172b56925d268ea7b0dc02aadeeb64b6ba3dbf3372d74fee70bfd34fe753ffd24d56c2fc66eee8f641e5cc8af786c43d7087a91de2  meizu-sensors-barrier.service
+7836926da80a1030c47fc3560abccdede475054cd69393ec8b93cac1b0176aea3f6fe99d4c557fcfa635a0b233d95ee12055b58a18eeb16197efbab432bd041f  meizu-sensors-barrier.sh
+e3609f173760e1bd1e4a6b229958fcb9921a67f20ca99055efa10de98d742aabe193dd9be23e053ffbf4d4dade9961a9ab4490dee893a524bace0127957981a5  meizu-sensors-barrier.service
 06c9df0daa1f9d90ed1f53415214cc9bd1124a2d5209695bce08ee3e793bd5acb145df9690594df6bd8411e5b2baee8d8b62b178748bbe7e5866d2a939b8f271  meizu-bind-nfc-haptics.sh
 df31b2575dad8c2e69656e2eefdc0b2e9ee3c44286b32f23dc38073ed85c44ac229324408044917d3f649761d38530602fa213447d5106aa59809daacaa1b848  meizu-bind-nfc-haptics.service
 1cfbc57174ea14cc0771dba916343bc41a703d046e3be38bad893eb71539ecf58c18108fba2bdf7fcea461d0d934b38dcb4161816984bce5fbb84e4eeaf281ca  70-meizu20-vibra.rules

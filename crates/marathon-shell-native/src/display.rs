@@ -257,6 +257,13 @@ use qobject::Display;
 
 /// The display, for the I/O thread's services.
 pub(crate) static DISPLAY: OnceLock<cxx_qt::CxxQtThread<Display>> = OnceLock::new();
+
+pub(crate) fn torch_availability_changed() {
+    if let Some(qt) = DISPLAY.get() {
+        qt.queue(|obj| ipc::signal("Display", "StateChanged", (state(&obj),)))
+            .ok();
+    }
+}
 static SCREEN_ON: AtomicBool = AtomicBool::new(true);
 
 /// How long the keyboard stays lit after the last key or screen wake.

@@ -1,0 +1,38 @@
+Subject: [PATCH] libipa: Add Meizu 20 ultrawide and front sensor helpers
+
+Use each V4L2 driver's gain-code scale and exposure margin.
+
+diff --git a/src/ipa/libipa/camera_sensor_helper.cpp b/src/ipa/libipa/camera_sensor_helper.cpp
+--- a/src/ipa/libipa/camera_sensor_helper.cpp
++++ b/src/ipa/libipa/camera_sensor_helper.cpp
+@@ -993,6 +993,30 @@
+ };
+ REGISTER_CAMERA_SENSOR_HELPER("ov13858", CameraSensorHelperOv13858)
+ 
++class CameraSensorHelperS5k3p9sx : public CameraSensorHelper
++{
++public:
++	CameraSensorHelperS5k3p9sx()
++	{
++		/* The V4L2 control reports the register code: 1024 is 1x. */
++		gain_ = AnalogueGainLinear{ 1, 0, 0, 1024 };
++		exposureMargin_ = 8;
++	}
++};
++REGISTER_CAMERA_SENSOR_HELPER("s5k3p9sx", CameraSensorHelperS5k3p9sx)
++
++class CameraSensorHelperS5kgd2sp03 : public CameraSensorHelper
++{
++public:
++	CameraSensorHelperS5kgd2sp03()
++	{
++		/* The V4L2 control reports the register code: 1024 is 1x. */
++		gain_ = AnalogueGainLinear{ 1, 0, 0, 1024 };
++		exposureMargin_ = 12;
++	}
++};
++REGISTER_CAMERA_SENSOR_HELPER("s5kgd2sp03", CameraSensorHelperS5kgd2sp03)
++
+ class CameraSensorHelperS5kgn5sp : public CameraSensorHelper
+ {
+ public:

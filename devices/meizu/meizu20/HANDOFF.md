@@ -998,6 +998,370 @@ SY7808 快捷开关，以及验证 PipeWire 的实际出声和录音。逐项在
 当前一轮的发布门用四组 ext4 样例覆盖正确配置、空黑名单、旧
 wlan0 和缺 `/sbin/init`。
 
+### 2026-12-11 Deckard 启动授权
+
+离线通过。以 `01631fa28` 为基线，设备包 `1.0.0-r9` 加入与
+Jolla 相同的 Polkit 规则，只允许 `user` 对 `deckard-container.service`
+发出 `start`。本机 Fedora 宿主构建用时 3 分 22 秒。与同机重建的
+r8 逐项验包，新增内容为规则文件及其父目录。构建产物在
+`~/.cache/marathon-build/meizu20-deckard-r9.cL0EVv/`，SHA-256 为
+`58213a35cb096e6615c8edf8c0ab2ba0da6979c94be97c86a1ba7f6ff2472e0d`。
+
+真机已确认两个启动故障。USB SSH 密码登录后用 `journalctl` 看到
+`deckard-session.service` 反复因 systemd 要求交互认证而退出。04:09:21
+单独把规则装入 `/etc/polkit-1/rules.d/50-marathon-deckard.rules`，04:09:24
+系统服务开始初始化 Android，LXC 进入 `RUNNING`。宿主引导未重启。
+
+Android 此时未完成引导。Deckard 从设备树生成 `androidboot.hardware=sm8550`，
+而镜像里的模块是 `gatekeeper.deckard.so` 和 `memtrack.deckard.so`。
+`logcat` 记录 Gatekeeper 反复 SIGABRT (`Unable to open GateKeeper HAL`)，
+Memtrack 报 `hw_get_module memtrack failed: -2`。停止 Deckard 会话和容器后，
+在 `/var/lib/deckard/deckard_base.prop` 加入 `ro.hardware.gatekeeper=deckard`
+与 `ro.hardware.memtrack=deckard`，再启动会话。04:12:09 的一轮启动得到
+`sys.boot_completed=1` 和 `sys.user.0.ce_available=true`。04:12:37 通过
+Marathon 的 Navigation D-Bus 接口打开 Android 文件管理器，`GetForegroundApp`
+返回 `deckard.com.android.documentsui`。
+
+状态为真机启动通过，联网待验。现机保留规则和两个属性用于复测，
+属性原件为 `/var/lib/deckard/meizu20-hal-probe.efb3Pq/deckard_base.prop`。
+r9 只包含授权规则，两个属性仍待固化进设备包的 Deckard 初始化配置。
+
+### Deckard 触控与下轮入口
+
+真机点按和滑动均能进入 Android 的输入队列。文件管理器对照中，Marathon
+触点 `(280, 671)` 到达 Android 时为 `(278.7, 553.7)`，与顶部状态栏
+的偏移吻合。`dumpsys input` 显示 `Embedded{Caption of Task=12}`
+的触控区域覆盖整个显示，并抢占了应用窗口的触点。直接向 Android
+注入同一位置的点按可以打开目标文件夹。临时资源覆盖在 Deckard 重启
+后未生效。按用户决定，触控修复等上游更新。
+
+下轮先对齐 Marathon Shell 和本地相关组件的上游源码。核对 `meizu20-port`
+里的设备改动和在途工作树修改，检查 Deckard 等组件的构建引用是否需要
+同步，并用本地构建做快速验证。更新报告记录各仓库同步前后的版本、
+魅族 20 改动的合并情况、构建和实测结果，以及仍待上游处理的触控问题。
+
+## 2026-12-11 上游同步报告
+
+### 源码和设备适配
+
+| 组件 | 同步前 | 同步后 |
+| --- | --- | --- |
+| Marathon Shell | `01631fa28`，上轮上游 `f027c294d` | `meizu20-port` 合并提交 `656f05b11`，纳入 `origin/main` 的 `2108ba8a9` 和其前面的 29 个新提交。Shell 包 r598 → r600。 |
+| Marathon Deckard | `a9b9b53b`，0.1.0-r65 | APKBUILD 和独立检出均为上游 `056525de`，0.1.0-r67。 |
+| Deckard Android 镜像 | 23.2.20261101-r2 | 23.2.20261208-r0。沿用 11 月 1 日的 release-key `system.img`，换成 12 月 8 日的 `vendor.img`。 |
+| Pacific | 0.1.0-r19 | 0.1.0-r20，新增 `pacific-webview` 子包。邮件和地图通过该子包使用 WPE 视图。 |
+| Marathon 基础配置 | 1.0.0-r73 | 1.0.0-r77，纳入上游 r76 并保留魅族分支添加的 `wpa_supplicant` 及 systemd 支持。 |
+| Qt、Keel Silica、libcamera、WPE WebKit | Qt 6.12.1-r100，Keel r24，libcamera r14，WPE 2.54.4-r0 | 与本轮上游的包版本一致。 |
+
+保留了魅族 20 的 SM8550 r184 内核引用、启动链、Goodix 加载、PAS
+黑名单、`wlp1s0` WoWLAN 和打包工作。设备包 r9、Polkit 规则及本地
+chroot 脚本继续保存在工作树。解决了六处合并冲突，把魅族的构建分组、
+rootfs 和 ESP 工件、发布检查接入新版 CI，并保留上游 Q25 构建。旧
+`main` 分支本轮未切换。镜像链沿用仓库锁定的 Duranium 和 mkosi 版本。
+pmbootstrap 和 pmaports 是此前交叉构建用的工作树，保留其魅族补丁和已有修改。
+提交保存在本地。
+
+### 本地构建验证
+
+在 Fedora 宿主通过 Podman 构建 ARM64 APK。已重建并验包的工件位于
+`/home/ri/ubuntu/.cache/marathon-build/upstream-20261211/apks-arm64/`。
+
+| APK | 验证 | SHA-256 |
+| --- | --- | --- |
+| `device-meizu-meizu20-marathon-1.0.0-r9` | aarch64，包内的 Deckard Polkit 规则与工作树逐字节一致。 | `e5d2b11b83f046dac1331c745f24a0385e4c3a937c7a5d002250feffdd23391b` |
+| `marathon-base-config-1.0.0-r77` | aarch64，包元数据同时依赖 `wpa_supplicant` 和 `wpa_supplicant-systemd`。 | `c7067c1f5a18cd7f777fc77dba028ef97ba10fdef5bce67b049fbfb2ccf33b69` |
+| `deckard-images-23.2.20261208-r0` | aarch64，两个上游压缩镜像均通过 APKBUILD 的 SHA-512 校验，包内 `images.cfg` 包含不同的 system 与 vendor 时间戳。 | `51d2e3cec029e2c8192e1328b0831e990aa4edf5c8e412c14ef9bf2f9fb6f19b` |
+
+三机型 CI 矩阵的分组、依赖、缓存键及 YAML 和内嵌 Bash 语法检查通过。
+电源回归、APK identity 三项测试和镜像配置种子四项测试通过。
+截至本次汇报，Deckard r67 在编译，Shell r600 与 Pacific r20 仍在安装
+构建依赖。日志在同一缓存目录的 `*-resume.log`。整机镜像和真机触控待验，
+本轮未刷机。下次先确认这三项本地构建的结果，再用新包验证 Android
+文件管理器的实际点按与滑动。
+已有的 APK、镜像和依赖包可复用。新临时容器仍会重新下载没有持久缓存的
+Alpine 依赖。本轮 Shell 和 Pacific 已从本地缓存复用部分 ARM64 依赖。
+
+### Android 触控
+
+本轮未发现处理 `Embedded{Caption of Task=…}` 全屏抢占应用触点的
+Marathon Shell 或 Deckard 上游修复。Deckard #29 修的是 composer 的
+触点坐标缩放、取整顺序，r65 源码已经包含。`a9b9b53b..056525de`
+的三个新提交改的是硬解码、链接分发和充电时编译。Shell #406 修的是
+Android 进程重启后的窗口绑定。新发布只替换了 Android `vendor.img`，
+搭配的 `system.img` 未更新。AOSP 的 `WindowDecoration` 源码确认该输入
+窗口属于 Android WMShell 的任务装饰层。
+[Deckard #29](https://github.com/patrickjquinn/Marathon-Deckard/pull/29) ·
+[Shell #406](https://github.com/patrickjquinn/Marathon-Shell/pull/406) ·
+[Shell #411](https://github.com/patrickjquinn/Marathon-Shell/pull/411) ·
+[Shell #420](https://github.com/patrickjquinn/Marathon-Shell/pull/420) ·
+[AOSP WindowDecoration](https://android.googlesource.com/platform/frameworks/base/+/65d5dbd71ddc3aadb2e0d65fa3c3893ce51fa7ea/libs/WindowManager/Shell/src/com/android/wm/shell/windowdecor/WindowDecoration.java)
+
+### Android 显示缩放
+
+独立检查了本轮合并前的 `b4f36f0` rootfs。镜像里的 Deckard
+构建清单是 `a9b9b53b`（r65），且 `hwcomposer.deckard.so` 的
+SHA-256 与 r65、r67、r68 仓库中的二进制均为
+`47872506d36b655effebd8666ab45b8dc0ef584edcca3d77771eed6880f1407f`。
+因此原镜像已携带 #29 的触点取整修复。真机文件管理器的旧记录显示，
+触点已到 Android，但任务标题栏的触控区域随后抢占了输入。这是独立的
+Android 窗口分发问题。
+
+| 配置 | Shell 原生客户端缩放 | Deckard 按设备预设 |
+| --- | --- | --- |
+| 魅族 20 | 402 DPI，默认界面倍率 1.0，按 0.25 取整为 2.5× | 设备包和此次检查的 rootfs 均无 `deckard.cfg` 预设。 |
+| Jolla JP2601 | 2.75× | 375 × 771 逻辑像素，440 Android DPI，按照实际应用区换算。 |
+| Zinwa Q25 | 1.5× | 480 × 422 逻辑像素，240 Android DPI，按照实际应用区换算。 |
+
+Shell 和 Deckard 的缩放代码已随本轮同步，魅族设备配置仍缺少按实际
+应用区换算的 Android 尺寸和 DPI。按上游 Jolla 的口径，魅族默认倍率下
+的密度候选为 `160 × 2.5 = 400` DPI。若运行时既没有宿主密度也没有
+配置覆盖，Deckard composer 回退到 `180 × 2.5 = 450` DPI，
+同一像素尺寸下的 Android 界面元素会比 400 DPI 大约大 12.5%。
+USB SSH 回应了公钥与密码认证要求，现有公钥未获授权，本轮未读取真机的
+`wm size`、`wm density` 和 `deckard.display_scale`。450 DPI 是源码
+推导，实际值与应用区高度待测。仍需区分 Android 密度偏高与应用画面裁切，
+并检查 `wm density` 是否有运行时覆盖值。
+[Jolla 的 Deckard 尺寸校准](https://github.com/patrickjquinn/Marathon-Shell/commit/9429daec7)
+
+### 已合入的上游修复与优化
+
+这 30 个提交覆盖从 `f027c294d` 到 `2108ba8a9` 的区间。本地设备
+分支合并点为 `656f05b11`。
+[上游完整差异](https://github.com/patrickjquinn/Marathon-Shell/compare/f027c294d...2108ba8a9)
+
+| 范围 | 用户可感知的变更及工程改动 |
+| --- | --- |
+| Android 应用 | #406 修复应用进程死亡后重新打开卡启动页、窗口被旧监视器关掉的情况。#420 把 Android 链接交给能处理它的应用，没有匹配时交给 Marathon 浏览器，并把 Android 应用优化编译限制为熄屏且充电时。 |
+| Android 视频 | #405 让容器每次启动都使用当前 V4L2 设备节点。#411 发布包含 H.264／HEVC 硬解更新的 vendor；已验证的硬解路径来自 Jolla 的 MT6858，魅族 20 的 SM8550 尚待实测。#409、#410 让流水线能把重编的文件打进现有 vendor 镜像并校验 SELinux 文件标签。 |
+| 浏览器、邮件和地图 | #403 移除旧 QtWebEngine 浏览器，#408 让镜像带上 Pacific 的 WPE 视图子包，#401、#402 分别将邮件 HTML 和地图迁到这个视图。#421 修复重按已聚焦网页输入框时键盘不再弹出，也处理网页脚本先失焦再聚焦的情况。 |
+| 锁屏、指纹和键盘 | #416 修复通知亮屏时口袋误触让锁屏一直亮到普通超时。#417 通话贴耳熄屏时暂停指纹轮询；#418 改进 Jolla 指纹采样。#395 修复重复的更新横幅和含撇号单词的自动更正。 |
+| 网络 | #419 启用链路掉线后立即避开失效路由的系统配置。蜂窝数据连通性探测的路由补救针对 MediaTek 无网关承载。 |
+| Pilot 本地模型 | #415 改为第一次输入或语音提问时才加载，空闲十分钟释放。#422 保存并恢复提示词缓存，优先用大核；上游 Q25 同一问题实测恢复缓存后约 10–11 秒回答，旧基线约 52 秒。魅族未跑同一基准。 |
+| Jolla 启动和电源 | #399 将 ramoops 移出 LK 的 pstore 区域；#400 改用仓库构建的安静 U-Boot 并随系统更新；#414 给构建失败补日志及 PR 构建。#423 按库仑计计算电量；#425 停止拔线后继续轮询充电器。 |
+| 崩溃记录与发布 | #396 增加跨启动的 pstore 归档，Q25 补上 ramoops；#398 对相同崩溃记录去重；#397 加入 Q25 发布镜像 CI；#393 按 APK 身份及版本检查镜像里的包。#394 拒绝在 USB 或可移动盘上构建。 |
+| 构建效率和依赖 | #412 给 Shell CI 缓存编译器输出。#413 移除 QtWebEngine 后显式装入 PipeWire 开发依赖。 |
+
+### 汇报时新到的上游
+
+复查时 Shell 上游已到 `c1c2e5c28`，比本地构建的基线再多 15 个提交。
+Deckard 上游 `1447eee` 对应 r68，新增 Android NFC 随 Marathon 的屏幕
+及锁定状态联动（#442），其 composer 二进制哈希与 r65/r67 相同。这批
+新提交还修复了 Pacific 标签页的导航栈（#440）、相机网格读取（#439）、
+锁屏未解锁时的灭屏及默认 30 秒息屏（#441）、更新检查卡死（#427）、
+Q25 引导同步的挂载隔离（#426），以及 Pilot 本地日期、时间和应答语言
+（#424、#438）。余下七项修正 Shell、设置和应用的 QML 组件或属性绑定。
+本地合并与在建工件仍基于 `2108ba8a9` 和 Deckard r67。
+[Shell 新增提交](https://github.com/patrickjquinn/Marathon-Shell/compare/2108ba8a9...c1c2e5c28) ·
+[Deckard NFC #56](https://github.com/patrickjquinn/Marathon-Deckard/pull/56)
+
+### 2026-12-11 USB SSH、Pilot 和自动亮度
+
+通过 USB 调试口核对为 Meizu 20（m2381）。现机 `/etc/shadow` 在可写
+ext4 根分区上，`user` 的 SHA-512 密码哈希仍已设置，SSH 密码配置从
+04:07 保留至排查时，`sshd` 已启用并运行。旧根镜像和现机均屏蔽
+`systemd-confext` 与更新通知，未见 Jolla 那类覆盖 shadow 的故障。
+Developer Tools 重开页面原本只展示空的改密框，Shell r601 说明原密码
+仍可用。没有读取或修改密码哈希，也没有关闭主机密钥检查。
+
+这次电脑的旧主机指纹与手机不同，用户目录也没有授权公钥。已在
+现机添加只接受 USB 宿主地址的调试公钥，并反复以 `user` 成功登录。
+本地连接命令为 `ssh -i ~/.ssh/marathon-meizu20-usb -o IdentitiesOnly=yes user@172.16.42.1`
+（在当前 Ubuntu 工具箱内执行）。新刷整机镜像后应重新核对设备主机指纹。
+两个 Pilot GGUF 已放入手机 `/home/user/.local/share/marathon-llm/`，
+手机端 SHA-256 与 APK 的期望值一致，`run models` 返回两份正确文件。
+
+现机 SensorProxy 的 `HasAmbientLight=true`、`LightLevelUnit=lux`，
+USB 调试下实际收到约 80–87 lux。现行 Shell 只查找内核 IIO
+`in_illuminance_raw`，魅族的 SSC 环境光却通过 SensorProxy 提供。
+Shell r601 仅在没有直接 IIO 光传感器时使用已有的 SensorProxy，
+继续调用 Marathon 原有的调光曲线和设置开关。延迟出现、启用时 claim、
+停用时 release 已通过本地私有 D-Bus 测试。新 Shell 尚未上机验证。
+
+GitHub run [48681166256](https://github.com/RiverKawa271828/Marathon-Shell/actions/runs/48681166256)
+使用提交 `f43ebfc93`、设备 r9、Shell r601。发布检查另核对 rootfs 里的
+Deckard Polkit 文件。仅复用 GitHub 已有的适用缓存，未继续搬运 Qt
+Declarative 缓存。无额外本地整机编译。
+
+## 下个会话 · 魅族 20 云端镜像实机验收
+
+用户确认 [GitHub 构建 48681166256](https://github.com/RiverKawa271828/Marathon-Shell/actions/runs/48681166256)
+已结束。本会话未复查结果，也未刷机。候选基线为 `f43ebfc93`，
+预期设备包 `1.0.0-r9`、Shell `1.0.0-r601`、Deckard `0.1.0-r67`。
+
+| 顺序 | 操作与通过标准 |
+| --- | --- |
+| 1. 核对工件和回退 | 取得同一次构建的 rootfs、ESP、`SHA256SUMS` 和发布检查记录。核对镜像校验值、候选提交、包版本及 Polkit 规则，再按[安装文档](../../../docs/install/MEIZU20.md)确认目标设备。整机 rootfs 会覆盖 userdata，先确认数据备份与现机恢复镜像可用。Pilot 源文件已留在电脑 `/home/ri/Downloads/marathon/`。 |
+| 2. 冷启动和调试 | 对照约 32 秒进桌面的现机基线。新镜像连续两次正常冷启动均到桌面，原生触控和 PIN 解锁正常。核对 Mu 的 USB 恢复入口。通过 Developer Tools 启用 SSH 后，验证重开页面及重启后能重新登录。新主机密钥从设备本机核对。 |
+| 3. 自动亮度 | 「设置 → 显示」出现开关。开启后用遮挡、照亮验证 SensorProxy 的 lux 和背光向同一方向变化。关闭后手动亮度保持，熄屏时停用光传感器。记下 lux、背光级和是否有抖动。 |
+| 4. Deckard | 用 Marathon 启动 Android 文件管理器，核对 Polkit 授权及 Android 完成引导。若启动卡住，先看 Gatekeeper/Memtrack 日志，旧机上的两个 HAL 属性仍是现场改动。记录触控、`wm size`、`wm density` 和联网结果。 |
+| 5. 待机与音频 | 做一次 Wi-Fi 连接下的 s2idle，核对唤醒后关联、地址、触控和背光。通过 Marathon 的 PipeWire 分别验证扬声器、听筒和两路麦克风。 |
+
+第 1 步通过后才进入写入流程。若新镜像未进桌面，或 USB 恢复入口不可达，
+优先保留日志并回退已验证的 ESP 和 rootfs。Android 触控与缩放只记录复测
+结果。刷新率切换与 `meizu20-tools` 继续搁置。
+
+## 2026-12-11 云端镜像真机验收结果
+
+用户确认原生桌面验收通过。刷入 `f43ebfc93`（`IMAGE_VERSION=26121101`）
+后首次启动约 **31 秒进桌面**，实测原生点按、滑动、PIN 解锁和自动亮度正常。
+真机为 Meizu 20（m2381），内核 `7.3.0`，启动 ID
+`0c0e5ae5-97f7-4852-ae48-ea31c3eb1f45`。内核起算约 30.9 秒时
+`greetd.service` 进入 active。经用户确认，主机更新了直连 USB SSH 的旧密钥记录，
+密码登录成功。
+
+- **工件**　GitHub 原始校验清单与本地 ESP、压缩及解压后的 rootfs 全部匹配。
+  发布门通过，核对了同一提交的 41 个 APK。ESP 与 rootfs 的根分区 UUID、
+  EFI 内核均一致。上一版的本地 ESP 和解压 rootfs 通过回退校验。
+- **自动亮度**　遮挡时测到 `0 lux`、背光 `722/3515`，照亮时测到
+  `4806.8 lux`，背光随后升至 `3194/3515`。撤开光源后回到约
+  `132 lux`、`974/3515`。面板冷启动日志有一次 DSI 重试并成功恢复，
+  Adreno 固件随后加载成功。
+- **Deckard**　r67 的 Polkit 规则生效，宿主容器进入 `RUNNING`。Android
+  的 `ro.hardware=sm8550`，Gatekeeper 和 Memtrack 选择属性均为空，
+  日志复现 `Unable to open GateKeeper HAL`。系统引导未完成，文件管理器
+  启动失败。运行时属性为 `deckard.display_scale=2.5`、`ro.sf.lcd_density=450`，
+  `wm` 服务未起来。Android 触控、窗口尺寸和联网仍待测，现场未设置 HAL 覆盖。
+- **Pilot 与 Wi-Fi**　已恢复并校验两个模型。临时关闭 Wi-Fi，确认 IPv4、IPv6
+  均无默认路由后，Pilot 的本机生成端点正确回答，HTTP 200，约 2.53 秒。
+  嵌入端点健康检查也返回 HTTP 200。该轮测的是模型服务，Pilot 界面仍待测。
+  Wi-Fi 在测试结束后重新关联并取得地址，经 `wlp1s0` 到网关探测在断网前
+  为 3/3，恢复后为 2/2。
+
+原始输出保存在本机 `temp/acceptance-f43ebfc/`。本轮待测项为第二次冷启动及
+SSH 重连、Mu USB 恢复入口、Wi-Fi s2idle 恢复、自动亮度关闭及熄屏行为、
+两路播放和两路麦克风。设备保留当前桌面和正常 USB SSH。
+Deckard 的下一步是把已验证的两个 HAL 选择属性固化进候选镜像，再从干净镜像复测。
+
+### 第二次启动复验
+
+再次通过直连 USB SSH 登录。真机启动 ID 为
+`9d21d942-c628-491f-bfda-b728a7192ad3`，与首次不同。`greetd` 在内核起算
+约 31.0 秒进入 active。用户确认振动和扬声器出声正常。
+听筒和两路麦克风仍待验。
+
+Deckard 容器在第二次启动后为 `RUNNING`，Android 报告
+`sys.boot_completed=1` 和 `sys.user.0.ce_available=true`。本次运行使用
+`ro.hardware.gatekeeper=deckard` 和 `ro.hardware.memtrack=deckard`，两项已在
+设备的 `/var/lib/deckard/deckard_base.prop` 和生成的 `deckard.prop` 中确认。
+验收期间未编辑这些配置。Android 显示为 `1080×2210`、`450 DPI`，
+`deckard.display_scale=2.5`。Android 能访问网关、公网 IP 并解析域名，
+系统将默认网络标记为 `VALIDATED`。
+
+Aurora Store 已绘制并在前台，手指点按只出现按压动画。日志捕获到 Android
+`InputDispatcher` 多次从 `com.aurora.store/.ComposeActivity` 抢走手势，
+接收方是 `Embedded{Caption of Task=20}`。该窗口的触控区域覆盖完整的
+`1080×2210` 应用区。现象与此前 Android 文件管理器一致，Deckard 启动通过，
+Android 实际触控仍未通过。按原决定等待上游触控修复。
+证据见 `temp/acceptance-f43ebfc/` 下的 `android-boot-2.txt`、`aurora-input.txt`
+和 `android-network-2.txt`。
+
+后续 Pilot 由用户自行验收。仅在用户明确提出时向设备推送模型。
+
+### 定位 Android 标题栏抢触控
+
+魅族 20 的设备包缺少 `deckard.cfg` 种子及对应的 tmpfiles 配置。Jolla 和
+Q25 的设备包均设置 `persist.deckard.multi_windows = true`。魅族真机启动了
+Aurora，但该属性为空，Android 的 `per_app_host_windows=0`。
+Deckard 的 `readWindowMode()` 会把缺省的多窗口属性解释为单窗口全界面模式，
+使 Android WMShell 保留任务装饰。Aurora 的标题栏在屏幕上为零尺寸，输入层
+的触控区域仍覆盖整个应用窗口。真实手指点按时，该输入层会抢走应用的手势。
+
+真机对照只临时修改 Android 的 `per_app_host_windows`。同一个 Aurora 任务
+在 `0` 时存在覆盖 `1080×2210` 的 `Embedded{Caption of Task=24}`，切到
+`1` 后该输入层消失，Aurora 仍在前台。恢复为 `0` 并切换任务后，同一
+Aurora 任务的标题栏输入层重新出现。原设置已恢复。证据在
+`temp/acceptance-f43ebfc/` 的 `caption-active-mode.txt`、
+`caption-mode-ab.txt`、`caption-mode-restored.txt`。
+
+下一步是在魅族设备包补多窗口属性，兼顾新装镜像和已有 `deckard.cfg` 的升级。
+`C` 类型的 tmpfiles 规则只负责缺文件时播种。已有设备还需合并属性并让 Deckard
+重新生成启动属性。应先只改多窗口模式，用 Aurora 和文件管理器复测点按与滑动，
+显示密度和应用区尺寸另行校准。本轮完成根因对照，持久修复和触控复验待做。
+
+### 多窗口修复上机
+
+用户重启 Android 会话后，`deckard.prop` 已重新生成，但原设备包没有种子，
+`deckard.cfg` 与 `deckard_base.prop` 均缺少多窗口属性，Aurora 仍被标题栏抢走手势。
+随后在现机补上 `persist.deckard.multi_windows = true`，同步到 Deckard 的
+基础属性并重启 Android 会话。LXC PID 从 `11812` 变为 `14906`，Android 引导
+完成，属性读回 `true`，`per_app_host_windows=1`。Aurora 位于前台，标题栏输入
+窗口为零，用户确认先前失效的同一控件现在点按正常。旧配置副本按用户要求删除。
+原始输出见 `temp/acceptance-f43ebfc/caption-live-change.txt` 与
+`caption-live-verified.txt`。
+
+设备包 r10 沿用 Jolla 和 Q25 的 tmpfiles 播种方式，为新装镜像启用多窗口。
+上述上机验证使用现机配置，r10 APK 与整机镜像待构建。Android 滑动和文件管理器
+待复测。
+
+### Android 快速滚动观感
+
+用户报告 Android 应用快速滑动时有果冻感。Jolla 曾在 F-Droid 实测 Android
+滚动抖动，Marathon Shell #186 调整了触控分发和呈现时间戳，Deckard #37
+随后优化了 Android 垂直同步。两项都已纳入本机 `f43ebfc93` / Deckard r67
+基线。当前魅族现象与 Jolla 旧问题的根因尚未对照验证。按用户决定暂缓本地
+滚动调参，等上游有相关优化再以同一快速滑动场景复测。
+
+### 设备差异优先放在魅族配置
+
+为方便后续 rebase，上游公共源码尽量保持原样。魅族专有差异优先落在
+`device.toml`、设备包或现有配置接口。缺少配置接口时，先核实是否是通用
+缺陷，再决定是否需要改动上游源码。
+
+状态栏遮挡改用设备配置 `display_cutout = "509,0,62,116"`。Flyme 的圆形
+挖孔路径以屏幕中线为圆心，半径 30.73 px，顶部安全区为 116 px。上游
+状态栏根据生成的 `DISPLAY_CUTOUT` 自动将时钟和指示图标移到两侧。设备
+清单检查及 Qt 离屏布局检查已通过，真机部署待后续镜像。
+
+### PipeWire 麦克风与回放验收
+
+用户从另一台设备播放音乐，魅族分别用 Mic1（VA DMIC0）和 Mic2（VA DMIC1）
+录制约 9 秒，48 kHz 单声道。原始录音的 RMS 分别为 −47.2 和 −47.5 dBFS，
+峰值为 −26.8 和 −31.1 dBFS，未削波。Mic1 的安静对照为 −56.1 dBFS。
+
+把同一段 Mic1 录音裁成 8 秒，仅对比样本增加 16.8 dB 数字增益，再用相同
+的 PipeWire 流音量分别走 Earpiece 和 Speaker。用户确认两路都有声，听筒非常小，
+扬声器音量也小。录音、路由和出声通过，音量仍需验证。测试结束后恢复原
+`HiFi (Mic1, Speaker)` 配置。采集和回放证据在 `temp/acceptance-f43ebfc/`
+的 `audio-recording-levels.txt`、`audio-earpiece-playback.txt` 和
+`audio-speaker-playback.txt`。原始录音留在手机的临时目录。
+
+后续音频对照保持 CS35L45 保护链。现机检查 SPK 和 RCV 都选用 `Protection`
+固件，`DACPCM Source=DSP_TX1`，启动日志确认 CSPL 运行及校准值校验通过。
+用外部音源固定音量和距离，在手机无播放时对照各麦克风的 ALSA 采集与
+PipeWire 采集。保留 48 kHz 双通道原始样本，逐通道比较 RMS、峰值和削波，
+再判断是否是声道混合或 UCM 采集增益问题。只有共用采集路径的修复经真机
+验证后才考虑同步给 Nura。听筒另用已知电平的语音样本复测，保持功放的
+保护、校准和硬件增益。
+
+固定外放声源对照已完成。依次采集 Mic1/Mic2 的 48 kHz 双声道 PipeWire 和
+`hw:MEIZU20,2` ALSA 原始录音。各段取 0.5–5.5 秒计算左声道 RMS。
+
+| 麦克风 | ALSA | PipeWire |
+| --- | ---: | ---: |
+| Mic1 | −39.8 dBFS | −42.0 dBFS |
+| Mic2 | −40.4 dBFS | −39.6 dBFS |
+
+四段右声道全部为零，左声道均无削波。声源连续播放，四段依次录制，
+电平差在音源自身起伏内。尚无 PipeWire 独有衰减的证据。后续优先验证用
+有效左声道作为单声道源，防止客户端混入空右声道，再决定是否调设备采集增益。
+Nura 尚未跑同场景。
+
+听筒用参考语音复测，样本 RMS 约 −19.6 dBFS、峰值 −8.0 dBFS，播放流
+音量设为 0.65。回放前读回 RCV `Protection` 和 `DSP_TX1`，PipeWire 连线
+指向听筒。用户确认数字能听清，音量仍偏小。结束后恢复 `HiFi (Mic1, Speaker)`，
+两颗功放仍走 `DSP_TX1`。录音电平和播放证据在 `temp/acceptance-f43ebfc/`
+的 `audio-alsa-pipewire-levels.txt` 和 `audio-earpiece-reference.txt`。
+
+### 2026-12-11 云端候选
+
+已合入上游 Shell `fa97d029b`，候选提交 `3237ad457` 已推送到 fork 的
+`meizu20-port`。设备包 r10 包含 Deckard 多窗口和两个 HAL 选择属性，
+魅族挖孔使用 `509,0,62,116`。Shell 为 r602，Deckard 随上游到 r68。
+设备清单、电源回归、CI 构建分组和配置播种检查通过。
+云端构建 [48790644175](https://github.com/RiverKawa271828/Marathon-Shell/actions/runs/48790644175)
+已开始，沿用适用缓存，从 `26121101` 递增镜像版本。候选镜像尚未刷机。
+麦克风和听筒结果留作 Nura 的后续优化依据，本轮未改音频增益和功放保护。
+
 ### 2026-12-14 上游同步和设置向导
 
 用户已刷回 Marathon，报告开机 32 秒。镜像 `26121102` 的真机日志有五次
@@ -1039,3 +1403,751 @@ CSPL 校准哨兵修复已在设备包 r11。此前对照确认了 UCM 差异，
 缩放/触控/键盘，以及应用层两路录音和听筒。记录镜像版本、结果和剩余问题，
 已通过的项目从活跃待办撤下。Nura 全新镜像的 RTC/电源键唤醒与整机审计
 在 Nura 装机窗口完成。
+
+### 2026-12-14 魅族设备包 r12 候选
+
+提交 `889bf130a` 已推送。设备包 `1.0.0-r12` 复用 Nura `1717e13a`
+的混音器设置。Mic1/Mic2 各自把所选 DMIC 送入两个采集声道，避免单声道下混
+把空声道算进去。听筒沿用同一颗 RCV 在双扬声器模式下验证过的 `375/3`，继续
+走 CSPL 保护链。WoWLAN 等待 `phy0`，服务启动限时 30 秒，去掉网卡设备单元依赖。
+
+设备清单、电源回归、魅族 CI 两阶段分组、设备包源文件 SHA-512 和宿主 systemd
+单元检查通过。回退镜像 `26121102` 的本地 ESP 和解压 rootfs 与 GitHub 原始校验
+清单一致。设备保持原系统，未刷机。
+
+本地构建已生成 `aarch64` APK，包内 UCM 和 WoWLAN 服务与提交一致。工件目录为
+`/home/ri/ubuntu/.cache/marathon-build/meizu20-r12.AuolPS/`，APK 的 SHA-256 为
+`a1609b28532582fa43306b35a3dc4f669c228827ad93452944d07e3a1a2877b4`。
+
+[候选构建 49135153780](https://github.com/RiverKawa271828/Marathon-Shell/actions/runs/49135153780)
+使用 Shell r603 和 Deckard r70。镜像 `26121301` 的三个校验和及 41 个 APK 身份通过，
+发布检查因仍要求 WoWLAN 依赖 `wlp1s0` 而失败，工件未上传。
+`64b480484` 更新发布检查，要求镜像内单元与设备包一致且没有网卡命名依赖。
+本地 ext4 样本验证 r12 单元通过，旧单元和缺失单元均失败。
+
+[复跑 49145492655](https://github.com/RiverKawa271828/Marathon-Shell/actions/runs/49145492655)
+仍按旧规则重编 Shell。`59cdf2c4b` 将 `scripts/` 的缓存输入缩到 APK 构建用的脚本，
+已核对过的 r603 APK 放入新键。为加快出镜像，提交了旧任务的取消请求并改用
+[构建 49146436723](https://github.com/RiverKawa271828/Marathon-Shell/actions/runs/49146436723)，
+同样从 `26121301` 递增版本。
+
+### 2026-12-14 镜像 26121302 验收
+
+构建 `49146436723` 使用提交 `59cdf2c4b`，发布检查通过，三个镜像文件的
+SHA-256 与发布清单一致，41 个 APK 身份通过，WoWLAN 单元通过检查。
+GitHub 已上传 ESP、压缩 rootfs 和校验清单。
+
+用户确认新镜像已刷入，使用中未发现异常。本轮按用户报告通过日常使用验收。
+32 秒仍是旧镜像 `26121102` 的开机实测基准。本轮收到的是总体反馈，逐项结果
+留在[复测清单](BRINGUP.md#overlay-r12-acceptance)供后续回归对照。
+
+### 2026-12-14 电源菜单熄屏与唤醒
+
+拔线后，用户从电源菜单选择「睡眠」，约 70 秒后短按电源键。日志确认 Shell
+锁屏并熄屏，随后由 `pmic_pwrkey` 点亮。用户确认屏幕、触控和 Wi-Fi 正常。
+重连 USB 后，启动 ID、Wi-Fi 关联和 IPv4 与测试前一致，WoWLAN 仍启用。
+
+内核休眠成功与失败计数前后均为零，期间没有 s2idle 进入或退出记录。电源菜单
+的「睡眠」触发 Marathon Doze。用户接受 Doze 的日常行为，内核 s2idle 与音频
+的专项验收后移。证据在
+`temp/acceptance-26121302.NKrYPW/`。
+
+### 2026-12-14 Android 应用验收和蜂窝基线
+
+用户确认 `26121302` 上的 Android 应用验收通过。下一项是蜂窝数据和短信。
+
+经 USB SSH 只读检查，现机的 modem remoteproc 和 ModemManager 均在运行。
+ModemManager 识别到 QRTR/QMI，但日志显示缺少数据网口，未创建 modem 对象。
+系统没有 `rmnet` 或 `wwan` 接口。内核已打包 `ipa.ko`，根系统的
+`no-firmware.conf` 仍有 `blacklist ipa`，`3f40000.ipa` 未绑定驱动。
+下一步对照 Nura 的 IPA 固件及启动顺序，验证根系统加载 IPA 后数据口和
+ModemManager 对象能否出现。取证见
+`temp/acceptance-26121302.NKrYPW/cellular-baseline.txt`。
+
+**下轮入口。** 用户确认 Nura 的蜂窝功能正常，魅族 20 插的是中国移动 SIM。
+先用 Nura 对照 IPA 固件、模块加载和 modem 启动顺序。Marathon 出现数据口并
+完成注册后，只发少量明确走蜂窝接口的小请求验证联网。设备停在 `26121302`，
+本会话未改蜂窝配置，也未消耗移动数据。
+
+### 2026-12-14 IPA 与中国移动数据面验证
+
+对照本地 Nura r184 和 Marathon `26121302` 根盘，`ipa_fws.mbn` 与
+`b00`–`b04` 六个文件的 SHA-256 逐一相同。两边都使用带 IPA IMEM
+恒等映射的内核谱系。Nura 根盘没有 `no-firmware.conf`，Marathon 根盘的
+mkinitfs 黑名单覆盖仍有 `blacklist ipa`，udev 冷插拔因而跳过 IPA。
+
+先在 USB 调试通道内暂停 NetworkManager 蜂窝自动拨号，显式加载 IPA。
+判据是 `3f40000.ipa` 绑定且 `rmnet_ipa0` 出现，随后核对 ModemManager
+注册状态。中国移动 `cmnet` 激活后只从蜂窝 bearer 接口发少量小包，
+核对接口计数后断开测试连接。冷启动复验使用根系统配置修复后的镜像。
+
+现机显式加载 IPA 后，`3f40000.ipa` 绑定，`rmnet_ipa0` 出现。
+ModemManager 识别 `qrtr0` 与数据口，中国移动 `46000` 本网注册成功。
+`cmnet` 通过 `qmapmux1.0` 发出两次 16 字节负载的 ICMP 请求和一次
+HTTPS HEAD。两次 ICMP 均有回复，HEAD 收到 HTTP 400、响应正文 0 字节，
+确认 TLS/HTTP 往返。接口计数增加 RX 4760 字节、TX 2859 字节，随后断开
+测试 bearer。两次测试脚本预检失败和一次拨号后的 bearer 选择失败均未发送探测包。
+
+现机仅修改根文件系统的黑名单覆盖，备份在手机
+`/root/no-firmware.conf.pre-ipa.pf2xE5`。普通重启后 IPA 在 3.61 秒完成初始化，
+modem 在 4.65 秒开始启动，ModemManager 在 26.51 秒识别两个端口并创建设备。
+此轮保留现机镜像 `26121302` 并未刷写。证据见本地
+`temp/acceptance-26121302.NKrYPW/cellular-{ipa-load,cmnet,after-reboot,radio-restored}.txt`。
+
+测试将 NetworkManager WWAN 临时关闭。Marathon Shell 将 WWAN 关闭直接
+显示为飞行模式，Wi-Fi 与蓝牙的 rfkill 在取证时均未阻断。现已恢复 WWAN；
+NetworkManager 起初选中 `cbnet`，已显式切换并确认 `cmnet` 激活。
+Wi-Fi 是当前主连接，IPv4 默认路由度量 Wi-Fi 为 600、蜂窝为 700。
+恢复后未再主动发送探测请求。整机重启后的 APN 自动选取仍待后续复验。
+
+设备包 r13 同步了根系统覆盖与升级钩子。aarch64 APK 已构建，安装和升级
+脚本与源码逐字节核对通过。发布检查的 ext4 样本接受正确覆盖，并拒绝 IPA
+或 PAS 被列回黑名单、其他厂商排除项被遗漏的情况。下一次例行制镜时用 r13
+复验关机后上电，并检查中国移动 SIM 是否自动选中 `cmnet`。APK 在
+`/home/ri/ubuntu/.cache/marathon-build/meizu20-r13.K4hTU5/`，SHA-256 为
+`3b51ea71b1b26b6cf28cb92691eef87b7a4ed2d4b79aeb1fb50b4bd393e92855`。
+
+### 2026-12-14 自动 APN 选择
+
+现机 SIM 归属码为 `46002`，注册网络为 `46000`。两份旧设备配置都允许
+所有 SIM 自动连接，且 NetworkManager 在 `/etc` 保存了一份同 UUID 的旧
+`cbnet` 配置，会优先于设备包的配置。第一轮仅限定广电 SIM 并提高优先级，
+重启后仍自动选了 `cbnet`。NetworkManager 1.58.0 在 SIM 归属码可用前
+允许带 `sim-operator-id` 的配置参与自动连接。r14 最终将广电 SIM
+`46015` 的 `cbnet` 改为手动连接。移动数据通用配置用
+`gsm.auto-config=true`，现机运营商数据库给中国移动 `46000` 和 `46002`
+返回互联网 APN `cmnet`。广电没有对应数据库记录，保留单独的 `cbnet` 配置。
+升级脚本也会修正保存在 `/etc`、仍采用默认 APN 的广电配置。
+
+验证判据为开机自动创建设备、NetworkManager 自动激活通用 APN 配置、
+ModemManager 的 IPv4 bearer 实际报告 `cmnet`，同时 Wi-Fi 保持主连接。
+蜂窝联网只发一份小 ICMP 探测。现机改动前的配置备份在
+`/root/meizu20-apn-before.71e5RO`。发布检查的 ext4 样本通过，换回旧
+`cbnet` 配置会被拒绝。升级迁移的样本验证覆盖改名、保留自定义设置及重复执行。
+
+第二次普通重启通过。NetworkManager 在 43.01 秒自动激活
+`meizu-mobile-data-auto`，日志没有自动激活广电配置的记录。ModemManager
+确认中国移动 `46000` 本网已连，IPv4 bearer 为 `cmnet`，网口
+`qmapmux0.0`。向公网 IP 发送一次绑定该网口的 16 字节负载 ICMP，38.3 ms
+收到回包。接口计数 RX 44、TX 52 字节。Wi-Fi 仍是默认路由，移动网络开关
+保持开启。现机仍为 `26121302`，直接应用了与 r14 相同的 APN 配置和迁移脚本。
+证据见 `temp/acceptance-26121302.NKrYPW/apn-r14-final-boot.txt`。
+
+最终 aarch64 r14 APK 已构建，内含 IPA 修复。安装钩子、升级钩子及两份
+APN 配置与源码逐字节一致，keyfile 权限均为 0600。工件为
+`/home/ri/ubuntu/.cache/marathon-build/meizu20-r14-final.wMw8HV/device-meizu-meizu20-marathon-1.0.0-r14.apk`，SHA-256 为
+`88021cfcc94861035d259dd4ecc3b59ee0c1e7fd0ca1cebba76e533daa847234`。
+
+## 魅族 20 屏下指纹解锁试验
+
+先用独立的 Nura 内核试验配置验证 QFS4008，目标限于锁屏解锁。第一轮在
+当前运行 Marathon `26121302` 的手机上用可卸载模块验证。Nura 源码与移植记录在
+`/home/ri/work/nura-meizu-m2381`。
+
+### 从哪开始
+
+- Google Pixel `caimito` 构建包含同型号的
+  [QFS4008 qbt_handler](https://android.googlesource.com/kernel/google-modules/fingerprint/qcom/qfs4008/+/b879542304e2fb327ff7a37f1a223049ab36aab1/qbt_handler.c)。
+  魅族原厂头文件里已有的 QBT ioctl 编号与这份驱动一致。后者负责 GPIO
+  中断和事件上报，魅族的供电及引脚以本机运行时设备树为准。
+- 原厂取证根目录为 `/home/ri/work/meizu20/meizu20-m1`。
+  `flyme-forensics-20261019/fdt/stock-fdt.dts` 的 `qcom,qbt-handler`
+  节点记录 IPC GPIO 41、手指检测 GPIO 40 和 `fp_1v8-supply`。
+  `m2381-gki-modules-src/include/vendor/uapi/linux/qbt_handler.h` 是魅族
+  的接口定义。原厂启动镜像的基础 DTS 和运行时 DTS 的 IPC 引脚值有差异，
+  用运行时取证的值。
+- `flyme-forensics-20261205/getprop-all.txt` 确认芯片为 QFS4008。
+  同目录的 `dmesg-fp.txt` 有 QBT 手指事件，`logcat-fp.txt` 有四次
+  `onAuthenticationSucceeded`。原厂 `qfp-daemon` 保存在同目录的
+  `fp/` 下，HAL 配置和 `fingerprint.mdt` 分段固件在
+  `vendor-dig/vendor-root/`。这些记录来自 Flyme。
+
+### 验收顺序
+
+1. 在单独的 Nura 测试配置里验证驱动绑定，以及手指按下、抬起和 IPC
+   中断。先保留原系统的回退入口。
+2. 事件通了，再验证魅族原厂安全应用在主线 Linux 上能否完成一次新录入、
+   识别已录手指、拒绝未录手指。QBT 事件本身只证明手指检测通过。
+   当前 Marathon 内核配置没有启用 `CONFIG_QCOM_QSEECOM`，其传输层
+   与魅族原厂 HAL 的兼容性仍待确认。如果半天内没跑通，记下最后通过的
+   层和具体阻塞点。
+3. 安全应用验证通过后，再对接 Marathon 已有的 `fprintd` 锁屏代码
+   `crates/marathon-shell-native/src/security.rs`，校准屏上按压位置，
+   保留 PIN 回退。指纹试验有独立的验收结论，再决定进哪一版镜像。
+
+### 2026-12-14 第一轮真机结果
+
+- 通过直连 USB SSH 和本机 USB 调试 shell 确认系统为 Marathon `26121302`、
+  内核为 `7.3.0 #185`。独立 aarch64 试验模块的 vermagic 与现机一致，运行内核
+  导出了模块使用的全部 16 个符号。试验用设备树覆盖层通过离线合并检查。
+- Flyme 运行时 `fp_1v8-supply` 的引用解析到 PM8550 `ldob4`。本轮按该引用添加
+  临时 regulator，内核报告供电已启用、设定值 1800 mV。试验驱动成功绑定，
+  GPIO 40 的手指检测双边沿分配到 IRQ 284，GPIO 41 的 IPC 下降沿分配到 IRQ 285。
+  原厂感应区坐标为 1080×2400 下的 `(540, 1796)`，宽 190 像素。用户亮屏按压并抬起
+  五次，两条 IRQ 计数都保持为 0。本轮没有启动原厂指纹 TA，手指事件和 IPC 尚待验证。
+- `/dev/tee0` 的 `TEE_IOC_VERSION` 成功，返回 `TEE_IMPL_ID_QTEE`，启动日志报告
+  QTEE `5.2.0`。现机启用 `CONFIG_QCOMTEE=m`，`CONFIG_QCOM_QSEECOM` 关闭，且
+  没有 `/dev/qseecom` 或 `/dev/smcinvoke`。原厂 `libqfp-service.so` 调用
+  `libQSEEComAPI.so` 的应用加载和命令接口。下轮先核对主线 QTEE 对象接口是否能为
+  魅族原厂协议加载并初始化签名的 `fingerprint` TA，再重复 IRQ 采样。录入、识别和
+  拒绝未录手指均待验证。
+- 采样后已卸载试验模块，核实覆盖层设备、临时 regulator 和手机端试验文件均已移除。
+  未重启或刷写分区。载入树外模块给本次运行的内核留下 `O` 标记。源码、离线合并产物
+  和实测日志保存在 `temp/meizu20-qfs4008.pV2A7S/`。
+
+### 2026-12-14 第二轮真机结果
+
+- 用 Qualcomm `quic-teec` 的常规凭据注册入口通到主线 `/dev/tee0`。标准加载器
+  UID 3 和 Flyme `IQSEEComCompatAppLoader` UID 122 都返回可用对象。Flyme
+  `fingerprint.b00` 至 `.b08` 按 ELF 程序头重组，校验重叠字节及 `.mdt` 中的头部和
+  签名段。原厂镜像大小是 17,195,096 字节，SHA-256 为
+  `1ceb79e85435c08aab0cb37911e71cf7a9491da679ac00935cccae02cd571f97`。
+- 现核 QTEE 的内联缓冲上限为 4 MiB，现有共享内存分配走 buddy allocator。试验期间
+  热替换 `qcomtee` 模块，大缓冲改用连续页分配，小缓冲沿用原逻辑。原厂签名镜像通过
+  `loadFromRegion` 和 Flyme 下游使用的 `loadFromBuffer` 都能加载，随后能正常卸载。
+  `loadFromBuffer` 返回分发名 `fingerprint`。
+- 两种加载方式之后，`queryInitStatus` 的 ioctl 均成功，QTEE 却返回 `-90`
+  (`QCOMTEE_ERROR_DEFUNCT`，对象引用不可访问)，没有有效的指纹协议响应。加载前、
+  加载成功后、第一条调用后和卸载后的 `lookupTA("fingerprint")` 都返回 `2` 且无对象。
+  最后一次试验同时绑定 GPIO 40/41 并启用 L4B，按 Flyme 默认容器和空配置调用
+  `openFramework`，仍得到 `-90`，两路 IRQ 均无变化。下次需比对 Flyme 冷启动中
+  `QSEECom_start_app` 到首条成功命令之间的凭据、共享缓冲和依赖服务。
+- 原装 `qcomtee.ko.zst` 已恢复并重新通过加载器查询。试验 TA 已卸载，临时 GPIO、
+  regulator、定时单元和手机端文件已清理。未刷机、重启、录入或删除指纹。
+  脚本、试验补丁和日志保存在 `temp/meizu20-qfs4008.pV2A7S/tee-stage/`。
+
+### 2026-12-14 Flyme 冷启动取证前置
+
+- 2026-10-19 的 Flyme 启动内核日志显示，`qfp-daemon` 以 UID 1000 在开机后约
+  4.32 秒打开两条 QBT 通道并启用 IPC，约 7.20 秒启用手指检测。2026-12-05 的
+  指纹日志从开机约 16 分钟后开始，覆盖识别成功，缺少启动时的 TA 加载和框架初始化。
+- 对照同版本 Flyme 用户态 `libQSEEComAPI.so`，`lookupTA` 的方法号为 2，参数还包含
+  一个 4 字节 ELF class 输出缓冲。此前探针采用了下游内核头的两参数版本，所以它的
+  `lookupTA` 返回码 2 无法用来判断 TA 是否在运行。探针已按 Flyme 用户态接口更正并
+  重新编译，等待下一次 Marathon 真机验证。Flyme 库和 Qualcomm Linux 示例都用
+  `IClientEnv` 方法 2，向安全侧提交调用者的真实 UID 和时间。第二轮 Marathon 试验
+  在 USB 调试 shell 中以 UID 0 运行，用户态凭据仍需与 Flyme 对照。
+- Flyme 冷启动后优先采集 `qfp-daemon`、`smcinvoke`、`qseecomd` 和 QBT 的启动记录。
+  ADB 采集脚本为 `temp/meizu20-qfs4008.pV2A7S/tee-stage/capture-flyme-start.sh`，
+  只读取系统状态和相关日志。
+
+### 同机型 Android 移植的公开证据
+
+- `meizu20-m2381` 的 [GKI 构建仓](https://github.com/meizu20-m2381/android_kernel_meizu_m2381-gki-build)
+  配套模块仓已公开同机型的 [QBT 驱动实现](https://github.com/meizu20-m2381/android_kernel_meizu_m2381-modules/blob/b39fcae2854054d0b72d587037f8b34f8529585a/qcom/soc/soc_qcom/qbt_handler.c)。
+  源码确认 1.8 V 供电、手指检测双边沿和 IPC 下降沿，可优先用它核对本机 GPIO 和中断逻辑。
+- `meizu-m2381` 的 [AOSP 实机验收](https://github.com/meizu-m2381/android_manifest_meizu_m2381/blob/8e265796743ec46f087afbfb17189d94db86e619/docs/fingerprint-adaptation.md)
+  记录了 QFS4008 录入及锁屏解锁通过。公开仓保留 `/dev/smcinvoke` 相关内核模块和 HAL
+  配置，原始日志由维护者私下保存。其 [Flyme 12.7 vendor 仓](https://github.com/meizu-m2381/proprietary_vendor_meizu_m2381)
+  的 `qfp-daemon`、`libQSEEComAPI.so`、`libminkdescriptor.so` 及全部指纹 TA 分段的
+  SHA-256 与本地 Flyme 12.6 对应文件一致，`libqfp-service.so` 的原始文件不同。
+  已从公开 LFS 下载 Flyme 12.7 的原始 `libqfp-service.so` 并按设备仓声明的 SHA-256
+  校验，另存了同机型 QBT 源码。两份资料在
+  `temp/meizu20-qfs4008.pV2A7S/tee-stage/flyme-12.7-public/`。静态比对了两版 HAL，
+  `queryInitStatus` 函数机器码一致，`openFramework` 的命令号与请求、响应长度一致。
+- 若可取得维护者的同机型冷启动日志，优先索取 `qfp-daemon` 从启动到首条成功命令的时间线，
+  以及同一窗口的 `smcinvoke`、`qseecomd` 和 QBT 消息。两组公开仓缺这段原始日志；
+  本机 Flyme 已补采冷启动和解锁，结果见下。
+
+### 2026-12-14 Flyme 真机取证
+
+- Flyme 12.6.0.0A，vendor build `1764128685`。开机后 69.65 秒采集
+  `/home/ri/work/meizu20/meizu20-m1/flyme-coldboot-20261214-072809/`，已通过
+  root 读取内核日志。用内核的开机相对时间排序，避免早期 Android 日志的时钟跳变。
+- 4.016 秒 `qfp-daemon` 启动，4.076 秒系统以 UID 1000 识别其指纹 HAL，4.082 秒
+  打开两个 QBT 通道并启用 IPC，7.063 秒启用手指检测。4.084 秒和 4.202 秒的
+  init 记录分别确认 `qseecom-service` 和 `vendor.qseecomd` 已在运行。
+- `qfp-runtime.txt` 确认 `qfp-daemon` 的 UID/GID 为 1000，SELinux 域为
+  `vendor_qfp-daemon`，持有 `/dev/qbt_fd`、`/dev/qbt_ipc`、
+  `/dev/dma_heap/qcom,qseecom` 和一个 DMA-BUF 文件描述符。采样只能确认运行时
+  打开的描述符。日志未记录 TA 装载接口、缓冲区与首条命令的对应关系或首条命令返回值。
+- 原厂内核 6.994 秒的 `-90` 来自 `process_tzcb_req` 的无效回调服务端，之后仍启用
+  了 QBT 手指检测。Marathon 的 `-90` 出现在向 TA 对象发送首条命令时，需按调用点区分。
+- 用户确认完成一次 PIN 解锁和两次指纹解锁。指纹日志及手机时钟与 uptime 采样见
+  `/home/ri/work/meizu20/meizu20-m1/flyme-first-unlock-20261214-072823/`。
+  `KeyguardUpdateMonitor` 在北京时间 07:31:04.298 和 07:31:08.247 两次记录指纹
+  认证成功。两次均为先按下、再认证成功、后抬起。两次按下和抬起的内核时间分别为
+  245.842/246.538 秒和 249.788/250.282 秒。第一轮抬起后、第二轮按下前，
+  247.155 秒另记录一次 QBT IPC（事件 3）。第二轮窗口内未见新的 QBT IPC。
+  两个取证目录均有已核验的 `SHA256SUMS`。
+- 录音机基线见 `/home/ri/work/meizu20/meizu20-m1/flyme-mic-20261214-073441/`。
+  44.1 kHz 双声道 MP3，外放段（4–19 秒）左右 RMS 为 −39.67/−34.92 dBFS，峰值
+  −18.94/−14.90 dBFS，解码样本均未达到满刻度。解码有一条 MP3 警告。录音态启用
+  TX 宏 DEC1/DEC2，对应 DMIC1/DMIC2，两个硬件增益均为 84（0 dB）。
+  此数据用作应用层参考，比较时记录声源、摆位和编码。音频及手电静态基线另存
+  `/home/ri/work/meizu20/meizu20-m1/flyme-audio-torch-baseline-20261214-073313/`。
+- 本轮 Flyme 取证已收尾，以上四个归档的校验清单均通过。用户确认 Nura 已完成相机、
+  视频和手电取证。后续先推进 Marathon，待有结论后由 Nura 按需吸收。
+
+### 2026-12-14 第三轮真机结果与 GLM 接手入口
+
+**从 `queryInitStatus` 的 `-90` 接手。** 手机当前运行 Marathon `26121303`、内核
+`7.3.0 #185-meizu-meizu20`。主线 QTEE 能加载、查到和卸载原厂签名 `fingerprint` TA。
+录入、识别和拒绝未录入手指均待验证，Marathon 锁屏尚未接入。
+
+[构建 49178223886](https://github.com/RiverKawa271828/Marathon-Shell/actions/runs/49178223886?check_suite_focus=true)
+已成功，提交为 `7d55ab5a8`，页面列出三项工件。本轮用 USB 直接核对运行镜像与内核，
+云端三项工件的下载校验仍未完成。`greetd`、`meizu-wowlan` 和 `ModemManager` 均为
+active，`greetd` 在开机约 30.75 秒建立用户会话。整机体验验收另行记录。
+
+修正后的 `lookupTA` 参数是应用名输入、4 字节 ELF class 输出、对象输出。魅族下游
+`IQSEEComCompatAppLoader.h` 将返回码 23 定义为 `APP_NOT_LOADED`。原装模块的空载
+查询实际返回 23，第二轮两参数探针得到的 2 已由新结果取代。
+
+| 检查点 | UID/GID 0 | UID/GID 1000 |
+| --- | --- | --- |
+| 正常注册客户端、打开 UID 122 兼容加载器 | 成功 | 成功 |
+| 加载前 `lookupTA` | 23，无对象 | 23，无对象 |
+| `loadFromBuffer` | 0，名称 `fingerprint` | 0，名称 `fingerprint` |
+| 加载后 `lookupTA` | 0，有对象，`elf_class=2` | 0，有对象，`elf_class=2` |
+| 用查到的对象发 `queryInitStatus` | ioctl 成功，QTEE `-90` | ioctl 成功，QTEE `-90` |
+| 失败后再次查询 | 对象仍可查到 | 对象仍可查到 |
+| 显式卸载并复查 | 卸载 0，查询 23 | 卸载 0，查询 23 |
+
+两组对照使用同一签名镜像与大缓冲试验模块。UID/GID 1000 通过私有挂载命名空间访问
+同一个字符设备，备用节点只在试验中可见，原 `/dev/tee0` 保持 `root:root 0600`。
+这轮只改变进程 UID/GID，Flyme 的 SELinux 域、DMA 堆及 QSEECom 依赖服务仍是待查变量。
+本轮未另行加载 QBT GPIO 试验模块。第二轮已有启用 GPIO/L4B 后调用 `openFramework`
+仍返回 `-90` 的对照。
+
+**设备收尾。** 原 `qcomtee.ko.zst` 已重新加载，文件 SHA-256 为
+`38a76c3b504a074fbc86e4c56fff66bca9b925f8362c09b3aa41f71f05f348c4`，模块 taint 为空，
+引用数为 0。两个临时 TA 均已显式卸载，回滚定时器已停，`/run` 和 `/dev` 未发现本轮
+试验目录。全局内核仍带本次加载树外模块留下的 `O` 标记。本轮没有重启、刷机或修改指纹记录。
+
+**本机材料。** 以下路径均相对 Marathon-Shell 仓库根目录。GLM 若接手同一工作区，可直接读这些
+本机文件。`temp/` 内的诊断件和日志目前未跟踪，单独拉取 Git 仓库时需另外提供这些文件。
+
+| 路径 | 用途 |
+| --- | --- |
+| [`live-26121303-stock-lookup.txt`](../../../temp/meizu20-qfs4008.pV2A7S/tee-stage/live-26121303-stock-lookup.txt) | 原装模块，修正后的空载查询。 |
+| [`live-26121303-client-comparison.txt`](../../../temp/meizu20-qfs4008.pV2A7S/tee-stage/live-26121303-client-comparison.txt) | 两组 UID 的完整阶段结果、卸载与恢复记录。 |
+| [`qfs4008-tee-probe.c`](../../../temp/meizu20-qfs4008.pV2A7S/tee-stage/qfs4008-tee-probe.c) 和 [`build-probe.sh`](../../../temp/meizu20-qfs4008.pV2A7S/tee-stage/build-probe.sh) | 当前探针及 aarch64 静态构建入口，依赖上一级的 `quic-teec/` 和 `QCBOR/`。 |
+| [`compare-client.sh`](../../../temp/meizu20-qfs4008.pV2A7S/tee-stage/compare-client.sh) 和 [`SHA256SUMS`](../../../temp/meizu20-qfs4008.pV2A7S/tee-stage/SHA256SUMS) | 模块热替换、回滚及 UID 对照脚本与主机侧工件校验清单。脚本接收手机 `/run` 下已暂存的目录，其中包含 `qfs4008-tee-probe`、`fingerprint.elf`、`qcomtee.ko` 和空 `device/`。主机侧试验模块位于 `tee-stage/qcomtee/qcomtee.ko`。 |
+
+**接手顺序。**
+
+1. 优先静态比对 Flyme 12.6 `vendor-dig/vendor-root/lib64/libQSEEComAPI.so`
+   中 `QSEECom_start_app` 到 `QSEECom_send_cmd` 的对象取得、共享内存与依赖服务，
+   结合 Flyme 冷启动归档及 `qfp-runtime.txt`。重点核对应用加载使用的缓冲与 HAL 命令
+   缓冲各自的分配、注册、生命周期，以及 `qseecom-service`、`vendor.qseecomd` 的作用。
+   现有 Flyme 日志只证明这些服务与 DMA heap 在运行时存在，首条命令的缓冲对应关系尚未取得。
+2. USB 直连可先用 `/home/ri/work/nura-meizu-m2381/tools/devsh.py` 读取手机基线，
+   `--iface` 选宿主带 `172.16.42.2/24` 的 USB 网卡。若用 SSH，从这条直连调试链路
+   读取设备的 `/etc/ssh/ssh_host_ed25519_key.pub` 核对当前主机密钥。
+   新试验只改变一个已确认的变量。每次记录 ioctl 返回、QTEE 返回、TA 协议状态和卸载后查询。
+3. 首条 TA 命令成功后，再结合 GPIO 40/41、L4B 和屏上坐标验证按下、抬起及 IPC，随后
+   验证录入新手指、识别已录手指和拒绝未录手指。通过后接入 fprintd，真机验证按压位置、
+   唤醒和 PIN 回退。日志采集排除指纹图像、模板、认证令牌和 `persist` 内容。
+
+### 其余待办与合并构建
+
+手电筒排在指纹试验之后。现机已应用 IPA/APN 修复，普通重启后
+中国移动自动使用 `cmnet`。短信收发由用户实测通过，已有记录。
+
+1. 从 `crates/marathon-shell-native/src/flashlight.rs` 入手。
+   当前按 LED 名称排序后选第一项，魅族会选到不会点灯的
+   `white:flash`。对照 Nura 的 `meizu-torch-mirror.sh` 和现机
+   `/sys/class/leds`，核实能点亮的 SY7808 两路
+   `white:flash_1`、`white:flash_2`，以及各自的亮度范围和熄灭行为。
+2. 修复 Marathon 的手电筒选灯和开关，随后从活跃待办继续挑独立问题。
+   逐项做必要的代码检查，记录每项改动和候选镜像的验收条件。
+3. 累积多项修复后，与工作区已有的 IPA/APN 改动一起构建魅族 20
+   候选镜像。跑设备清单、电源回归和发布检查，核对同批 ESP、
+   rootfs 与校验和。定版后集中验收这批改动。
+
+### 2026-12-14 指纹移植转入独立仓库
+
+屏下指纹从本仓库拆出，作为独立项目推进：`/home/ri/work/qfs4008-linux`
+（项目名按芯片定，机型无关——其他机型可复用探针与 ABI 笔记；Meizu 20
+材料在其 `docs/meizu20/` 下。git 已初始化，GitHub 远端建好后同步）。
+本节只记里程碑；过程细节、-90 排查状态与下一实验都在该仓库
+`docs/meizu20/state.md`，ABI 取证在 `docs/tee-abi-notes.md`，Flyme 材料
+地图在 `docs/meizu20/flyme-forensics.md`。
+
+本轮完成（静态比对收口，无真机操作）：探针 10 参 sendRequest 与魅族
+下游内核自带 `IQSEEComCompat.h` 的 ABI 完全一致（counts `0x424` =
+`ObjectCounts_pack(4,2,4,0)`；Flyme lookupTA 变体 `0x1011`、
+loadFromRegion `0x1101` 均对上）；反汇编 `libQSEEComAPI.so` 证实 Flyme
+两条 send 路径的 smo1..4（args[6..9]）全为空对象——「漏传回调对象」
+假设排除；`-90 = QCOMTEE_ERROR_DEFUNCT` 的两个产生点（QTEE 侧对象
+失效 vs HLOS 回调分发器）已定位，判别实验（抓首条命令失败窗口的
+`TEE_IOC_SUPPL_RECV`）已写入该仓库 docs/state.md。tee-stage 工具已
+字节一致复制入新仓库并提交（`890265e`、`f970cb3`），temp/ 原件保留
+作现场证据。
+
+### 2026-12-14 指纹 -90 根因收窄（第 4-6 轮真机）
+
+过程细节与证据链在 `/home/ri/work/qfs4008-linux/docs/meizu20/state.md`
+（提交 `e652275`）。要点：插桩探针 + kprobe 双层观测证明失败窗口内
+QTEE 零回调（H-B 排除，含内核代答变体）；同环境对照 TA
+`secstoreapp64`/`mzifaa64` 加载+首条命令全绿（compat 通路无恙，
+`-90` 为 fingerprint TA 特有）；延迟与重试均无效。根因模型：TA 初始
+化依赖 HLOS 侧注册到 QTEE 的 QSEE 服务（ssgtzd 的 SFS 文件服务、
+biometric 事件监听等，qseecomd 监听以 RPMB 就绪为前提），Marathon
+无 smcinvoke、无这些守护进程，TA 起不来报 DEFUNCT。修复路线
+R-a（CAF ssgd 公开源调研）/R-b（libqfp-service 初始化序列反汇编）/
+R-c（主线 qcomtee 上实现 HLOS 服务端，需立项）见 state.md。
+本会话设备收尾已核验：原装 qcomtee 模块恢复（taint 空、refcnt 0、
+SHA-256 `38a76c3b…`），`/run` staging 与 kprobe 事件已清。
+
+### 2026-12-16 Marathon 手电筒
+
+Shell r604 对设备树 `meizu,meizu-20` 直接选择两个 SY7808 通道，快捷开关
+与相机的 `Flashlight1` 共用这条路径。用同一份 Rust 选灯和写入代码在
+真机以 Shell 用户执行，PM8550、SY7808 第一路、第二路的亮度读回依次为
+`0/17/17` 和 `0/0/0`。现机仍运行 Shell r603，快捷开关与相机的整体验收
+等待 r604 候选。PipeWire 现机可枚举四个 libcamera 输入，Shell 也已识别
+震动马达。相机逐镜头取流、实际震感和麦克风/听筒电平继续按专项验收。
+
+## 历史方案 · 魅族 20 主摄自动对焦
+
+**下一轮相机会话优先做 S5KGN5 主摄自动对焦。** 现机镜像 `26121303` 已应用相机热修。
+四路传感器均取得过 RAW 帧。主摄已验证拍照预览和 1080p 录像，前摄已用 GRBG
+出帧且系统相机成功保存照片。现机 V4L2 子设备只列出四颗传感器，主摄镜头执行器
+尚未枚举。相机应用已有连续对焦和点按对焦入口，会根据 libcamera 的 `AfMode`
+决定是否启用。
+
+1. Flyme 的 GN5 模组配置将 AF 写为 `gt9764ba_s5kgn5sp`（8 位地址 `0x18`），
+   OIS 写为 `raa305315_s4h`。真机 `#185` 只有 GN5 传感器子设备
+   `s5kgn5sp 3-003d`。内核包 r185 在 CCI0 master 1 的 `0x0c` 加入镜头，
+   通过 GT9769 兼容项使用现成的 `dw9768` 模块，并以 `lens-focus` 关联 GN5。
+   原厂 AF 电源是 PM8008J LDO6（2.8 V）。镜头 VIN 使用 GN5 的 1.8 V IO 电源。
+2. libcamera 的 `s5kgn5sp.yaml` 沿用默认成像流程并启用软件 ISP 的 `Af` 算法。
+   手机从 Mu 的 FdtBlob 取得设备树，测试时需要带同一份 DTB 的 Mu 和配套内核模块。
+   先在 V4L2 验证一小段行程有可重复的镜头位移，再确认 libcamera 提供
+   `LensPosition`、`AfMode` 与 `AfState`。
+3. 用近处文字和远处目标验证连续对焦、点按对焦和拍照时保持焦位。切换镜头或退出重开
+   后复测，确认主摄预览稳定。优先在手机上检查清晰度，只记录控制值、状态和结果。
+   验证产生的照片、录像和原始帧用完即删，禁止上传或提交。
+
+已从固定的 r184 源包用 LLVM 23 构建 r185 ARM64 内核及模块，并在封装后验证
+`dw9768` 的 GT9769 模块别名。Mu RELEASE 镜像解出的 FdtBlob 与内核打包的 DTB
+逐字节一致。libcamera 的 71 个补丁应用通过，GN5 配置安装路径和源文件校验通过。
+本机构建工件和校验清单位于
+`/home/ri/ubuntu/.cache/marathon-build/meizu20-gn5-r185.kJfo8Q/`。
+真机仍为 `#185`，镜头位移和应用对焦等待配套镜像上机后验收。
+
+完整候选镜像和三路镜头验收、相机补光、色彩调校与景深虚化继续待办。
+
+## 2026-12-20 上游同步
+
+本地合并 `9efc648a1` 纳入 Marathon 上游 `6183adf64..8a4e1e39a` 的
+193 个提交。相机、手电筒和 GN5 自动对焦的工作区改动已恢复，留待下一轮魅族云端候选。
+
+- 快捷设置增加连接、电池、闹钟和日程卡片，修复亮度和音量拖动后与系统状态不同步的问题。
+- 合成器处理触屏热拔、隐藏窗口帧回调和卡住的 page flip。相机取景、视频播放和导航可通过 Wayland 请求保持亮屏。
+- 应用重新启动和失败处理、安装与卸载的中断恢复、状态文件的原子写入都有更新。
+- Hub 新增未读筛选，Calendar 与 Hub 可显示 CalDAV 日程，邮件通知可直达邮件。Deckard r71 将同一批 Android 通知合并提示。
+- SIM 热插拔、分段短信和独立 APN 的 MMS 有上游修复。魅族仍用自己的 ModemManager、IPA 和 APN 配置。
+- 上游 CI 改用分组缓存、设备层与系统层分离的构建流程。魅族保留显式构建目标和 Mu 的 ESP/rootfs 布局，集成共享的 phone 与 Android 层。
+
+首次设置继续保持亮屏直到完成或手动熄屏。Wi-Fi 依赖保留在基础包 r84。设备层、
+各目标的构建计划及缓存键、Duranium 补丁序列和电源回归已在本地核对。
+
+## 下个会话 · 魅族 20 单轮云端候选
+
+目标是用一轮云端构建带上已同步的上游、Marathon 工具箱、GN5 自动对焦、
+三路相机修复和双路手电筒。当前基线是 `meizu20-port` 的 `9efc648a1`，
+相机、手电筒、内核和打包改动仍在工作区。
+
+1. 先处理工具箱源包。用户确认工具箱已重写并适配 Marathon，入口是本机
+   `/home/ri/work/meizu20-tools` 的 r52 提交 `c970c25`。当前 APKBUILD 的
+   r52 下载地址返回 HTTP 404。按该提交准备可下载的源包，核对 SHA-512，
+   做一次单包编译并核查独立 QtQuick 前端和桌面启动入口。
+2. 补齐工件配套检查。旧镜像与 r185 的 `kernel.release` 都是 `7.3.0`，
+   核对 ESP 所用内核 APK 与 rootfs 内安装的包版本及内容。让 CI 导出该批
+   DTB 的校验和，与配套 Mu 中的 FdtBlob 比对。已验证的本地 Mu 和 r185
+   工件在上一节相机交接所列目录。
+3. 收口相机和补光。检查拍照失败后预览恢复、换镜头和退出时补光熄灭，
+   核对镜像包含 `dw9768`、GN5 对焦配置、设备相机默认值和工具箱入口。
+   通过设备清单、电源回归与构建预检后，统一跑一次 `meizu-meizu20`
+   云端候选，核对同批 ESP、rootfs、DTB 和校验清单。
+4. 上机先做冷启动、首次设置、Deckard、`cmnet` 和短信回归，再验镜头位移、
+   三路相机、手电筒与工具箱。最后单独记录真实 s2idle 的唤醒和 Wi-Fi
+   恢复，以及音频、GNSS、蓝牙和震感。色彩调校和景深虚化根据三路相机的
+   实测结果续排。
+
+### 2026-12-20 工具箱单包上机
+
+按用户安排，云端候选暂缓。工具箱 r52 已切换到提交 `c970c25` 的固定源码包，
+SHA-512 通过，补齐了 abuild 所需的触发脚本。ARM64 APK 在本机构建完成，
+SHA-256 为 `52e5bc8f6bdd72b33d7b0d6b170451d5fdc9d2381a76395325d38f76c96e442c`。
+
+通过 USB 安装 `meizu20-tools-0.2.0-r52`。APK 签名和安装模拟均通过，实际安装
+只添加这一个包。通过 Marathon 桌面入口启动，前台应用为 `meizu20-tools`，
+`ringlight-gui` 运行中。热装后 preset 已启用 `ringlight-sensor.service`，但没有
+立即启动。手动启动后，用户确认摇一摇生效，日志也记录了传感器触发和骰子灯效。
+Shell 的应用列表已在现机触发重扫。工具箱图标沿用原图案，将外轮廓对齐到
+Marathon 原生的 86 × 86 画布，并在现机更新桌面入口。GNSS 和指南针待验。
+
+下一包 `r53` 已加入热装启动逻辑和图标尺寸补丁。Shell 源码也已加入系统应用目录
+监听，使运行中的 Launcher 能发现通过 APK 安装的应用。用户确认重启后骰子灯效
+生效。真机日志记录 `ringlight-boot.service` 播放并正常退出，摇一摇服务在新一轮
+引导中处于运行状态。
+
+这些改动已提交到 `bcd979243`，并进入
+[魅族 20 云端候选 50547632852](https://github.com/RiverKawa271828/Marathon-Shell/actions/runs/50547632852)。
+
+### 2026-12-20 中国移动 VoLTE
+
+现机 `26121901` 已在中国移动 LTE 本网注册，`cmnet` 在线，ModemManager
+通过 `qcom-soc` 提供 Voice 接口。未绑定 QMI 订阅时，IMS 查询返回
+`InvalidOperation`。分别在 IMSA 和 IMS Settings 各自的 QRTR socket 上
+绑定主订阅（值 0）再查询，确认 IMS 注册和语音已启用，初始注册状态为
+`not registered`。WDS 配置已有 `ims` APN，未写入 modem 配置。
+
+试跑 `81voltd 1.1.0` 后，基带向 QRTR 服务 770 请求数据连接，
+ModemManager 创建并连接独立的 IPv6 `ims` bearer。IMSA 随后报告
+`registered`，WWAN 上的 IMS 语音服务为 `available`。原 `cmnet` bearer
+仍在线。USB SSH 会话调用 ModemManager Voice 被 PolicyKit 拒绝。用户从
+电话应用试拨 10086，ModemManager 留下两条已结束的外呼记录，用户确认未打通。
+重新启动临时服务时，基带拒绝重建 IPv6 `ims` bearer，返回
+`call-already-present`，此时 IMS 未注册。已清理测试服务及其 bearer，
+复核原 `cmnet` 仍连接。下轮从干净的基带会话重新注册，在 IMSA 同时报告
+`registered`、语音 `available` 时试拨，并实时记录呼叫状态。
+
+`81voltd` 已加入魅族 20 镜像打包，服务默认关闭。量产启用前还需完成
+SM8550 AudioReach 通话音频链路。现机只枚举 `MultiMedia1 Playback`
+和 `MultiMedia3 Capture` 两个 PCM。原厂 Flyme 的通话音频记录可用于对照
+AudioReach 会话、听筒和麦克风的启停顺序。
+
+### 2026-12-21 中国移动 VoLTE 外呼接通
+
+02:02 两次试拨都在基带返回 QMI 48 `InvalidArgument` 后立即结束，当时
+IMS 未注册。短暂关闭再开启蜂窝以及正常重启后，`81voltd 1.1.0` 仍收到
+`call-already-present`。同一轮启动换用 `81voltd 1.2.0`，它把基带请求
+中的 3GPP profile 2 传给 ModemManager，成功建立 IPv6 `ims` bearer，
+随后 IMSA 报告已注册且 WWAN 语音可用。设备配方已更新到 1.2.0。
+
+用户于 02:06 从电话应用拨打 10086，ModemManager 依次记录
+`dialing → ringing-out → active`。用户确认听筒和免提均无声。接通期间
+没有上报 audio port，现有媒体播放和录音 PCM 均为关闭状态。当前拓扑仅定义
+MultiMedia1 到 Secondary MI2S 的播放链和 TX3 到 MultiMedia3 的采集链。
+原厂通话日志另外记录了 PAL 启动 voice session、选择听筒并配置双麦。
+后续需在 AudioReach 建立基带语音上下行，验证启停和两种输出切换。
+
+试验结束后已清理临时 `81voltd` 和 profile 2 的 IMS bearer，确认
+`cmnet` 在线。镜像服务仍默认关闭。Shell 已将 ModemManager `Start`
+返回的错误转发给现有拨号失败提示，改动尚未上机。
+
+### 2026-12-21 AudioReach 通话图离线核对
+
+用上游 AudioReach Graph Services 的 ACDB 读取器
+（`fd23d3f6eb060943ba637c819735cfc4f8d47934`）读取 Flyme 留存的
+`kalama_mtp/MTP_acdb_cal.acdb`。听筒和双麦的查询键来自 Flyme 的
+10086 通话日志。免提查询键来自同一套 `usecaseKvManager.xml`，
+已验证 ACDB 存在对应图，尚无原厂免提切换的运行时对照。
+
+| 路径 | 子图数 | 子图配置字节 | 跨子图连接配置字节 |
+| --- | ---: | ---: | ---: |
+| 听筒下行 | 5 | 4256 | 464 |
+| 免提下行 | 5 | 3896 | 464 |
+| 双麦上行 | 3 | 3968 | 296 |
+
+三条路径的子图均由 ADSP（routing domain 2）处理。每条配置均含
+APM control link（`0x08001061`）和送往 VCPM（实例 4）的
+voice config（`0x08001162`）。Flyme 的通话日志还显示两组 hostless
+PCM（106、108）分别打开，PAL 把 VSID `0x11c05000` 关联到语音会话，
+再启动两路。主线 `audioreach_alloc_graph_pkt()` 目前只生成子图、
+容器、模块和数据连接参数，现有魅族拓扑也只有媒体 PCM。
+
+移植需要保留 ADSP 的语音配置和控制连接，补齐 VSID 与子图的
+打开、准备、启动、停止和关闭，再接入目前可用的 Secondary MI2S
+输出及 TX3 输入。上行板级输入需和现有拓扑核对，Flyme 使用的是物理
+双麦配置。验收先核对 DSP 应答及挂断后媒体恢复，再分别试听筒、
+通话中切免提、对端听麦克风。此次为离线阶段，尚未生成语音候选镜像。
+复现工具和输出在本地 `temp/meizu20-voice-audio/`。
+
+### 2026-12-21 内核语音会话原型
+
+本地补丁 `temp/meizu20-voice-audio/0001-ASoC-q6apm-prototype-Meizu-20-voice-graphs.patch`
+基于设备 APKBUILD 固定的 r184 内核源包。原型为魅族 20 提供
+`off`、`earpiece`、`speaker` 三种语音路由。它用独立的 GPR port
+和共享内存提交语音图，将 VSID `0x11c05000` 送给 VCPM，
+并处理准备、启动、停止、关闭以及错误回收。媒体图占用端点时拒绝启动
+语音图，语音图未关闭时保留端点占用。
+
+已接入的 DSP 端点参数来自离线核对的模块实例：听筒 `0x4615` 与
+免提 `0x43b1` 使用 Secondary MI2S，双麦上行 `0x43af` 选择 VA
+codec-DMA TX0。这里完成的是 DSP 端口配置。机型驱动仍需在 hostless
+通话时管理 MI2S 时钟、CS35L45 和 VA 宏的 DAPM 供电，以及挂断后的
+恢复。还需准备经过确认的板级 `SET_CFG` 校准数据。
+
+ARM64 内核语音对象已编译，`snd-q6apm.o` 已链接。固件打包器用三条
+实际 ACDB 图和临时测试配置验证了听筒、免提两种容器与非法输入拒绝。
+测试配置未作为真机固件保留，原型没有并入镜像配方。本轮没有构建或
+刷写镜像。
+
+### 下个会话 · 魅族 20 通话音频
+
+从上节的 r184 内核原型继续。先在机型驱动里接入 hostless 通话的
+Secondary MI2S 时钟和 CS35L45 输出供电，以及 VA 双麦采集供电。
+免提切换时核对上行连续，挂断时核对媒体路径恢复。以现有受保护的
+功放设置为起点，确认两种输出的板级校准和 VA 上行配置后，再生成
+`voice-earpiece.mzv` 与 `voice-speaker.mzv`。
+
+复现材料和构建产物均在本地 `temp/meizu20-voice-audio/`，包括内核补丁、
+`pack-voice-graph.py`、ACDB 查询结果和 ARM64 `snd-q6apm.o`。这些材料
+尚未提交。板级链路和校准齐备后，再把补丁与固件纳入同一候选镜像，
+核对 ESP 与 rootfs 的内核工件配套。镜像构建完毕后由用户上机，
+用另一台手机验证听筒、免提、麦克风和挂断后媒体恢复。
+
+### 固定焦位画质对照的初始计划
+
+用户反馈照片颜色不好看、白平衡偏、细节发软、画面发灰。先做 GN5 主摄，
+稳定后按相同方法验 3P9 后摄和 GD2 前摄。保持 GN5 镜头执行器禁用，以固定的
+镜头位置做画质对照。近摄失焦单独记录，清晰度基线选固定焦位下清楚的目标。
+
+镜像 `26122001` 的真机日志确认 GN5 已加载 `s5kgn5sp.yaml`，但仍缺
+libcamera sensor helper 和静态传感器属性。3P9 和 GD2 缺自己的调校文件，
+回退到 `uncalibrated.yaml`。当前 GN5 文件只列算法，未提供机型专用的
+白平衡、色彩矩阵或对比度标定。拍照会切换到 `StillCapture` 并保存第二帧，
+实际选定的模式、成片尺寸，以及切流后白平衡和曝光是否稳定都要核对。
+日志在 `temp/meizu20-26122001-live/camera.log`。
+
+1. 用灰卡或中性灰、色卡、远处细字，在日光、暖光和弱光各做一组对照。
+   固定场景、机位和照明，保存待比较的预览、RAW 和最终 JPEG，记录曝光、
+   模拟增益、白平衡增益、色温（如有）、Bayer 排列、实际尺寸和裁切。
+   用原始尺寸看细节，先定位差异出现在哪一步。
+2. 先校曝光和白平衡。核对每个传感器的增益映射、黑电平与 RAW 位深，
+   确认正在运行的 CPU 或 EGL 统计与 AWB 用的是同一量纲，并验证黑电平
+   在白平衡前扣除。对照预览末帧和拍照第二帧的元数据，再决定是否需要
+   保留 AWB 状态或等成片收敛。上游已有一例 [SoftISP 位深与 AWB 统计量纲问题](https://lists.libcamera.org/pipermail/libcamera-devel/2026-October/062453.html)，需在本机确认。
+3. 白平衡稳定后，按镜头对照 Flyme 和色卡，调色彩校正矩阵、亮部过渡和对比度。
+   原厂 `com.qti.tuned.*` 文件已在本机
+   `/home/ri/work/meizu20/meizu20-m1/vendor-dig/vendor-root/lib64/camera/`，
+   可提取对应传感器的参考参数，再按 SoftISP 的管线验证。
+4. 对照 RAW、去马赛克后帧和 JPEG 的细节，排查错误裁切、放大、滤波、
+   压缩、长曝光抖动和固定焦位的影响。确定细节丢失的位置后再调整降噪或锐化。
+   验收看中性灰在日光和暖光下的偏色、亮暗部层次、原尺寸文字细节，
+   以及预览和 JPEG 的一致性。测试原片留在本机，验收后清理。
+
+### GN5 原厂调校候选
+
+libcamera r16 的 `s5kgn5sp.yaml` 读取 Flyme 调校的 `refPtV1` 白点，取
+R/G 和 B/G 的倒数作为白平衡增益。自动白平衡用这条曲线估计色温，色彩矩阵取
+`cc13_ife_v2` 无闪光、DRC 增益 1、明亮区（lux index 1–190），按原始
+色温范围保留矩阵平台。普通和 `_st` 两个原厂文件的上述数据一致。SoftISP
+目前向 AWB 传固定 lux，因此使用平坦先验。黑电平候选是 10 位 64，AGC 按
+内核驱动的寄存器码使用 1024 = 1×。弱光矩阵、色调曲线、降噪和锐化需等原片。
+CPU 软件 ISP 和 EGL 去马赛克共用 CPU 统计。解包 RAW 的通道和在送入 IPA
+前已归一到 8 位，AWB 在相同量纲扣黑电平。
+
+26122001 上有一个单独的启动问题。USB 登录已恢复，GN5 传感器驱动绑定且
+DW9768 已被黑名单禁用，但正在运行的 Mu 设备树仍有 GN5 的 `lens-focus`
+引用。V4L2 异步枚举等待镜头，CAMSS 没有发布相机子设备，`cam -l` 为空。
+本地与 `mu-fdtblob.sha256` 一致的候选 DTB 已移除此引用，镜像门禁也检查
+内核包不含 DW9768 驱动。现机测试用的传感器模块在
+`temp/meizu20-gn5-quality/`，仅跳过当前旧设备树的镜头等待，保留传感器
+控制，模块只供临时加载。固定焦位下的成像验证以马达驱动始终未加载为前提。
+
+真机验证已完成两种室内光。锁曝光后，原版 Flyme 候选在暖光下使白壳偏粉，
+所以将 Bayesian AWB 向色温曲线的高 R/G、高 B/G 一侧的搜索范围放宽到
+0.08。最终候选在较暖的一组仍偏暖，暂无色卡或已知色温光源完成绝对校准。
+换白灯后使用 r16 同一套库对照原调校和候选，曝光均为 7996 µs、模拟增益
+均为 1×。机位有小幅移动，在对应的两块未剪白白壳区域，原调校 RGB 中位数
+为 (209, 206, 206) 和 (190, 188, 190)，候选为 (211, 205, 205) 和
+(187, 185, 186)。候选保持接近中性，两组样片供本地复查。
+
+GN5 同请求得到 4080×3060 GBRG RAW10（行距 5104）和 4072×3054
+SoftISP RGBX。按应用的质量 92、4:2:0 对同一张 RGBX 编码后，键帽局部
+亮度 RMS 差为 1.18/255，横向亮度梯度 RMS 从 2.75 降到 2.72/255。
+RAW 的绿色采样中键帽细字已经发软，后续不宜先调 JPEG 质量或锐化。
+系统相机用原调校实拍，预览为 1400×1050，StillCapture 为 4072×3060，
+旋转和 MCU 对齐后 JPEG 为 3056×4064。光学固定焦位与曝光造成的软化
+尚未单独分离，切往 StillCapture 后第二帧也尚未用候选做专项测量。
+
+ARM64 r16 APK 位于 `temp/meizu20-gn5-quality/apks/`，已校验包内调校并
+用拆包后的 cam、libcamera 和 IPA 在现机隔离运行。helper 将元数据中的
+模拟增益从寄存器码 1024 正确表示为 1.0。测试期间 DW9768 保持未加载，
+临时 GN5 传感器模块仍在运行，重启会恢复镜像里的原模块。系统相机仍用原调校，
+没有系统级安装或刷机。原片和实验日志位于 `temp/meizu20-gn5-quality/`。
+
+### 魅族 20 广角和前摄调校
+
+libcamera r17 加入 3P9 广角 `s5k3p9sx.yaml` 和 GD2 前摄
+`s5kgd2sp03.yaml`。两份调校分别取 Flyme `shinetech_s5k3p9sx04`
+和 `shinetech_s5kgd2sp03` 的 `refPtV1`。3P9 色彩矩阵取
+`cc13_ife_v2` 的明亮区（lux index 1–200）、无闪光、DRC 增益 1。
+广角第一轮在暗部有紫偏。最终调校允许 AWB 沿原厂白点曲线的法向
+再偏移，并用 55% 原厂 CCM 和 45% 单位矩阵，减轻暗部色偏的放大。
+对比度 0.90，饱和度 0.88，保留自动曝光目标。GD2 原厂 IFE 和 BPS
+的 `cc13` 都是单位矩阵，保留其白平衡调校，
+无需额外 CCM。这两路保留 SoftISP 自适应黑电平。新 helper
+将两路寄存器码 1024 均表示为 1×，曝光余量分别为 8、12 行。
+
+前摄由用户翻转手机对准白色笔记本后采样。固定 5984 µs、1×，
+同一片白壳的 RGB 中位数由原调校 `114/121/117` 变为 `125/122/125`。
+硬件 RAW 为 3264×2448 CSI-2 RAW10，驱动标为 RGGB，SoftISP 使用
+该机型已有的 GRBG 修正。对比在 r17 私有目录运行，系统相机仍使用
+镜像自带的库和调校。原片、日志和 APK 都在
+`temp/meizu20-gn5-quality/other-sensors/`。
+
+广角最终对照固定 13996 µs、1×，白壳局部 RGB 中位数
+`178/185/183 → 179/184/183`，暗部对应区域亮度中位数
+`48.2 → 59.4/255`。自动曝光对照在约 28 ms、1× 时，候选将本组
+靠近饱和的 RGB 样本比例从 3.05% 降到 2.59%，机位和画面有轻微变化。
+暗角仍有残余紫偏，需要均匀灰场确认 lens shading。最终 r17 ARM64
+包包含三路调校，已核对包内文件，真机从包材解出的库实测广角取流、
+1× 增益及对比度和饱和度元数据。DW9768 仍关闭。
+
+### 下个相机会话首项 · GN5 对焦
+
+从 libcamera r17 和上述固定焦位样片继续。现机仍用旧 Mu 设备树，
+其中的 `lens-focus` 在 DW9768 被禁用时会卡住 CAMSS 枚举。
+临时 GN5 传感器模块跳过了镜头关联，只供本轮固定焦位测试，重启即失效。
+当前候选镜像门禁要求 DW9768 关闭。对焦试验单独准备配套内核、Mu
+FdtBlob 和 libcamera 配置，保留固定焦位配置作为回退基线。
+
+1. 对照 Flyme 核实 GT9764 模组的供电、I²C 地址、寄存器行为和行程，
+   确认拟用驱动的兼容性。核对内核模块、配套 DTB 和 Mu 内的 FdtBlob。
+2. 启用测试配置后，先确认 V4L2 镜头子设备枚举。仅在已确认的行程内
+   验证小步位移和重复性，再核对 libcamera 的 `LensPosition`、
+   `AfMode` 和 `AfState`。
+3. 在同一机位和照明下比较近处文字和远处目标，验收点按对焦、连续对焦、
+   拍照切换到 StillCapture 时的焦位保持，以及切镜头和退出后的状态。
+   与 r17 固定焦位 RAW 对照，确认对焦能改善多少清晰度。
+
+### 2026-12-21 · GN5 对焦原位验证
+
+现机 `26122001` 的 `#187` 内核仍由 Mu 提供含 `lens-focus` 的设备树，
+镜头节点为 CCI0 master 1 的 `0x0c`，兼容项依次为 GT9764 和 GT9769。
+为当前内核临时构建并加载 DW9768 模块，再加载镜像原有的 GN5 传感器模块，
+V4L2 同时枚举 `s5kgn5sp 1-003d` 和 `dw9768 1-000c`。
+GT9769 fallback 的依据见 [GT9764 设备树绑定讨论](https://lkml.iu.edu/2610.1/11464.html)。
+
+用 r17 和临时 SoftISP AF 调校，在原机位以 29993 µs、1× 往返扫描
+0–320 DAC。桌边线缆区域的亮度梯度平方均值从 113.3 升到 164.1
+（去程 DAC 288），回到 DAC 0 后为 111.7。单次触发和连续模式均从
+`Scanning` 进入 `Focused`，两次都停在试验上限 DAC 320。
+这组结果确认镜头实际移动，当前上限和 `LensPosition` 映射仅用于试验，
+尚不能用作距离标定。样片、扫描数据和日志见 `temp/meizu20-gn5-af.ilu2Cz/`。
+
+原机位将试验范围扩大至 0–512 后完整重扫，线缆区域从 112.5 上升至
+366.1（去程 DAC 480），回程峰值为 308.2（DAC 448），回到 DAC 0
+为 111.7。前后扫描的峰值不同，需用已知距离的平面目标复核。
+
+用设备上的 CameraController 离屏复测，点按路径进入 `FocusLocked`。
+取景切到 4072×3060 StillCapture 时以 DAC 320 恢复焦位，切回取景时
+仍为 DAC 320。JPEG 实际保存为 4064×3056。切至广角时
+`focusSupported=false`，切回 GN5 时恢复为 true，并从单次切回连续对焦。
+这次离屏运行从请求到取到静态帧约 11 秒。
+
+结束时临时 DW9768 仍在运行，退出提权会话未卸载模块。普通 r17 配置
+复查仍枚举四路相机。测试没有安装系统包或刷写 Mu；距离标定仍待换靶。
+
+### 2026-12-21 · GN5 自动对焦镜像候选
+
+在 `meizu20-port` 合并前几轮修复。内核 r190 恢复 GN5 镜头节点和
+DW9768 模块，沿用 `Mu-m2381-gn5-r185.img` 的 FdtBlob 校验值，并保留
+双路补光和 AW8697 RAM 触感驱动。libcamera r18 保留三路调校，
+主摄加入实测过的 0–512 DAC 扫描范围。范围内的 `LensPosition`
+映射仍是试验值。用户将在新镜像上检查近远对焦、点按和拍照焦位。
+
+### 待办 · 5E9 景深辅助摄像头
+
+`s5k5e9yx04` 已验证能输出 2592×1944 RAW。Marathon 普通拍照的镜头
+切换器不会显示设备配置中标为 0 的辅助镜头。人像模式接入时，先核实
+Bayer 排列、曝光和增益，验证 GN5 与 5E9 能否同时稳定取流并记录帧时间戳。
+再做内外参和畸变标定，验证两路对齐、景深遮罩、人物边缘和虚化稳定性。

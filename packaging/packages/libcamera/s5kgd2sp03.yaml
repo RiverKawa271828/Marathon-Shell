@@ -1,0 +1,38 @@
+# SPDX-License-Identifier: CC0-1.0
+%YAML 1.1
+---
+# Meizu 20 front camera. Flyme shinetech_s5kgd2sp03.
+# The refPtV1 daylight-locus ratios are inverted to get sensor gains.
+# Flyme cc13_ife_v2 and cc13_bps_v2 both use the identity matrix.
+version: 1
+algorithms:
+  - BlackLevel:
+  - Awb:
+      algorithm: bayes
+      transversePos: 0.06
+      transverseNeg: 0.04
+      AwbMode:
+        Auto: { lo: 2500, hi: 10000 }
+      # SoftISP passes a fixed lux value, so use a flat prior.
+      priors:
+        - lux: 0
+          ct: [ 2500, 10000 ]
+          probability: [ 1.0, 1.0 ]
+      colourGains:
+        - ct: 2300
+          gains: [ 1.062529, 3.149289 ]
+        - ct: 2850
+          gains: [ 1.290582, 2.643132 ]
+        - ct: 4000
+          gains: [ 1.688422, 2.281896 ]
+        - ct: 5000
+          gains: [ 1.977031, 1.730122 ]
+        - ct: 6500
+          gains: [ 2.215649, 1.494500 ]
+        - ct: 7500
+          gains: [ 2.419380, 1.372878 ]
+        - ct: 12000
+          gains: [ 4.001520, 0.998230 ]
+  - Adjust:
+  - Agc:
+...

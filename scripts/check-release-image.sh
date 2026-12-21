@@ -13,7 +13,7 @@
 #   - /sbin/init is systemd;
 #   - the Meizu 20 image uses the PAS/IPA blacklist override, carrier APN
 #     profiles, the PHY-based WoWLAN unit, the Deckard start rule and the
-#     matching camera, autofocus and toolbox files;
+#     matching camera, GN5 autofocus and toolbox files;
 #   - every file SHA256SUMS lists is a regular file beside it, not a
 #     symlink, and matches its hash;
 #   - each APORT named is installed at the pkgver-pkgrel of its APKBUILD in
@@ -149,13 +149,19 @@ for aport in "$@"; do
                 bad "meizu20: $path is missing or differs from the device package"
         done
         exists /etc/dconf/db/meizu20 || bad "meizu20: compiled camera defaults are missing"
-        cmp -s <(cat_img /usr/share/libcamera/ipa/softisp/s5kgn5sp.yaml) \
-            "$APORTS/libcamera/s5kgn5sp.yaml" || bad "meizu20: GN5 tuning is missing or differs from libcamera"
+        for sensor in s5kgn5sp s5k3p9sx s5kgd2sp03; do
+            cmp -s <(cat_img "/usr/share/libcamera/ipa/softisp/$sensor.yaml") \
+                "$APORTS/libcamera/$sensor.yaml" ||
+                bad "meizu20: $sensor tuning is missing or differs from libcamera"
+        done
 
         kernel_release=$(cat_img /usr/share/kernel/meizu-meizu20/kernel.release)
         module="/usr/lib/modules/$kernel_release/kernel/drivers/media/i2c/dw9768.ko"
         if ! exists "$module.zst" && ! exists "$module"; then
             bad "meizu20: GN5 focus lens module is missing"
+        fi
+        if ! cat_img /usr/share/libcamera/ipa/softisp/s5kgn5sp.yaml | grep -Fxq '  - Af:'; then
+            bad "meizu20: GN5 autofocus tuning is missing"
         fi
         for path in /usr/bin/ringlight-gui /usr/share/ringlight/marathon/Main.qml; do
             exists "$path" || bad "meizu20: toolbox is missing $path"

@@ -138,6 +138,8 @@ Item {
     // Shut, the shade follows nothing: a binding that returns itself while
     // not live holds its last value until the shade opens. Built live.
     property bool live: true
+    onLiveChanged: if (live)
+        FlashlightManagerCpp.refresh()
 
     // What is behind the shade, frosted live, over the open shade's region
     // and the status bar's, so a drag does not redraw it. Where the GPU is

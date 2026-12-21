@@ -5,6 +5,7 @@
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
 use cxx_qt::{CxxQtType, Threading};
 use zbus::message::Header;
@@ -16,13 +17,16 @@ use crate::{io, ipc, log};
 pub mod qobject {
     extern "RustQt" {
         #[qobject]
-        #[qproperty(bool, available, READ, CONSTANT)]
+        #[qproperty(bool, available, READ, NOTIFY)]
         #[qproperty(bool, enabled, READ, NOTIFY)]
         type Flashlight = super::FlashlightRust;
 
         /// Whether the torch is on now.
         #[qinvokable]
         fn toggle(self: Pin<&mut Flashlight>) -> bool;
+
+        #[qinvokable]
+        fn refresh(self: Pin<&mut Flashlight>);
     }
 
     impl cxx_qt::Threading for Flashlight {}
@@ -48,12 +52,23 @@ pub struct FlashlightRust {
 
 impl cxx_qt::Initialize for Flashlight {
     fn initialize(mut self: Pin<&mut Self>) {
-        let compatible = std::fs::read("/proc/device-tree/compatible").unwrap_or_default();
-        let leds = find_leds(Path::new("/sys/class/leds"), &compatible);
-        let mut rust = self.as_mut().rust_mut();
-        rust.available = !leds.is_empty();
-        AVAILABLE.store(rust.available, Ordering::Relaxed);
-        rust.leds = leds;
+        self.as_mut().refresh();
+        if !self.available && is_meizu20(&device_compatible()) {
+            let qt = self.qt_thread();
+            io::spawn(async move {
+                for second in [1, 2, 4, 8, 16] {
+                    async_io::Timer::after(Duration::from_secs(second)).await;
+                    let found = ipc::on_gui(&qt, |mut obj| {
+                        obj.as_mut().refresh();
+                        obj.available
+                    })
+                    .await;
+                    if !matches!(found, Ok(false)) {
+                        break;
+                    }
+                }
+            });
+        }
         // Android's torch follows the shell's (Deckard's camera HAL).
         self.as_mut()
             .on_enabled_changed(|obj| ipc::signal("Flashlight", "TorchChanged", (obj.enabled,)))
@@ -68,6 +83,21 @@ impl cxx_qt::Initialize for Flashlight {
 }
 
 impl Flashlight {
+    fn refresh(mut self: Pin<&mut Self>) {
+        // Keep the paths used to turn a lit torch off, even if the list changes.
+        if self.enabled || self.writing {
+            return;
+        }
+        let leds = find_leds(Path::new("/sys/class/leds"), &device_compatible());
+        let found = !leds.is_empty();
+        self.as_mut().rust_mut().leds = leds;
+        if found != self.available {
+            AVAILABLE.store(found, Ordering::Relaxed);
+            set!(self, available, available_changed, found);
+            crate::display::torch_availability_changed();
+        }
+    }
+
     fn toggle(self: Pin<&mut Self>) -> bool {
         let on = !self.enabled;
         self.light(on)
@@ -76,7 +106,10 @@ impl Flashlight {
     /// Whether the torch is on now.
     fn light(mut self: Pin<&mut Self>, on: bool) -> bool {
         if !self.available {
-            return false;
+            self.as_mut().refresh();
+            if !self.available {
+                return false;
+            }
         }
         if on != self.enabled {
             set!(self, enabled, enabled_changed, on);
@@ -127,7 +160,11 @@ struct Flashlight1 {
 impl Flashlight1 {
     async fn is_available(&self, #[zbus(header)] h: Header<'_>) -> fdo::Result<bool> {
         ipc::admit(&h, "Flashlight", &["camera"]).await?;
-        Ok(available())
+        ipc::on_gui(&self.qt, |mut obj| {
+            obj.as_mut().refresh();
+            obj.available
+        })
+        .await
     }
 
     /// Whether the torch is on now; `TorchChanged` follows it.
@@ -184,18 +221,39 @@ fn write_leds(leds: &[TorchLed], on: bool) -> std::io::Result<()> {
         .fold(Ok(()), |result, led| result.and(led.write(false)))
 }
 
-fn find_leds(root: &Path, compatible: &[u8]) -> Vec<TorchLed> {
-    if compatible
+fn device_compatible() -> Vec<u8> {
+    std::fs::read("/proc/device-tree/compatible")
+        .or_else(|_| std::fs::read("/sys/firmware/devicetree/base/compatible"))
+        .unwrap_or_default()
+}
+
+fn is_meizu20(compatible: &[u8]) -> bool {
+    compatible
         .split(|byte| *byte == 0)
         .any(|id| id == b"meizu,meizu-20")
-    {
-        // The PM8550's white:flash node is unwired on this board. Both
-        // SY7808 channels use the stock torch limit of 17 (~300 mA each).
-        return ["white:flash_1", "white:flash_2"]
-            .into_iter()
-            .map(|name| TorchLed::find(&root.join(name), 17))
-            .collect::<Option<Vec<_>>>()
-            .unwrap_or_default();
+}
+
+fn find_leds(root: &Path, compatible: &[u8]) -> Vec<TorchLed> {
+    if is_meizu20(compatible) {
+        // LED suffixes depend on probe order. Only the two SY7808 chips
+        // drive real lamps on this board. Each uses the stock 300 mA limit.
+        let Ok(entries) = std::fs::read_dir(root) else {
+            return Vec::new();
+        };
+        let mut leds: Vec<_> = entries
+            .flatten()
+            .filter_map(|entry| {
+                let path = entry.path();
+                let driver = std::fs::read_link(path.join("device/driver")).ok()?;
+                if driver.ends_with("sy7808") {
+                    TorchLed::find(&path, 17)
+                } else {
+                    None
+                }
+            })
+            .collect();
+        leds.sort_by(|a, b| a.brightness.cmp(&b.brightness));
+        return leds;
     }
     find_led(root).into_iter().collect()
 }
@@ -246,20 +304,26 @@ mod tests {
     }
 
     #[test]
-    fn meizu_torch_drives_both_sy7808_channels() {
+    fn meizu_torch_uses_bound_chips_even_when_names_or_count_change() {
         let root = led_fixture(&[
-            ("white:flash", 255),
-            ("white:flash_1", 60),
-            ("white:flash_2", 12),
+            ("white:flash", 60),
+            ("white:flash_1", 255),
+            ("white:flash_3", 12),
         ]);
+        for name in ["white:flash", "white:flash_3"] {
+            let device = root.path().join(name).join("device");
+            std::fs::create_dir(&device).unwrap();
+            std::os::unix::fs::symlink("/sys/bus/i2c/drivers/sy7808", device.join("driver"))
+                .unwrap();
+        }
         let compatible = b"meizu,meizu-20\0qcom,sm8550\0";
         let leds = find_leds(root.path(), compatible);
         let levels = || {
-            ["white:flash", "white:flash_1", "white:flash_2"]
+            ["white:flash", "white:flash_1", "white:flash_3"]
                 .map(|name| super::io::read(root.path().join(name).join("brightness")))
         };
         write_leds(&leds, true).unwrap();
-        assert_eq!(levels(), [Some(0), Some(17), Some(12)]);
+        assert_eq!(levels(), [Some(17), Some(0), Some(12)]);
         write_leds(&leds, false).unwrap();
         assert_eq!(levels(), [Some(0), Some(0), Some(0)]);
 
@@ -269,7 +333,9 @@ mod tests {
         assert_eq!(levels(), [Some(0), Some(0), None]);
         assert!(find_leds(root.path(), b"qcom,sm8550\0").len() == 1);
 
-        std::fs::remove_dir_all(root.path().join("white:flash_2")).unwrap();
+        std::fs::remove_dir_all(root.path().join("white:flash_3")).unwrap();
+        assert_eq!(find_leds(root.path(), compatible), leds[..1]);
+        std::fs::remove_dir_all(root.path().join("white:flash")).unwrap();
         assert!(find_leds(root.path(), compatible).is_empty());
     }
 }

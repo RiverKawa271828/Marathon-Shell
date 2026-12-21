@@ -1,0 +1,27 @@
+Subject: [PATCH] leds: sy7808: retry front flash probe on Meizu 20
+
+The front flash can NACK until the rear flash raises their shared enable line.
+
+--- a/drivers/leds/flash/leds-sy7808.c
++++ b/drivers/leds/flash/leds-sy7808.c
+@@ -40,6 +40,7 @@
+ #include <linux/math64.h>
+ #include <linux/module.h>
+ #include <linux/mutex.h>
++#include <linux/of.h>
+ #include <linux/regmap.h>
+ #include <linux/slab.h>
+ #include <linux/sysfs.h>
+@@ -680,6 +681,12 @@
+ 	ret = sy7808_chip_init(chip);
+ 	if (ret) {
+ 		fwnode_handle_put(child);
++		/* On the Meizu 20, the front chip has no enable GPIO of its
++		 * own. It NACKs until the rear chip raises their shared line.
++		 */
++		if (!chip->enable_gpio && ret == -ENXIO &&
++		    of_machine_is_compatible("meizu,meizu-20"))
++			return dev_err_probe(dev, -EPROBE_DEFER, "Waiting for the rear flash enable\n");
+ 		return dev_err_probe(dev, ret, "Chip init failed\n");
+ 	}
+ 

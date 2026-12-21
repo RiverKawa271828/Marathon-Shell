@@ -1,11 +1,75 @@
 # SPDX-License-Identifier: CC0-1.0
 %YAML 1.1
 ---
+# Meizu 20 GN5 main camera. Flyme rayprus_s5kgn5sp03 (also checked against _st):
+# refPtV1 white points are inverted from sensor ratios to libcamera gains.
+# cc13_ife_v2 is the daylight/bright-light (lux index 1–190), no-flash,
+# unity-DRC branch. Preserve its CCT plateaus and interpolate across the gaps.
+# The CamX tuning table is row-major RGB before hardware register reordering.
 version: 1
 algorithms:
   - BlackLevel:
-  - Af:
+      blackLevel: 4096
   - Awb:
+      algorithm: bayes
+      # Allow the higher R/G and B/G measured on a neutral target under
+      # indoor lighting. A narrow band around the locus left a magenta cast.
+      transversePos: 0.08
+      AwbMode:
+        Auto: { lo: 2500, hi: 10000 }
+      # SoftISP supplies a fixed lux estimate. Keep the illuminant prior flat.
+      priors:
+        - lux: 0
+          ct: [ 2500, 10000 ]
+          probability: [ 1.0, 1.0 ]
+      colourGains:
+        - ct: 2300
+          gains: [ 0.90252, 2.90529 ]
+        - ct: 2850
+          gains: [ 1.12753, 2.33659 ]
+        - ct: 4000
+          gains: [ 1.58792, 2.06342 ]
+        - ct: 5000
+          gains: [ 1.79026, 1.55990 ]
+        - ct: 6500
+          gains: [ 2.02162, 1.35405 ]
+        - ct: 7500
+          gains: [ 2.24220, 1.24200 ]
+        - ct: 12000
+          gains: [ 2.87356, 1.00000 ]
+  - Ccm:
+      ccms:
+        - ct: 2500
+          ccm: [  2.545919, -1.802780,  0.256861,
+                 -0.417002,  1.381591,  0.035411,
+                 -0.310264, -1.633428,  2.943692 ]
+        - ct: 2800
+          ccm: [  2.315110, -1.535085,  0.219975,
+                 -0.285461,  1.236205,  0.049256,
+                 -0.075610, -1.554007,  2.629618 ]
+        - ct: 3200
+          ccm: [  2.315110, -1.535085,  0.219975,
+                 -0.285461,  1.236205,  0.049256,
+                 -0.075610, -1.554007,  2.629618 ]
+        - ct: 3500
+          ccm: [  2.266434, -1.307078,  0.040643,
+                 -0.205141,  1.450847, -0.225706,
+                 0.010000, -1.032777,  2.022777 ]
+        - ct: 4400
+          ccm: [  2.266434, -1.307078,  0.040643,
+                 -0.205141,  1.450847, -0.225706,
+                 0.010000, -1.032777,  2.022777 ]
+        - ct: 4800
+          ccm: [  2.266434, -1.307078,  0.040643,
+                 -0.205141,  1.450847, -0.225706,
+                  0.010666, -0.943443,  1.932777 ]
   - Adjust:
   - Agc:
+  - Af:
+      # Use the DAC range exercised on the device. The position scale is
+      # provisional until near and far targets have been measured.
+      map: [ 0.0, 0, 16.0, 512 ]
+      coarse-step: 32
+      fine-step: 8
+      skip-frames: 5
 ...

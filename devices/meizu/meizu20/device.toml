@@ -135,6 +135,9 @@ brightness_floor = 0.01
 doze_dpms = true
 wifi_powersave = true
 screen_timeout_ms = 300000
+# Flyme's short AW8697 RAM effects run for roughly 6–16 ms. Keep the
+# current continuous-mode touch feedback within the same time budget.
+haptics_max_ms = 16
 touch_filter = false
 navigation_keys = false
 runner_pool = 2
