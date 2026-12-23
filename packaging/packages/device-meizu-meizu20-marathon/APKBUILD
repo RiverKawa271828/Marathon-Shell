@@ -32,7 +32,7 @@
 # modprobe config to allow both the PAS remoteprocs and IPA to probe.
 pkgname=device-meizu-meizu20-marathon
 pkgver=1.0.0
-pkgrel=19
+pkgrel=20
 pkgdesc="Meizu 20 Marathon session, UI profile and hardware services"
 url="https://github.com/RiverKawa271828/Marathon-Shell"
 arch="aarch64"
@@ -98,6 +98,7 @@ source="device-profile.conf meizu20-shell-session meizu20-eglfs-kms.json
  meizu-gnss-xtra.c meizu-gnss-qrtr-wait.service meizu-gnss-xtra.service meizu-gnss-xtra.timer
  qbootctl-meizu.service devshell.service
  meizu20-retire-mmrescue.conf meizu-power-config.sh meizu-power-config.service meizu-background-a510.conf
+ fprintd-vdev.conf
  "
 
 build() {
@@ -272,6 +273,14 @@ package() {
 
 	install -Dm755 "$srcdir/meizu-call-audio" "$pkgdir/usr/lib/meizu20/meizu-call-audio"
 
+	# Fingerprint bridge (qfs4008-linux P4.2): the QFS4008 sensor speaks
+	# TrustZone only, so fprintd sees it as a libfprint virtual storage
+	# device on the socket marathon-fp-hal feeds. The HAL itself and
+	# fprintd land via P4.5 image integration; the drop-in is inert
+	# until then.
+	install -Dm644 "$srcdir/fprintd-vdev.conf" \
+		"$pkgdir/usr/lib/systemd/system/fprintd.service.d/50-meizu20-vdev.conf"
+
 	# AudioReach voice call graphs (built from the Flyme ACDB by
 	# temp/meizu20-voice-audio/build-firmware.sh; the speaker graph is
 	# fixed there: Flyme VCPM module 0x4044 stripped, which the DSP
@@ -384,4 +393,5 @@ c33bd7cb8e0054144701c76db456c64c92f3631dabfd481a9ad47319a8edd868302514b2c692d205
 03110a4453e9a606175184a2ce52d8428261ea20cb8417d66152c8039ee58b7a8b06b3587981923f89de8a5643d9c8cc1b6e83038670967db46be9accf057bb0  meizu-power-config.sh
 9a551e604fe1641242cfb5b460eb14dcc5858d195a62030823f4fe05b6187c215323b901315e433b3da1a4693029e43709ca4a43d78848befeb6d10f077406e0  meizu-power-config.service
 f56bae21485fb2a174d5fad5373a069ea2965b1982de34bfe9ad9a253b32b56b127c28270529509aed2fbd0ae8a8f283e615118390f8752086fc08d48fe4e673  meizu-background-a510.conf
+f3cdee3d00ff3202ffedfbcacf53c7181ecfbf730d3e46d5a865816eff7d8da69db2d78225e9359f05100982f00a8c67e20522b5d9f7db0d66d8bed21b2baa96  fprintd-vdev.conf
 "

@@ -1,14 +1,17 @@
 # Alpine's community/libfprint (1.94.9-r1) with the Goodix GF3956 driver
 # for the Jolla Phone (JP2601): libfprint finds spidev sensors by their
 # devicetree compatible (0001), and goodixmilan matches on the host
-# (0002, 0003, 0005-0009) and traces touches when asked (0004). pkgrel
-# stays above Alpine's rebuilds of 1.94.9 so apk takes this one.
+# (0002, 0003, 0005-0009) and traces touches when asked (0004).
+# drivers=all additionally ships the virtual socket drivers: the Meizu 20
+# QFS4008 sensor speaks TrustZone only, so marathon-fp-hal bridges it to
+# fprintd as an FP_VIRTUAL_DEVICE_STORAGE device (qfs4008-linux P4.2).
+# pkgrel stays above Alpine's rebuilds of 1.94.9 so apk takes this one.
 # Contributor: Timo Teräs <timo.teras@iki.fi>
 # Contributor: Jakub Jirutka <jakub@jirutka.cz>
 maintainer="Patrick Quinn <patrick@jquinn.com>"
 pkgname=libfprint
 pkgver=1.94.9
-pkgrel=110
+pkgrel=111
 pkgdesc="Library for fingerprint readers"
 url="https://fprint.freedesktop.org/"
 arch="all"
@@ -50,6 +53,7 @@ build() {
 		-Dudev_hwdb=disabled \
 		-Dudev_rules=enabled \
 		-Dinstalled-tests=false \
+		-Ddrivers=all \
 		output
 	meson compile -C output
 
