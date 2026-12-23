@@ -1,11 +1,7 @@
 # Meizu 20 (m2381, SM8550 / kalama) mainline kernel.
 #
-# Source is the nura project's fork tarball: RiverKawa271828/linux-mobile-ports
-# branch meizu20-t4b (base silime master 587858367581, 7.3.0-rc merge window,
-# the DTS/panel/ath12k delta already in-tree as commits). The pinned tarball is
-# a GitHub release asset, regenerated per round with:
-#   git -C <fork> archive --format=tar.gz \
-#     --prefix=linux-meizu-meizu20-fork-v$pkgver/ meizu20-t4b
+# Source is the Meizu 20 kernel fork rebased onto Linux v7.3.11. Its
+# board DTS, panel and ath12k changes are in the pinned commit.
 # Enable the GN5 lens for the Meizu 20 autofocus test image. The paired
 # Mu FdtBlob must include the same actuator node as the packaged DTB.
 #
@@ -29,8 +25,9 @@
 # compressed modules; DEBUG_INFO disabled, early power-lock cmdline flags
 # dropped (-74.3 mW idle), and build/package narrowed to single DTB + Image.
 pkgname=linux-meizu-meizu20
-pkgver=7.3.0_rc6
-pkgrel=191
+pkgver=7.3.11
+pkgrel=192
+_commit=2aa7f3a99817c2ecb6fd62146479257dded5ebe9
 _flavor="meizu-meizu20"
 pkgdesc="Mainline kernel for Meizu 20 (SM8550)"
 arch="aarch64"
@@ -55,7 +52,7 @@ makedepends="
 	python3
 	zstd
 	"
-source="linux-meizu-meizu20-fork-v$pkgver.tar.gz::https://github.com/RiverKawa271828/linux-mobile-ports/releases/download/v7.3.0_rc6-r184/linux-meizu-meizu20-fork-v$pkgver.tar.gz
+source="linux-meizu-meizu20-fork-v$pkgver.tar.gz::https://github.com/RiverKawa271828/linux-mobile-ports/archive/$_commit.tar.gz
 	0001-dt-bindings-media-add-giantec-gt9764.patch
 	0002-meizu20-connect-gn5-focus-lens.patch
 	0003-meizu20-audioreach-voice.patch
@@ -63,7 +60,7 @@ source="linux-meizu-meizu20-fork-v$pkgver.tar.gz::https://github.com/RiverKawa27
 	0005-meizu20-defer-front-flash.patch
 	config-$_flavor.$arch
 	"
-builddir="$srcdir/linux-meizu-meizu20-fork-v$pkgver"
+builddir="$srcdir/linux-mobile-ports-$_commit"
 
 prepare() {
 	default_prepare
@@ -115,9 +112,9 @@ package() {
 sha512sums="
 1a54c2fdaead9ec26bfa078e600f65a049adeb2e820b6daa3d41859ba2eb758442210260c2ecad1281224d806255934ae811bb8265e46101e70d228588b7a74c  0001-dt-bindings-media-add-giantec-gt9764.patch
 dce5479e63a7542427b4943234e68bff5e029dfeb797cba5b55ab5ee390d5ee99c8ae84db968eaf3b4166f03f6125d2d1f02379c11d444ba5cffb1f2c71a6eb0  0002-meizu20-connect-gn5-focus-lens.patch
-c22dcb1cf677ac9610f0cc762b1ac4f6823e7fbc7b2c6674c7d88d6e3b0037efc159a81edce42ffe85f52ddaebeb71ce96be6366848b12b9169faed7a1e645ba  0003-meizu20-audioreach-voice.patch
+8baab44d1b10485c274a560c38023a47a4f765cb36e9420f5346a2f7ce6f8bb63264ad712de22e3d915d19ff6795a3913c6589d2cfb0c15d7e9063bd863104f9  0003-meizu20-audioreach-voice.patch
 11e89751c5fb79695212c1ff749d9a5677b128605d333ead94398b7633470c13d209ffbd2198d456fe9e6d8770cd812a3a96639c2c14ab2888557d0d685e49cc  0004-meizu20-aw8697-ram-effects.patch
 128222efd39c48c09c5a4b189ba9971db6abc99770c7768d9aff86051036fbdc64416a327803b4b104971f0634c7932e82d8b4a95c0b11dca5c722644511f1a0  0005-meizu20-defer-front-flash.patch
-3a4b6053fc5ce45503f7a556d887e615eda848df6de5a4664ca14e2cd4ee2cf18efe4decb4b6a4ef2e4e1220fb5faa937f45d36e8bd822bfeca0d9ac6b99b9af  linux-meizu-meizu20-fork-v7.3.0_rc6.tar.gz
+82e37fbcc4f1700cb0084c7273816c6979040d3ff93401e35d6755285a25bf875a11e6931dbcbd9b77700b0c264aa0b684c08d3600c112947d57f8f8e24c995a  linux-meizu-meizu20-fork-v7.3.11.tar.gz
 169d348af897d4f76b05dd971f7c14ede2b894e86dbffed5ee618ac7a479e6c3c123be58c86ba4e7c761cc571f7b8e13bdf65228f1c9b442cd960a575324a226  config-meizu-meizu20.aarch64
 "

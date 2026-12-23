@@ -23,15 +23,15 @@ diff --git a/sound/soc/qcom/qdsp6/q6apm.c b/sound/soc/qcom/qdsp6/q6apm.c
  
  	mutex_lock(&apm->lock);
  	graph = idr_find(&apm->graph_idr, graph_id);
-@@ -882,6 +886,7 @@
- 	dev_set_drvdata(dev, apm);
+@@ -897,6 +901,7 @@
+ 	if (!apm)
+ 		return -ENOMEM;
  
  	mutex_init(&apm->lock);
 +	mutex_init(&apm->graph_lock);
  	apm->dev = dev;
  	apm->gdev = gdev;
- 	init_waitqueue_head(&apm->wait);
-@@ -907,12 +912,19 @@
+@@ -924,13 +929,20 @@
  	ret = of_platform_populate(dev->of_node, NULL, NULL, dev);
  	if (ret)
  		snd_soc_unregister_component(dev);
@@ -48,6 +48,7 @@ diff --git a/sound/soc/qcom/qdsp6/q6apm.c b/sound/soc/qcom/qdsp6/q6apm.c
  static void apm_remove(gpr_device_t *gdev)
  {
 +	q6apm_meizu_voice_remove(dev_get_drvdata(&gdev->dev));
+ 	g_apm = NULL;
  	of_platform_depopulate(&gdev->dev);
  	snd_soc_unregister_component(&gdev->dev);
  }
