@@ -23,15 +23,15 @@ diff --git a/sound/soc/qcom/qdsp6/q6apm.c b/sound/soc/qcom/qdsp6/q6apm.c
  
  	mutex_lock(&apm->lock);
  	graph = idr_find(&apm->graph_idr, graph_id);
-@@ -897,6 +901,7 @@
- 	if (!apm)
+@@ -898,6 +902,7 @@
  		return -ENOMEM;
  
  	mutex_init(&apm->lock);
 +	mutex_init(&apm->graph_lock);
  	apm->dev = dev;
  	apm->gdev = gdev;
-@@ -924,13 +929,20 @@
+ 	init_waitqueue_head(&apm->wait);
+@@ -924,12 +929,19 @@
  	ret = of_platform_populate(dev->of_node, NULL, NULL, dev);
  	if (ret)
  		snd_soc_unregister_component(dev);
@@ -51,7 +51,6 @@ diff --git a/sound/soc/qcom/qdsp6/q6apm.c b/sound/soc/qcom/qdsp6/q6apm.c
  	g_apm = NULL;
  	of_platform_depopulate(&gdev->dev);
  	snd_soc_unregister_component(&gdev->dev);
- }
 diff --git a/sound/soc/qcom/qdsp6/q6apm.h b/sound/soc/qcom/qdsp6/q6apm.h
 --- a/sound/soc/qcom/qdsp6/q6apm.h
 +++ b/sound/soc/qcom/qdsp6/q6apm.h
