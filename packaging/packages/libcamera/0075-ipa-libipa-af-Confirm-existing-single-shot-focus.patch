@@ -1,0 +1,299 @@
+From 01cf3176f49ce88914b32712d467619c42e51dce Mon Sep 17 00:00:00 2001
+From: Codex <codex@local>
+Date: Tue, 22 Dec 2026 00:01:53 +0800
+Subject: [PATCH] ipa: Confirm existing single-shot focus before rescanning
+
+Allow per-camera tuning to confirm the locked contrast with two fresh samples in the same window. Keep the lens in place while checking, and fall back to the normal scan after a scene or metering change.
+---
+ src/ipa/libipa/af.cpp             | 58 ++++++++++++++++++++++++++++---
+ src/ipa/libipa/af.h               |  8 +++++
+ src/ipa/softisp/algorithms/af.cpp | 19 +++++++++-
+ test/ipa/libipa/af.cpp            | 48 ++++++++++++++++++++++++-
+ 4 files changed, 126 insertions(+), 7 deletions(-)
+
+diff --git a/src/ipa/libipa/af.cpp b/src/ipa/libipa/af.cpp
+index 4b96b5c..59adb36 100644
+--- a/src/ipa/libipa/af.cpp
++++ b/src/ipa/libipa/af.cpp
+@@ -66,9 +66,14 @@ namespace af {
+  * - **skip-frames:** The number of frames to skip before a scan, and for which
+  *   the variance must keep changing in the AfModeContinuous mode before a new
+  *   scan starts. Defaults to 10.
++ * - **scan-skip-frames:** Settling frames before starting a scan or checking
++ *   the last focus. Defaults to skip-frames.
+  * - **scan-drop:** The drop of the variance below its maximum, as a ratio of
+  *   the maximum, that ends a scan as past the peak. Defaults to 0.1; noisier
+  *   statistics need more.
++ * - **refocus-threshold:** On a repeated single-shot trigger with the same
++ *   metering, confirm the previous focus if two fresh samples stay within
++ *   this fraction of the locked contrast. Zero disables this check.
+  * - **map:** A piecewise linear function mapping the LensPosition control, in
+  *   dioptres, to lens units, as a list of dioptre and lens unit pairs.
+  *   Defaults to a linear map of 0 to 10 dioptres over the lens range.
+@@ -100,7 +105,8 @@ AfAlgorithm::AfAlgorithm()
+ 	  coarseCompleted_(false), minFocus_(0), maxFocus_(kMaxFocusSteps),
+ 	  defaultFocus_(0), tunedMap_(false), coarseStep_(kCoarseSearchStep),
+ 	  fineStep_(kFineSearchStep), maxChange_(kMaxChange),
+-	  skipFrames_(kIgnoreFrame), scanDrop_(kScanDrop)
++	  skipFrames_(kIgnoreFrame), scanSkipFrames_(kIgnoreFrame),
++	  scanDrop_(kScanDrop)
+ {
+ }
+ 
+@@ -121,6 +127,11 @@ AfAlgorithm::AfAlgorithm()
+  * \return The AfState
+  */
+ 
++/**
++ * \fn AfAlgorithm::canRecheckFocus()
++ * \brief Whether the most recent lock can be checked without rescanning
++ */
++
+ /**
+  * \fn AfAlgorithm::pauseState()
+  * \brief Retrieve the pause state, for the AfPauseState metadata
+@@ -143,7 +154,9 @@ int AfAlgorithm::init(const ValueNode &tuningData, const ControlInfoMap &lensCon
+ 	fineStep_ = tuningData["fine-step"].get<uint32_t>(kFineSearchStep);
+ 	maxChange_ = tuningData["max-change"].get<double>(kMaxChange);
+ 	skipFrames_ = tuningData["skip-frames"].get<uint32_t>(kIgnoreFrame);
++	scanSkipFrames_ = tuningData["scan-skip-frames"].get<uint32_t>(skipFrames_);
+ 	scanDrop_ = tuningData["scan-drop"].get<double>(kScanDrop);
++	refocusThreshold_ = tuningData["refocus-threshold"].get<double>(0.0);
+ 
+ 	if (!coarseStep_ || !fineStep_) {
+ 		LOG(Af, Error) << "Invalid scan steps";
+@@ -155,6 +168,11 @@ int AfAlgorithm::init(const ValueNode &tuningData, const ControlInfoMap &lensCon
+ 		return -EINVAL;
+ 	}
+ 
++	if (!(refocusThreshold_ >= 0.0 && refocusThreshold_ < 1.0)) {
++		LOG(Af, Error) << "Invalid refocus threshold " << refocusThreshold_;
++		return -EINVAL;
++	}
++
+ 	if (tuningData.contains("map")) {
+ 		std::optional<Pwl> map = tuningData["map"].get<Pwl>();
+ 		if (!map || map->size() < 2 || !map->inverse().second) {
+@@ -171,6 +189,7 @@ int AfAlgorithm::init(const ValueNode &tuningData, const ControlInfoMap &lensCon
+ 	LOG(Af, Debug)
+ 		<< "Coarse step " << coarseStep_ << ", fine step " << fineStep_
+ 		<< ", max change " << maxChange_ << ", skip frames " << skipFrames_
++		<< ", scan skip frames " << scanSkipFrames_
+ 		<< ", scan drop " << scanDrop_
+ 		<< ", lens map " << map_.toString();
+ 
+@@ -253,6 +272,7 @@ void AfAlgorithm::setMode(af::ActiveState &state, controls::AfModeEnum mode)
+ 	LOG(Af, Debug) << "Mode " << mode_ << " -> " << mode;
+ 
+ 	mode_ = mode;
++	recheckSamples_ = 0;
+ 	pauseState_ = controls::AfPauseStateRunning;
+ 
+ 	if (mode_ == controls::AfModeContinuous)
+@@ -275,9 +295,18 @@ void AfAlgorithm::setTrigger(af::ActiveState &state, controls::AfTriggerEnum tri
+ 
+ 	switch (trigger) {
+ 	case controls::AfTriggerStart:
+-		startScan(state);
++		if (recheckSamples_ && state.stable)
++			break;
++		if (canRecheckFocus() && state.stable && state.maxVariance > 0.0) {
++			recheckSamples_ = 2;
++			ignoreCounter_ = scanSkipFrames_;
++			afState_ = controls::AfStateScanning;
++		} else {
++			startScan(state);
++		}
+ 		break;
+ 	case controls::AfTriggerCancel:
++		recheckSamples_ = 0;
+ 		if (afState_ == controls::AfStateScanning)
+ 			afState_ = controls::AfStateIdle;
+ 		break;
+@@ -334,14 +363,16 @@ void AfAlgorithm::setLensPosition(af::ActiveState &state, float position)
+  * \param[in] state The autofocus state
+  *
+  * In the AfModeContinuous mode, start a new scan unless paused, as the
+- * focused position is unlikely to suit the new area. Call it when the
+- * AfMetering or AfWindows controls change.
++ * focused position is unlikely to suit the new area. In AfModeAuto, a
++ * different metering area invalidates the contrast used for refocusing.
+  */
+ void AfAlgorithm::meteringChanged(af::ActiveState &state)
+ {
+ 	if (mode_ == controls::AfModeContinuous &&
+ 	    pauseState_ == controls::AfPauseStateRunning)
+ 		startScan(state);
++	else if (mode_ == controls::AfModeAuto && refocusThreshold_ > 0.0)
++		state.stable = false;
+ }
+ 
+ /**
+@@ -350,6 +381,7 @@ void AfAlgorithm::meteringChanged(af::ActiveState &state)
+  */
+ void AfAlgorithm::startScan(af::ActiveState &state)
+ {
++	recheckSamples_ = 0;
+ 	state.maxVariance = 0;
+ 	state.focus = minFocus_;
+ 	state.stable = false;
+@@ -357,7 +389,7 @@ void AfAlgorithm::startScan(af::ActiveState &state)
+ 	bestFocus_ = minFocus_;
+ 	maxStep_ = maxFocus_;
+ 	coarseCompleted_ = false;
+-	ignoreCounter_ = skipFrames_;
++	ignoreCounter_ = scanSkipFrames_;
+ 	afState_ = controls::AfStateScanning;
+ }
+ 
+@@ -367,6 +399,22 @@ void AfAlgorithm::startScan(af::ActiveState &state)
+  */
+ void AfAlgorithm::scan(af::ActiveState &state)
+ {
++	if (recheckSamples_) {
++		if (afNeedIgnoreFrame())
++			return;
++
++		const double difference = std::abs(currentVariance_ - state.maxVariance);
++		if (!state.stable || !(difference <= state.maxVariance * refocusThreshold_)) {
++			startScan(state);
++			return;
++		}
++		if (--recheckSamples_ == 0) {
++			LOG(Af, Debug) << "Confirmed existing focus at " << state.focus;
++			afState_ = controls::AfStateFocused;
++		}
++		return;
++	}
++
+ 	if (!coarseCompleted_) {
+ 		afCoarseScan(state);
+ 		return;
+diff --git a/src/ipa/libipa/af.h b/src/ipa/libipa/af.h
+index 25554ef..3dc0a8e 100644
+--- a/src/ipa/libipa/af.h
++++ b/src/ipa/libipa/af.h
+@@ -60,6 +60,11 @@ public:
+ 
+ 	controls::AfModeEnum mode() const { return mode_; }
+ 	controls::AfStateEnum afState() const { return afState_; }
++	bool canRecheckFocus() const
++	{
++		return refocusThreshold_ > 0.0 &&
++		       (afState_ == controls::AfStateFocused || recheckSamples_ > 0);
++	}
+ 	controls::AfPauseStateEnum pauseState() const { return pauseState_; }
+ 	float lensPosition(const af::ActiveState &state) const;
+ 	ControlInfo lensPositionInfo() const;
+@@ -107,7 +112,10 @@ private:
+ 	uint32_t fineStep_;
+ 	double maxChange_;
+ 	uint32_t skipFrames_;
++	uint32_t scanSkipFrames_;
+ 	double scanDrop_;
++	double refocusThreshold_ = 0.0;
++	unsigned int recheckSamples_ = 0;
+ };
+ 
+ } /* namespace ipa */
+diff --git a/src/ipa/softisp/algorithms/af.cpp b/src/ipa/softisp/algorithms/af.cpp
+index fcbce3c..a109cc7 100644
+--- a/src/ipa/softisp/algorithms/af.cpp
++++ b/src/ipa/softisp/algorithms/af.cpp
+@@ -7,6 +7,8 @@
+ 
+ #include "af.h"
+ 
++#include <algorithm>
++#include <cstdlib>
+ #include <linux/v4l2-controls.h>
+ 
+ #include <libcamera/base/log.h>
+@@ -112,7 +114,22 @@ void Af::queueRequest(IPAContext &context,
+ 	}
+ 
+ 	const auto &windows = controls.get(controls::AfWindows);
+-	if (windows) {
++	auto sameWindow = [](const Rectangle &next, const Rectangle &current) {
++		if (next == current)
++			return true;
++
++		/*
++		 * Keep the measured window for a repeat tap within a tenth of
++		 * its width and height. Comparing to the measured window keeps
++		 * a series of small moves from shifting it without a rescan.
++		 */
++		return next.size() == current.size() &&
++		       std::abs(int64_t(next.x) - current.x) <= current.width / 10 &&
++		       std::abs(int64_t(next.y) - current.y) <= current.height / 10;
++	};
++	const bool recheck = afAlgo_.mode() == controls::AfModeAuto && afAlgo_.canRecheckFocus();
++	if (windows && (!recheck || !std::equal(windows->begin(), windows->end(),
++					       windows_.begin(), windows_.end(), sameWindow))) {
+ 		windows_.assign(windows->begin(), windows->end());
+ 		meteringChanged |= metering_ == controls::AfMeteringWindows;
+ 	}
+diff --git a/test/ipa/libipa/af.cpp b/test/ipa/libipa/af.cpp
+index 8b7c44e..894fb91 100644
+--- a/test/ipa/libipa/af.cpp
++++ b/test/ipa/libipa/af.cpp
+@@ -113,9 +113,55 @@ protected:
+ 		return TestPass;
+ 	}
+ 
++	int runRefocus()
++	{
++		AfAlgorithm af;
++		af::ActiveState state{};
++		auto tuning = parse("coarse-step: 48\n"
++				    "fine-step: 12\n"
++				    "skip-frames: 5\n"
++				    "scan-skip-frames: 2\n"
++				    "refocus-threshold: 0.08\n"
++				    "map: [ 0.0, 0, 16.0, 512 ]\n");
++		ASSERT_TRUE(tuning);
++		ASSERT_TRUE(af.init(*tuning, ControlInfoMap{}) == 0);
++		af.configure(state, ControlInfoMap{});
++		af.setMode(state, controls::AfModeAuto);
++
++		peak_ = 384;
++		af.setTrigger(state, controls::AfTriggerStart);
++		run(af, state, 100);
++		ASSERT_TRUE(af.afState() == controls::AfStateFocused);
++		ASSERT_TRUE(state.focus == 384);
++
++		af.setTrigger(state, controls::AfTriggerStart);
++		ASSERT_TRUE(af.afState() == controls::AfStateScanning);
++		ASSERT_TRUE(state.focus == 384);
++		ASSERT_TRUE(run(af, state, 100) < 5);
++		ASSERT_TRUE(af.afState() == controls::AfStateFocused);
++		ASSERT_TRUE(state.focus == 384);
++
++		/* The same window can show a new subject. */
++		peak_ = 48;
++		af.setTrigger(state, controls::AfTriggerStart);
++		ASSERT_TRUE(run(af, state, 100) > 5);
++		ASSERT_TRUE(af.afState() == controls::AfStateFocused);
++		ASSERT_TRUE(state.focus == 48);
++
++		/* A new window is scanned even if the contrast happens to match. */
++		af.meteringChanged(state);
++		af.setTrigger(state, controls::AfTriggerStart);
++		ASSERT_TRUE(state.focus == 0);
++		run(af, state, 100);
++		ASSERT_TRUE(af.afState() == controls::AfStateFocused);
++		ASSERT_TRUE(state.focus == 48);
++
++		return TestPass;
++	}
++
+ 	int run() override
+ 	{
+-		if (runTuned() != TestPass)
++		if (runTuned() != TestPass || runRefocus() != TestPass)
+ 			return TestFail;
+ 
+ 		AfAlgorithm af;
+-- 
+2.43.0
+

@@ -69,7 +69,11 @@ algorithms:
       # Use the DAC range exercised on the device. The position scale is
       # provisional until near and far targets have been measured.
       map: [ 0.0, 0, 16.0, 512 ]
-      coarse-step: 32
-      fine-step: 8
+      coarse-step: 48
+      fine-step: 12
+      # Flyme's GT9764 module uses 7 ms damping in both directions.
+      # Allow two valid SoftISP statistics samples for settling.
       skip-frames: 5
+      scan-skip-frames: 2
+      refocus-threshold: 0.08
 ...
