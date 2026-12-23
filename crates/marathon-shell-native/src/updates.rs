@@ -187,9 +187,13 @@ impl Conditions {
             .is_none_or(|(_, state)| matches!(state, 1 | 4 | 5))
     }
 
+    fn metered(&self) -> bool {
+        matches!(self.metered, 1 | 3)
+    }
+
     /// "metered", "battery" or "" when a download may start.
     fn block_reason(&self) -> &'static str {
-        if matches!(self.metered, 1 | 3) {
+        if self.metered() {
             "metered"
         } else if !self.on_charge() && self.battery.is_some_and(|(percent, _)| percent < 30.0) {
             "battery"
@@ -291,6 +295,8 @@ struct Machine {
     /// An automatic check found the phone offline; it runs once online.
     missed_check: bool,
     cancelled: String,
+    /// Installed and waiting for a restart, while a newer one is looked for.
+    pending: String,
     effects: Vec<Effect>,
 }
 
@@ -371,6 +377,7 @@ impl Machine {
                 self.announce(Notice::RolledBack, installed);
             } else {
                 installed.clone_into(&mut self.available);
+                installed.clone_into(&mut self.pending);
                 self.state = State::ReadyToReboot;
                 self.announce(Notice::Restart, installed);
                 return false;
@@ -430,6 +437,7 @@ impl Machine {
                 | State::Idle
                 | State::UpToDate
                 | State::Available
+                | State::ReadyToReboot
                 | State::RolledBack
                 | State::NotInstalled
                 | State::Error
@@ -461,6 +469,14 @@ impl Machine {
         self.mark_checked();
         if self.current_notes.is_empty() {
             self.effects.push(Effect::Info(self.os_version.clone()));
+        }
+        // Only a newer update that downloads by itself replaces one that
+        // waits for a restart.
+        if !self.pending.is_empty()
+            && (version.is_empty() || version == self.pending || !self.wanted(version))
+        {
+            self.state = State::ReadyToReboot;
+            return;
         }
         if version.is_empty() {
             self.available.clear();
@@ -517,7 +533,23 @@ impl Machine {
         self.effects.push(Effect::Cancel);
         self.cancelled.clone_from(&self.available);
         self.progress = 0;
+        if !self.pending.is_empty() {
+            self.probe_again();
+            return;
+        }
         self.state = State::Available;
+    }
+
+    /// Wi-Fi gave way to mobile data, or came back.
+    fn metered_changed(&mut self) {
+        if self.state != State::Downloading {
+            self.auto_install();
+        } else if !self.installing && self.conditions.metered() {
+            self.effects.push(Effect::Cancel);
+            self.blocked = self.conditions.block_reason();
+            self.progress = 0;
+            self.state = State::Available;
+        }
     }
 
     fn progressed(&mut self, percent: i32) {
@@ -542,6 +574,7 @@ impl Machine {
         self.saved.installed_boot_id.clone_from(&self.boot_id);
         self.dirty = true;
         version.clone_into(&mut self.available);
+        version.clone_into(&mut self.pending);
         self.progress = 100;
         self.state = State::ReadyToReboot;
         self.announce(Notice::Restart, version);
@@ -558,8 +591,23 @@ impl Machine {
         if self.state == State::Checking {
             self.mark_checked();
         }
+        if !self.pending.is_empty() {
+            self.probe_again();
+            return;
+        }
         self.error = error;
         self.state = State::Error;
+    }
+
+    /// The newer update did not make it: ask the disk whether the one that
+    /// waited for a restart is still there.
+    fn probe_again(&mut self) {
+        self.pending.clear();
+        self.available.clear();
+        self.notes.clear();
+        self.target_known = false;
+        self.state = State::Probing;
+        self.effects.push(Effect::Probe);
     }
 
     fn reboot(&mut self) {
@@ -574,6 +622,11 @@ impl Machine {
             self.dirty = true;
             self.auto_install();
         }
+    }
+
+    /// Whether `version` may download without being asked for.
+    fn wanted(&self, version: &str) -> bool {
+        !self.saved.manual && version != self.cancelled && self.conditions.block_reason().is_empty()
     }
 
     fn auto_install(&mut self) -> bool {
@@ -627,6 +680,7 @@ enum Msg {
     Installed(Result<String, String>),
     AutoCheck,
     Online,
+    Metered,
     Window,
     Action(u32, String),
 }
@@ -793,6 +847,7 @@ impl Actor {
                     m.auto_check();
                 }
             }
+            Msg::Metered => m.metered_changed(),
             Msg::Install => m.install(),
             Msg::Cancel => m.cancel(),
             Msg::Reboot => m.reboot(),
@@ -955,6 +1010,11 @@ async fn watch_online(tx: Sender<Msg>) {
     let Ok(nm) = NmProxy::new(&bus).await else {
         return;
     };
+    let changes = tx.clone();
+    let mut metered = nm.receive_metered_changed().await;
+    io::spawn(async move {
+        while metered.next().await.is_some() && changes.send(Msg::Metered).await.is_ok() {}
+    });
     let mut states = nm.receive_state_changed().await;
     while let Some(change) = states.next().await {
         if change.get().await == Ok(NM_CONNECTED_GLOBAL) && tx.send(Msg::Online).await.is_err() {
@@ -1000,6 +1060,7 @@ fn text(e: zbus::Error) -> String {
 )]
 trait Manager {
     fn list_targets(&self) -> zbus::Result<Vec<(String, String, OwnedObjectPath)>>;
+    fn list_jobs(&self) -> zbus::Result<Vec<(u64, String, u32, OwnedObjectPath)>>;
     #[zbus(signal)]
     fn job_removed(&self, id: u64, path: OwnedObjectPath, status: i32) -> zbus::Result<()>;
 }
@@ -1089,6 +1150,10 @@ async fn install(
     target: &OwnedObjectPath,
     cancel: Arc<AtomicBool>,
 ) -> Result<String, String> {
+    // Its download would be cleared by the vacuum below.
+    if sysupdate_busy().await {
+        return Err("Another update is already being installed".to_owned());
+    }
     let local = prefetch(tx, cancel).await?;
     // sysupdate skips a version it holds part of, and won't finish it (#541).
     vacuum().await;
@@ -1098,7 +1163,7 @@ async fn install(
         job(tx, target, true, 0).await
     }
     .await;
-    if installed.is_err() {
+    if installed.is_err() && !sysupdate_busy().await {
         vacuum().await;
     }
     if let Some(dir) = local {
@@ -1110,6 +1175,17 @@ async fn install(
         }
     }
     installed
+}
+
+/// Whether sysupdated is running a job, ours or another client's.
+async fn sysupdate_busy() -> bool {
+    let jobs = async {
+        ManagerProxy::new(&io::system_bus().await?)
+            .await?
+            .list_jobs()
+            .await
+    };
+    jobs.await.is_ok_and(|jobs| !jobs.is_empty())
 }
 
 async fn vacuum() {
@@ -1753,6 +1829,29 @@ mod tests {
     }
 
     #[test]
+    fn a_download_pauses_on_mobile_data_and_goes_on_over_wifi() {
+        let mut m = idle();
+        m.check_now();
+        m.checked(NEW);
+        assert_eq!(m.state, State::Downloading);
+        m.effects.clear();
+        m.conditions.metered = 3;
+        m.metered_changed();
+        assert_eq!((m.state, m.blocked), (State::Available, "metered"));
+        assert_eq!(m.effects, [Effect::Cancel]);
+        m.failed("Cancelled".into());
+        assert_eq!(m.state, State::Available);
+        m.conditions.metered = 4;
+        m.metered_changed();
+        assert_eq!(m.state, State::Downloading);
+        // What is on the disk installs on any network.
+        m.installing();
+        m.conditions.metered = 3;
+        m.metered_changed();
+        assert_eq!(m.state, State::Downloading);
+    }
+
+    #[test]
     fn an_automatic_check_waits_for_the_network() {
         let mut m = idle();
         m.conditions.offline = true;
@@ -1810,6 +1909,73 @@ mod tests {
             (NEW, "boot-b")
         );
         assert_eq!(notices(&m), [(Notice::Restart, NEW)]);
+    }
+
+    const NEWER: &str = "26101901";
+
+    fn waiting() -> Machine {
+        let mut m = idle();
+        m.check_now();
+        m.checked(NEW);
+        m.installed(NEW);
+        m.effects.clear();
+        m.check_now();
+        assert_eq!(
+            (m.state, &m.effects[..]),
+            (State::Checking, &[Effect::Check][..])
+        );
+        m.effects.clear();
+        m
+    }
+
+    #[test]
+    fn a_newer_update_replaces_one_waiting_for_a_restart() {
+        let mut m = waiting();
+        m.checked(NEWER);
+        assert_eq!((m.state, m.available.as_str()), (State::Downloading, NEWER));
+        m.installed(NEWER);
+        assert_eq!(
+            (m.state, m.available.as_str()),
+            (State::ReadyToReboot, NEWER)
+        );
+        assert_eq!(notices(&m), [(Notice::Restart, NEWER)]);
+    }
+
+    #[test]
+    fn an_update_waiting_for_a_restart_stays_ready_without_a_newer_one() {
+        for found in ["", NEW] {
+            let mut m = waiting();
+            m.checked(found);
+            assert_eq!((m.state, m.available.as_str()), (State::ReadyToReboot, NEW));
+        }
+        let mut m = waiting();
+        m.conditions.metered = 1;
+        m.checked(NEWER);
+        assert_eq!((m.state, m.available.as_str()), (State::ReadyToReboot, NEW));
+    }
+
+    #[test]
+    fn a_newer_update_that_fails_leaves_what_the_disk_holds() {
+        type Stop = fn(&mut Machine);
+        let stops: [Stop; 3] = [
+            |m| m.failed("offline".into()),
+            |m| {
+                m.checked(NEWER);
+                m.failed("offline".into());
+            },
+            |m| {
+                m.checked(NEWER);
+                m.cancel();
+                m.failed("cancelled".into());
+            },
+        ];
+        for stop in stops {
+            let mut m = waiting();
+            stop(&mut m);
+            assert_eq!(m.effects.last(), Some(&Effect::Probe));
+            m.probed(true, NEW);
+            assert_eq!((m.state, m.available.as_str()), (State::ReadyToReboot, NEW));
+        }
     }
 
     #[test]

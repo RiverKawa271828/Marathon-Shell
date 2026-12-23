@@ -1,16 +1,19 @@
 #ifndef NATIVESURFACEITEM_H
 #define NATIVESURFACEITEM_H
 
+#include <cstdint>
 #include <QWaylandQuickShellSurfaceItem>
 #include <QMetaObject>
 #include <QPointer>
 #include <QTimer>
+#include <QtQml/qqmlregistration.h>
 
 class QWaylandXdgPopup;
 class QWaylandXdgSurface;
 
 class NativeSurfaceItem : public QWaylandQuickShellSurfaceItem {
     Q_OBJECT
+    QML_ELEMENT
     Q_PROPERTY(QStringList applicationTerms READ applicationTerms WRITE setApplicationTerms NOTIFY
                    applicationTermsChanged)
 
@@ -31,7 +34,7 @@ class NativeSurfaceItem : public QWaylandQuickShellSurfaceItem {
   private:
     // A pointer-fallback touch: a tap clicks, a hold presses, and a drag
     // goes to the app as touch, which these apps do scroll from.
-    enum class TouchPointer {
+    enum class TouchPointer : std::uint8_t {
         Pending,
         Dragging,
         Held

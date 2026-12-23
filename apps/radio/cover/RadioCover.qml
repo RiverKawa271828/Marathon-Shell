@@ -1,6 +1,5 @@
 import QtQuick
 import Sailfish.Silica 1.0
-import Marathon.Silica 1.0
 import "../components"
 
 // The station on and what it is playing, above the cover's actions: play
@@ -12,6 +11,13 @@ CoverBackground {
     readonly property var _station: radio.station
     // The cover's actions take its foot.
     readonly property real _top: height - Theme.itemSizeSmall
+
+    CoverPlaceholder {
+        objectName: "coverPlaceholder"
+        visible: cover._station === null
+        text: qsTr("Nothing playing")
+        icon.source: "image://theme/icon-l-music"
+    }
 
     StationArt {
         id: art
@@ -25,6 +31,8 @@ CoverBackground {
     }
 
     Column {
+        objectName: "coverStation"
+        visible: cover._station !== null
         anchors {
             left: art.visible ? art.right : parent.left
             leftMargin: Theme.paddingLarge
@@ -38,7 +46,7 @@ CoverBackground {
 
         Label {
             width: parent.width
-            text: cover._station ? cover._station.name : qsTr("Radio")
+            text: cover._station ? cover._station.name : ""
             color: Theme.highlightColor
             wrapMode: Text.Wrap
             maximumLineCount: 2

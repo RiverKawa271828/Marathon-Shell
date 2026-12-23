@@ -2593,7 +2593,7 @@ Item {
         }
         onPositionChanged: mouse => {
             var dragDistance = mouse.y - startY;
-            if (dragDistance > Qt.styleHints.startDragDistance && !isDraggingDown) {
+            if (dragDistance > Application.styleHints.startDragDistance && !isDraggingDown) {
                 isDraggingDown = true;
                 UIStore.quickSettingsDragging = true;
                 Logger.gesture("StatusBar", "dragStart", {
