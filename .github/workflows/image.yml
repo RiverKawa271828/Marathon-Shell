@@ -305,7 +305,7 @@ jobs:
               out="$RUNNER_TEMP/mb/meizu20"
               root_ext=.root.ext4
               shared_aports="libcamera marathon-shell pacific shipwright-reef keel-silica
-                deckard marathon-base-config postmarketos-ui-marathon"
+                deckard marathon-base-config postmarketos-ui-marathon libfprint"
               aports="linux-meizu-meizu20 device-meizu-meizu20-marathon device-meizu-meizu20
                 firmware-meizu-meizu20 modemmanager-meizu20 iio-sensor-proxy-meizu20
                 hexagonrpcd-meizu20 tqftpserv-meizu20 meizu20-tools 81voltd marathon-phone marathon-android" ;;

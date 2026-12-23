@@ -102,7 +102,7 @@ GROUPS = {
 JOLLA, Q25, MP01 = RELEASE = ("jolla-jp2601", "zinwa-q25", "minimal-mp01")
 MEIZU = "meizu-meizu20"
 WHERE = {JOLLA: "jolla/jp2601", Q25: "zinwa/q25", MP01: "minimal/mp01", MEIZU: "meizu/meizu20"}
-ONLY = {"linux-mt6858": (JOLLA,), "libfprint": (JOLLA,), "tensorflow-lite": (JOLLA,), "jolla": (JOLLA,),
+ONLY = {"linux-mt6858": (JOLLA,), "libfprint": (JOLLA, MEIZU), "tensorflow-lite": (JOLLA,), "jolla": (JOLLA,),
         "marathon-tohd": (JOLLA,),
         "modemmanager": RELEASE, "marathon-gnssd": (JOLLA, Q25), "marathon-carrier": RELEASE,
         "linux-zinwa-q25": (Q25,), "mesa": (Q25, MP01), "mt6789": (Q25, MP01), "q25": (Q25,),
