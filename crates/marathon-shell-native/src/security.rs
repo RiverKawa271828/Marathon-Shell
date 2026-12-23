@@ -188,6 +188,18 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "getCurrentUsername"]
         fn get_current_username(self: &Security) -> QString;
+        #[qinvokable]
+        #[cxx_name = "fingerprintSensorX"]
+        fn fingerprint_sensor_x(self: &Security) -> i32;
+        #[qinvokable]
+        #[cxx_name = "fingerprintSensorY"]
+        fn fingerprint_sensor_y(self: &Security) -> i32;
+        #[qinvokable]
+        #[cxx_name = "fingerprintSensorSize"]
+        fn fingerprint_sensor_size(self: &Security) -> i32;
+        #[qinvokable]
+        #[cxx_name = "fingerprintSensorAutoListen"]
+        fn fingerprint_sensor_auto_listen(self: &Security) -> bool;
     }
 
     impl cxx_qt::Threading for Security {}
@@ -259,6 +271,14 @@ pub struct SecurityRust {
     has_trackpad_combo: bool,
     recording_combo: bool,
     recorded_combo: QString,
+    /// Under-display sensor placement from the device's
+    /// /etc/marathon/fingerprint-sensor.conf; size 0 = not configured
+    /// (every stock device), the lock screen keeps the generic glyph.
+    sensor_x: i32,
+    sensor_y: i32,
+    sensor_size: i32,
+    /// Ultrasonic lock screen: listen without a key press.
+    sensor_auto_listen: bool,
 }
 
 /// What an attempt checked, for the messages and the audit log.
@@ -283,6 +303,11 @@ impl cxx_qt::Initialize for Security {
             rust.data_encryption = QString::from(encryption);
             rust.user.clone_from(&user);
             rust.remote_connection = "unavailable";
+            let (x, y, size, auto_listen) = sensor_config();
+            rust.sensor_x = x;
+            rust.sensor_y = y;
+            rust.sensor_size = size;
+            rust.sensor_auto_listen = auto_listen;
         }
         let push = |obj: Pin<&mut Self>| ipc::signal("Security", "StateChanged", (state(&obj),));
         self.as_mut().on_auth_mode_changed(push).release();
@@ -365,6 +390,22 @@ impl Security {
         self.locked_until
             .and_then(|until| until.checked_duration_since(Instant::now()))
             .map_or(0, |left| i32::try_from(left.as_secs()).unwrap_or(i32::MAX))
+    }
+
+    fn fingerprint_sensor_x(&self) -> i32 {
+        self.sensor_x
+    }
+
+    fn fingerprint_sensor_y(&self) -> i32 {
+        self.sensor_y
+    }
+
+    fn fingerprint_sensor_size(&self) -> i32 {
+        self.sensor_size
+    }
+
+    fn fingerprint_sensor_auto_listen(&self) -> bool {
+        self.sensor_auto_listen
     }
 
     fn get_current_username(&self) -> QString {
@@ -1536,6 +1577,33 @@ fn unhex(text: &str) -> Option<Vec<u8>> {
 }
 
 /// The user the shell runs as, from its real uid and /etc/passwd.
+/// The device's under-display sensor placement, from
+/// /etc/marathon/fingerprint-sensor.conf (device-meizu-meizu20-marathon
+/// ships it; no stock device does, which keeps the generic lock screen
+/// glyph and the key-gated listening). Unknown keys are ignored so the
+/// file can carry notes.
+fn sensor_config() -> (i32, i32, i32, bool) {
+    let mut out = (0, 0, 0, false);
+    let Ok(text) = fs::read_to_string("/etc/marathon/fingerprint-sensor.conf") else {
+        return out;
+    };
+    for line in text.lines() {
+        let line = line.split('#').next().unwrap_or("").trim();
+        let Some((key, value)) = line.split_once('=') else {
+            continue;
+        };
+        let value = value.trim();
+        match key.trim() {
+            "sensor-x" => out.0 = value.parse().unwrap_or(0),
+            "sensor-y" => out.1 = value.parse().unwrap_or(0),
+            "sensor-size" => out.2 = value.parse().unwrap_or(0),
+            "auto-listen" => out.3 = value == "true",
+            _ => {}
+        }
+    }
+    out
+}
+
 fn current_user() -> String {
     let uid = fs::read_to_string("/proc/self/status")
         .ok()

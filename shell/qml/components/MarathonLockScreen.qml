@@ -27,6 +27,10 @@ Item {
     property bool fingerprintMissed: false
     // fprintd says a finger is on the sensor; false where the driver can't tell.
     readonly property bool fingerprintTouching: fingerprintReady && Security.fingerprintTouching
+    // The device's under-display sensor rect (its shipped
+    // fingerprint-sensor.conf). Size 0 = stock device: the ring stays in
+    // the bottom-center hint stack.
+    readonly property bool sensorPinned: Security.fingerprintSensorSize() > 0
     // Reading from a touch until the sensor answers. The driver drops the
     // finger for a moment while it scores a frame and retakes, so a lift
     // only ends it after readingHold.
@@ -860,7 +864,8 @@ Item {
                 id: unlockPrint
 
                 objectName: "unlockPrint"
-                visible: lockScreen.fingerprintReady
+                // The pinned twin below takes over on sensor-pinned devices.
+                visible: !lockScreen.sensorPinned && lockScreen.fingerprintReady
                 width: Silica.Theme.iconSizeMedium
                 coverage: lockScreen.fingerprintMatched ? 1 : lockScreen.fingerprintReading && !lockScreen.fingerprintMissed ? 0.6 : 0
                 fillDuration: lockScreen.fingerprintReading && !lockScreen.fingerprintMatched ? 900 : 260
@@ -906,6 +911,29 @@ Item {
                 }
             }
         }
+    }
+
+    // The same ring, pinned to the physical under-display sensor on
+    // devices that ship a fingerprint-sensor.conf (Meizu 20): the finger
+    // goes to the panel position, so the indicator does too. State
+    // bindings are the hint stack's; the stock ring is hidden meanwhile.
+    Silica.FingerprintCoverage {
+        objectName: "unlockPrintPinned"
+
+        visible: lockScreen.sensorPinned && lockScreen.fingerprintReady
+        x: Security.fingerprintSensorX() - width / 2
+        y: Security.fingerprintSensorY() - height / 2
+        width: Security.fingerprintSensorSize()
+        height: width
+        coverage: lockScreen.fingerprintMatched ? 1 : lockScreen.fingerprintReading && !lockScreen.fingerprintMissed ? 0.6 : 0
+        fillDuration: lockScreen.fingerprintReading && !lockScreen.fingerprintMatched ? 900 : 260
+        touching: lockScreen.fingerprintReading && !lockScreen.fingerprintMatched
+        error: lockScreen.fingerprintMissed
+        restColor: hintTone.glyph
+        animated: !MMotion.reduceMotion
+        z: 11
+        Accessible.role: Accessible.StaticText
+        Accessible.name: qsTr("Touch the sensor or swipe up")
     }
 
     Connections {

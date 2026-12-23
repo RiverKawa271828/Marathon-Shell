@@ -3683,6 +3683,10 @@ Item {
         onListen: Security.authenticateBiometric(0)
         onBlankRequested: lockScreen.cancelUnlock()
         onStop: Security.cancelAuthentication()
+        // Ultrasonic sensor (device-shipped fingerprint-sensor.conf): no
+        // power-key association - listen as soon as the lock screen can,
+        // not on a key press. Stock devices keep the key-gated flow.
+        onListeningChanged: if (listening && Security.fingerprintSensorAutoListen()) listen()
     }
 
     Timer {

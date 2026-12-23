@@ -32,7 +32,7 @@
 # modprobe config to allow both the PAS remoteprocs and IPA to probe.
 pkgname=device-meizu-meizu20-marathon
 pkgver=1.0.0
-pkgrel=20
+pkgrel=21
 pkgdesc="Meizu 20 Marathon session, UI profile and hardware services"
 url="https://github.com/RiverKawa271828/Marathon-Shell"
 arch="aarch64"
@@ -98,7 +98,7 @@ source="device-profile.conf meizu20-shell-session meizu20-eglfs-kms.json
  meizu-gnss-xtra.c meizu-gnss-qrtr-wait.service meizu-gnss-xtra.service meizu-gnss-xtra.timer
  qbootctl-meizu.service devshell.service
  meizu20-retire-mmrescue.conf meizu-power-config.sh meizu-power-config.service meizu-background-a510.conf
- fprintd-vdev.conf
+ fprintd-vdev.conf fingerprint-sensor.conf
  "
 
 build() {
@@ -280,6 +280,10 @@ package() {
 	# until then.
 	install -Dm644 "$srcdir/fprintd-vdev.conf" \
 		"$pkgdir/usr/lib/systemd/system/fprintd.service.d/50-meizu20-vdev.conf"
+	# Sensor placement for the lock screen ring + keyless listening
+	# (Security's fingerprintSensor* properties read this once).
+	install -Dm644 "$srcdir/fingerprint-sensor.conf" \
+		"$pkgdir/etc/marathon/fingerprint-sensor.conf"
 
 	# AudioReach voice call graphs (built from the Flyme ACDB by
 	# temp/meizu20-voice-audio/build-firmware.sh; the speaker graph is
@@ -394,4 +398,5 @@ c33bd7cb8e0054144701c76db456c64c92f3631dabfd481a9ad47319a8edd868302514b2c692d205
 9a551e604fe1641242cfb5b460eb14dcc5858d195a62030823f4fe05b6187c215323b901315e433b3da1a4693029e43709ca4a43d78848befeb6d10f077406e0  meizu-power-config.service
 f56bae21485fb2a174d5fad5373a069ea2965b1982de34bfe9ad9a253b32b56b127c28270529509aed2fbd0ae8a8f283e615118390f8752086fc08d48fe4e673  meizu-background-a510.conf
 f3cdee3d00ff3202ffedfbcacf53c7181ecfbf730d3e46d5a865816eff7d8da69db2d78225e9359f05100982f00a8c67e20522b5d9f7db0d66d8bed21b2baa96  fprintd-vdev.conf
+e8811bb021976fae8c77bc20aff5dbc06bffad7a2faa883ef1dba6de666e1d62afe7b17226ba4a286562fed2f64fd47a21644e0b53a657b819eb9185e2f21368  fingerprint-sensor.conf
 "
