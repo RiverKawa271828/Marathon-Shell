@@ -1,0 +1,271 @@
+Subject: [PATCH] softisp: Support sensor output tone curves on CPU and EGL
+
+A fixed power curve can lift near-black levels and suppress midtone
+separation compared with the module's calibrated output curve.
+Parse an optional normalized tone curve and share the same lookup
+table between the CPU and EGL paths. Leave the existing gamma path
+in place for cameras without the option.
+
+diff --git a/include/libcamera/internal/software_isp/debayer_params.h b/include/libcamera/internal/software_isp/debayer_params.h
+index 300c3f2..7728373 100644
+--- a/include/libcamera/internal/software_isp/debayer_params.h
++++ b/include/libcamera/internal/software_isp/debayer_params.h
+@@ -11,6 +11,7 @@
+ #pragma once
+ 
+ #include <array>
++#include <optional>
+ #include <stdint.h>
+ 
+ #include "libcamera/internal/matrix.h"
+@@ -25,6 +26,8 @@ struct DebayerParams {
+ 	RGB<double> blackLevel = RGB<double>({ 0.0, 0.0, 0.0 });
+ 	float gamma = 1.0;
+ 	float contrastExp = 1.0;
++	using ToneCurve = std::array<uint8_t, 256>;
++	std::optional<ToneCurve> toneCurve;
+ 	RGB<double> gains = RGB<double>({ 1.0, 1.0, 1.0 });
+ 
+ 	/**
+diff --git a/src/ipa/softisp/algorithms/adjust.cpp b/src/ipa/softisp/algorithms/adjust.cpp
+index c250345..3113854 100644
+--- a/src/ipa/softisp/algorithms/adjust.cpp
++++ b/src/ipa/softisp/algorithms/adjust.cpp
+@@ -15,6 +15,8 @@
+ 
+ #include "libcamera/internal/matrix.h"
+ 
++#include <libipa/pwl.h>
++
+ namespace libcamera {
+ 
+ namespace ipa::softisp::algorithms {
+@@ -34,6 +36,29 @@ int Adjust::init(IPAContext &context, const ValueNode &tuningData)
+ 	defaultContrast_ = std::clamp(tuningData["contrast"].get<float>(1.0f), 0.0f, 2.0f);
+ 	defaultSaturation_ = std::clamp(tuningData["saturation"].get<float>(1.0f), 0.0f, 2.0f);
+ 
++	/* Optional, full-range output curve from linear RGB to display RGB. */
++	if (const auto &node = tuningData["toneCurve"]; node) {
++		const auto curve = node.get<Pwl>();
++		if (!curve || curve->size() < 2 || !curve->domain().contains(0.0) ||
++		    !curve->domain().contains(1.0)) {
++			LOG(IPASoftIspAdjust, Error) << "Invalid tone curve domain";
++			return -EINVAL;
++		}
++		DebayerParams::ToneCurve table;
++		double previous = 0.0;
++		for (size_t i = 0; i < table.size(); ++i) {
++			const double value = curve->eval(static_cast<double>(i) /
++							 (table.size() - 1));
++			if (!(value >= previous && value <= 1.0)) {
++				LOG(IPASoftIspAdjust, Error) << "Non-monotone or out-of-range tone curve";
++				return -EINVAL;
++			}
++			table[i] = std::lround(value * 255.0);
++			previous = value;
++		}
++		toneCurve_ = table;
++	}
++
+ 	context.ctrlMap[&controls::Gamma] =
+ 		ControlInfo(0.1f, 10.0f, kDefaultGamma);
+ 	context.ctrlMap[&controls::Contrast] =
+@@ -116,7 +141,8 @@ void Adjust::prepare(IPAContext &context,
+ 		frameContext.saturation = saturation;
+ 	}
+ 
+-	params->gamma = 1.0 / context.activeState.knobs.gamma;
++	params->toneCurve = toneCurve_;
++	params->gamma = (toneCurve_ ? kDefaultGamma : 1.0f) / context.activeState.knobs.gamma;
+ 	const float contrast = context.activeState.knobs.contrast.value_or(defaultContrast_);
+ 	params->contrastExp = tan(std::clamp(contrast * M_PI_4, 0.0, M_PI_2 - 0.00001));
+ }
+diff --git a/src/ipa/softisp/algorithms/adjust.h b/src/ipa/softisp/algorithms/adjust.h
+index 2180ea4..f85ed3e 100644
+--- a/src/ipa/softisp/algorithms/adjust.h
++++ b/src/ipa/softisp/algorithms/adjust.h
+@@ -44,6 +44,7 @@ public:
+ private:
+ 	void applySaturation(Matrix<float, 3, 3> &ccm, float saturation);
+ 
++	std::optional<DebayerParams::ToneCurve> toneCurve_;
+ 	float defaultContrast_ = 1.0f;
+ 	float defaultSaturation_ = 1.0f;
+ };
+diff --git a/src/libcamera/shaders/bayer_1x_packed.frag b/src/libcamera/shaders/bayer_1x_packed.frag
+index e613340..390a2d5 100644
+--- a/src/libcamera/shaders/bayer_1x_packed.frag
++++ b/src/libcamera/shaders/bayer_1x_packed.frag
+@@ -75,6 +75,16 @@ uniform float contrastExp;
+ uniform sampler2D lsc_tex;
+ #endif
+ 
++#if defined(SOFTISP_TONE_CURVE)
++uniform sampler2D tone_curve;
++uniform bool apply_tone_curve;
++
++float tone(float value)
++{
++    return texture2D(tone_curve, vec2((255.0 * value + 0.5) / 256.0, 0.5)).r;
++}
++#endif
++
+ float apply_contrast(float value)
+ {
+ 	// Apply simple S-curve
+@@ -260,6 +270,10 @@ void main(void)
+ 	rgb.b = apply_contrast(rgb.b);
+ 
+ 	/* Apply gamma after colour correction */
++#if defined(SOFTISP_TONE_CURVE)
++	if (apply_tone_curve)
++		rgb = vec3(tone(rgb.r), tone(rgb.g), tone(rgb.b));
++#endif
+ 	rgb = pow(rgb, vec3(gamma));
+ 
+ #if defined (SWAP_BLUE)
+diff --git a/src/libcamera/shaders/bayer_unpacked.frag b/src/libcamera/shaders/bayer_unpacked.frag
+index d7a3819..65971c6 100644
+--- a/src/libcamera/shaders/bayer_unpacked.frag
++++ b/src/libcamera/shaders/bayer_unpacked.frag
+@@ -37,6 +37,16 @@ uniform float           stride_factor;
+ uniform sampler2D lsc_tex;
+ #endif
+ 
++#if defined(SOFTISP_TONE_CURVE)
++uniform sampler2D tone_curve;
++uniform bool apply_tone_curve;
++
++float tone(float value)
++{
++    return texture2D(tone_curve, vec2((255.0 * value + 0.5) / 256.0, 0.5)).r;
++}
++#endif
++
+ float apply_contrast(float value)
+ {
+     // Apply simple S-curve
+@@ -175,6 +185,10 @@ void main(void) {
+     rgb.b = apply_contrast(rgb.b);
+ 
+     /* Apply gamma after colour correction */
++#if defined(SOFTISP_TONE_CURVE)
++    if (apply_tone_curve)
++        rgb = vec3(tone(rgb.r), tone(rgb.g), tone(rgb.b));
++#endif
+     rgb = pow(rgb, vec3(gamma));
+ 
+ #if defined (SWAP_BLUE)
+diff --git a/src/libcamera/software_isp/debayer_cpu.cpp b/src/libcamera/software_isp/debayer_cpu.cpp
+index abe232c..5aa3ba4 100644
+--- a/src/libcamera/software_isp/debayer_cpu.cpp
++++ b/src/libcamera/software_isp/debayer_cpu.cpp
+@@ -12,6 +12,7 @@
+ #include "debayer_cpu.h"
+ 
+ #include <algorithm>
++#include <cmath>
+ #include <stdlib.h>
+ #include <sys/ioctl.h>
+ #include <utility>
+@@ -1002,6 +1003,13 @@ void DebayerCpu::updateGammaTable(const DebayerParams &params)
+ 			normalized = 0.5 * std::pow(normalized / 0.5, contrastExp);
+ 		else
+ 			normalized = 1.0 - 0.5 * std::pow((1.0 - normalized) / 0.5, contrastExp);
++		if (params.toneCurve) {
++			const auto &curve = *params.toneCurve;
++			const float index = normalized * (curve.size() - 1);
++			const size_t low = index;
++			const size_t high = std::min(low + 1, curve.size() - 1);
++			normalized = std::lerp(float(curve[low]), float(curve[high]), index - low) / UINT8_MAX;
++		}
+ 		value = UINT8_MAX * std::pow(normalized, gamma);
+ 	}
+ }
+@@ -1010,6 +1018,7 @@ void DebayerCpu::updateLookupTables(const DebayerParams &params)
+ {
+ 	const bool gammaUpdateNeeded =
+ 		params.gamma != params_.gamma ||
++		params.toneCurve != params_.toneCurve ||
+ 		params.blackLevel != params_.blackLevel ||
+ 		params.contrastExp != params_.contrastExp;
+ 	if (gammaUpdateNeeded)
+diff --git a/src/libcamera/software_isp/debayer_egl.cpp b/src/libcamera/software_isp/debayer_egl.cpp
+index 4e9a3fa..4019cd3 100644
+--- a/src/libcamera/software_isp/debayer_egl.cpp
++++ b/src/libcamera/software_isp/debayer_egl.cpp
+@@ -58,6 +58,7 @@ DebayerEGL::~DebayerEGL()
+ 
+ 	eglImageOutCache_.clear();
+ 	eglImageInCache_.clear();
++	eglImageToneCurve_.reset();
+ 	eglImageLscLookup_.reset();
+ 
+ 	for (const auto &[key, program] : programs_)
+@@ -132,6 +133,8 @@ int DebayerEGL::getShaderVariableLocations(void)
+ 	ccmUniformDataIn_ = glGetUniformLocation(programId_, "ccm");
+ 	blackLevelUniformDataIn_ = glGetUniformLocation(programId_, "blacklevel");
+ 	gammaUniformDataIn_ = glGetUniformLocation(programId_, "gamma");
++	textureUniformToneCurve_ = glGetUniformLocation(programId_, "tone_curve");
++	applyToneCurveUniform_ = glGetUniformLocation(programId_, "apply_tone_curve");
+ 	contrastExpUniformDataIn_ = glGetUniformLocation(programId_, "contrastExp");
+ 
+ 	textureUniformStep_ = glGetUniformLocation(programId_, "tex_step");
+@@ -170,6 +173,7 @@ int DebayerEGL::initBayerShaders(PixelFormat inputFormat, PixelFormat outputForm
+ 
+ 	/* Specify GL_OES_EGL_image_external */
+ 	egl_.pushEnv(shaderEnv, "#extension GL_OES_EGL_image_external: enable");
++	egl_.pushEnv(shaderEnv, "#define SOFTISP_TONE_CURVE");
+ 
+ 	if (lscEnabled_)
+ 		egl_.pushEnv(shaderEnv, "#define APPLY_LSC");
+@@ -561,6 +565,18 @@ void DebayerEGL::setShaderVariableValues(eGLImage &eglImageIn, const DebayerPara
+ 	 * Gamma
+ 	 */
+ 	glUniform1f(gammaUniformDataIn_, params.gamma);
++	glUniform1i(applyToneCurveUniform_, params.toneCurve.has_value());
++	if (params.toneCurve) {
++		if (!eglImageToneCurve_) {
++			const auto width = params.toneCurve->size();
++			eglImageToneCurve_.emplace(GL_LUMINANCE, width, 1, width, GL_TEXTURE3, 3);
++			egl_.createTexture2D(*eglImageToneCurve_, params.toneCurve->data(), GL_LINEAR);
++			glUniform1i(textureUniformToneCurve_, 3);
++		} else if (params.toneCurve != toneCurve_) {
++			egl_.updateTexture2D(*eglImageToneCurve_, params.toneCurve->data());
++		}
++		toneCurve_ = params.toneCurve;
++	}
+ 	LOG(Debayer, Debug) << " gammaUniformDataIn_ " << gammaUniformDataIn_ << " data " << params.gamma;
+ 
+ 	/*
+@@ -777,6 +793,8 @@ void DebayerEGL::stop()
+ 	eglImageOutCache_.clear();
+ 	eglImageInCache_.clear();
+ 
++	eglImageToneCurve_.reset();
++	toneCurve_.reset();
+ 	eglImageLscLookup_.reset();
+ 	lscLutVersion_.reset();
+ }
+diff --git a/src/libcamera/software_isp/debayer_egl.h b/src/libcamera/software_isp/debayer_egl.h
+index f8ed768..cb82262 100644
+--- a/src/libcamera/software_isp/debayer_egl.h
++++ b/src/libcamera/software_isp/debayer_egl.h
+@@ -93,6 +93,8 @@ private:
+ 	/* LSC lookup table */
+ 	bool lscEnabled_;
+ 	std::optional<eGLImage> eglImageLscLookup_;
++	std::optional<eGLImage> eglImageToneCurve_;
++	std::optional<DebayerParams::ToneCurve> toneCurve_;
+ 	std::optional<uint64_t> lscLutVersion_;
+ 
+ 	/* Shader parameters */
+@@ -122,6 +124,8 @@ private:
+ 
+ 	/* Gamma */
+ 	GLint gammaUniformDataIn_;
++	GLint textureUniformToneCurve_;
++	GLint applyToneCurveUniform_;
+ 
+ 	/* Contrast */
+ 	GLint contrastExpUniformDataIn_;
