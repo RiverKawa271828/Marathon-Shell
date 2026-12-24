@@ -1,7 +1,8 @@
 # Meizu 20 (m2381, SM8550 / kalama) mainline kernel.
 #
-# Source is the Meizu 20 kernel fork rebased onto Linux v7.3.11. Its
-# board DTS, panel and ath12k changes are in the pinned commit.
+# Source is the Meizu 20 kernel fork rebased onto Linux v7.3.11.
+# The release archive pins 2aa7f3a99817c2ecb6fd62146479257dded5ebe9.
+# Use a release asset because GitHub's generated archives can fail in CI.
 # Enable the GN5 lens for the Meizu 20 autofocus test image. The paired
 # Mu FdtBlob must include the same actuator node as the packaged DTB.
 #
@@ -27,7 +28,7 @@
 pkgname=linux-meizu-meizu20
 pkgver=7.3.11
 pkgrel=192
-_commit=2aa7f3a99817c2ecb6fd62146479257dded5ebe9
+_source_tag=v7.3.11-r192
 _flavor="meizu-meizu20"
 pkgdesc="Mainline kernel for Meizu 20 (SM8550)"
 arch="aarch64"
@@ -52,7 +53,7 @@ makedepends="
 	python3
 	zstd
 	"
-source="linux-meizu-meizu20-fork-v$pkgver.tar.gz::https://github.com/RiverKawa271828/linux-mobile-ports/archive/$_commit.tar.gz
+source="linux-meizu-meizu20-fork-$_source_tag.tar.gz::https://github.com/RiverKawa271828/linux-mobile-ports/releases/download/$_source_tag/linux-meizu-meizu20-fork-v$pkgver.tar.gz
 	0001-dt-bindings-media-add-giantec-gt9764.patch
 	0002-meizu20-connect-gn5-focus-lens.patch
 	0003-meizu20-audioreach-voice.patch
@@ -60,7 +61,7 @@ source="linux-meizu-meizu20-fork-v$pkgver.tar.gz::https://github.com/RiverKawa27
 	0005-meizu20-defer-front-flash.patch
 	config-$_flavor.$arch
 	"
-builddir="$srcdir/linux-mobile-ports-$_commit"
+builddir="$srcdir/linux-meizu-meizu20-fork-v$pkgver"
 
 prepare() {
 	default_prepare
@@ -115,6 +116,6 @@ dce5479e63a7542427b4943234e68bff5e029dfeb797cba5b55ab5ee390d5ee99c8ae84db968eaf3
 6142ea8e3c3453a183fa2176b53192a730e0fede4ee6c74ea12a6383b05980cb52ad3a9434c3c9626f5c72560b24126ffcbfe84417913e4f5069b27f41f97390  0003-meizu20-audioreach-voice.patch
 11e89751c5fb79695212c1ff749d9a5677b128605d333ead94398b7633470c13d209ffbd2198d456fe9e6d8770cd812a3a96639c2c14ab2888557d0d685e49cc  0004-meizu20-aw8697-ram-effects.patch
 128222efd39c48c09c5a4b189ba9971db6abc99770c7768d9aff86051036fbdc64416a327803b4b104971f0634c7932e82d8b4a95c0b11dca5c722644511f1a0  0005-meizu20-defer-front-flash.patch
-82e37fbcc4f1700cb0084c7273816c6979040d3ff93401e35d6755285a25bf875a11e6931dbcbd9b77700b0c264aa0b684c08d3600c112947d57f8f8e24c995a  linux-meizu-meizu20-fork-v7.3.11.tar.gz
+e7583b6290fcb307635ee63a3d4b93ddb8b9b4a3b75438985200417e462c2416f0d1857038c10c8cfb5037371ba95d4a95ff45969e1cdfe93ade9ba2fa7a608b  linux-meizu-meizu20-fork-v7.3.11-r192.tar.gz
 169d348af897d4f76b05dd971f7c14ede2b894e86dbffed5ee618ac7a479e6c3c123be58c86ba4e7c761cc571f7b8e13bdf65228f1c9b442cd960a575324a226  config-meizu-meizu20.aarch64
 "
