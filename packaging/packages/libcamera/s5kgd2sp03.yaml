@@ -7,6 +7,9 @@
 version: 1
 algorithms:
   - BlackLevel:
+      # RAW10 pedestal 64 in the 16-bit tuning domain. Frame statistics
+      # can mistake the lower noise tail for black, tinting neutral shadows.
+      blackLevel: 4096
   - Awb:
       algorithm: bayes
       transversePos: 0.06
