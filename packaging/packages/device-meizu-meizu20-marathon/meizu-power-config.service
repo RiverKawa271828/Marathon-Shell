@@ -4,7 +4,9 @@ Description=Meizu 20: runtime power config (THP madvise / cpuidle menu / uclamp)
 After=greetd.service
 
 [Service]
-Type=oneshot
+# The script can wait for user slices after login. Do that after systemd
+# considers the service started so it does not hold graphical.target.
+Type=exec
 ExecStart=/bin/sh /usr/lib/meizu20/meizu-power-config.sh
 TimeoutStartSec=120
 

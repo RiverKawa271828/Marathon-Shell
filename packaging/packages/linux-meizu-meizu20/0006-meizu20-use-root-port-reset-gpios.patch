@@ -1,0 +1,12 @@
+Subject: arm64: dts: qcom: meizu20: use reset-gpios on the PCIe root port
+
+The Qualcomm PCIe driver only reads perst-gpios on the legacy host
+bridge node. Use reset-gpios on the root port to drive PERST# for
+the WCN7850 and retain the existing polarity and pin.
+
+diff --git a/arch/arm64/boot/dts/qcom/sm8550-meizu-20.dts b/arch/arm64/boot/dts/qcom/sm8550-meizu-20.dts
+--- a/arch/arm64/boot/dts/qcom/sm8550-meizu-20.dts
++++ b/arch/arm64/boot/dts/qcom/sm8550-meizu-20.dts
+@@ -1452 +1452 @@ &pcie0_port0 {
+-	perst-gpios = <&tlmm 94 GPIO_ACTIVE_LOW>;
++	reset-gpios = <&tlmm 94 GPIO_ACTIVE_LOW>;

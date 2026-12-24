@@ -15,7 +15,7 @@ Documentation=https://github.com/RiverKawa271828/nura-meizu-m2381
 # loses the wowlan config until this unit runs again (reboot it is).
 
 [Service]
-Type=oneshot
+Type=exec
 RemainAfterExit=yes
 TimeoutStartSec=30s
 # r57: 老装机（r53 时代）留下的 sleep 封条（/etc/systemd/system/{sleep,suspend,hibernate}.target
@@ -25,8 +25,8 @@ TimeoutStartSec=30s
 ExecStartPre=-/usr/bin/systemctl unmask sleep.target suspend.target hibernate.target
 # WoWLAN is set on the board's single wiphy. Wait for it independently
 # of the interface name, which udev can change after the ath12k probe.
-ExecStartPre=/bin/sh -c 'until /usr/sbin/iw phy phy0 info >/dev/null 2>&1; do sleep 0.5; done'
-ExecStart=/usr/sbin/iw phy phy0 wowlan enable magic-packet
+# Wait in the running service so a missing radio cannot hold multi-user.target.
+ExecStart=/bin/sh -c 'for i in $(seq 60); do if /usr/sbin/iw phy phy0 info >/dev/null 2>&1; then exec /usr/sbin/iw phy phy0 wowlan enable magic-packet; fi; sleep 0.5; done; echo "WoWLAN skipped: no wireless PHY"'
 
 [Install]
 WantedBy=multi-user.target

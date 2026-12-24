@@ -18,17 +18,20 @@ echo 1 > /sys/bus/platform/drivers_autoprobe
 # （drivers/base/bus.c 实锤）→ 相机 PMIC 全轨不注册 → s5k3p9sx deferred 永挂。
 # 修法 = force-bind 细胞（重试环等异步 mfd probe），再补绑传感器（deferred 在
 # regulator_register 时不自动重跑，手动 bind 是可靠 retrigger）。
-# r72（2026-11-21）：r71 环只盯「已存在」的细胞 —— pm8008i 的 .2.auto 若在本环
-# 跑完后才生成（mfd 异步 probe 输给循环），MISS=0 提前 break，细胞永挂 NO-DRIVER
-# （112 轮 boot 复现实锤）。改为显式等待两颗细胞都存在+都有 driver（20s 预算），
-# 环内对已存在未绑定的照旧 force-bind。
+# Wait for both PMICs by their I2C controller and address. MFD assigns the
+# regulator cell's .auto number dynamically. Force-bind cells that appeared
+# while autoprobe was disabled.
 N=0
 while [ $N -lt 20 ]; do
 	OK=1
-	for CELL in pm8008-regulator.1.auto pm8008-regulator.2.auto; do
-		C=/sys/bus/platform/devices/$CELL
-		[ -e "$C" ] || { OK=0; continue; }
-		[ -e "$C/driver" ] || { OK=0; echo "$CELL" > /sys/bus/platform/drivers/qcom-pm8008-regulator/bind 2>/dev/null; }
+	for controller in 98c000.i2c 988000.i2c; do
+		for cell in /sys/bus/platform/devices/"$controller"/i2c-*/[0-9]*-0008/pm8008-regulator.*; do
+			[ -d "$cell" ] || { OK=0; continue; }
+			if [ ! -e "$cell/driver" ]; then
+				echo "${cell##*/}" > /sys/bus/platform/drivers/qcom-pm8008-regulator/bind 2>/dev/null
+				[ -e "$cell/driver" ] || OK=0
+			fi
+		done
 	done
 	[ "$OK" = "1" ] && break
 	N=$((N+1))
