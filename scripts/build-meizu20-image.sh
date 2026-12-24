@@ -3,8 +3,8 @@
 #
 # The Marathon rootfs is one ext4 image for the phone's whole userdata
 # partition (sda22; it grows to fill on first boot). The ESP and kernel
-# go through nura's Mu-UEFI chain, which is NOT touched here (boot_b is
-# never flashed by anything in this repo):
+# go through nura's Mu-UEFI chain. The paired Mu image is copied into the
+# build output for a manual boot_b update:
 #
 #   ESP (recovery_a, 100 MiB FAT32 - nura's v4d/v6 recipe)
 #     \EFI\BOOT\BOOTAA64.EFI   the kernel apk's boot/vmlinuz-efi (zboot PE;
@@ -16,11 +16,11 @@
 #     \nura\initramfs.img      the root image's /boot/initramfs (mkinitfs)
 #
 # Output, in $MEIZU20_IMAGE_OUT (default $MARATHON_BUILD_DIR/meizu20):
+#   meizu20-duranium-<date>-<rev>.mu.img        matches Mu's FdtBlob
 #   meizu20-duranium-<date>-<rev>.esp.img       flash to recovery_a
-#   meizu20-duranium-<date>-<rev>.root.ext4     flash to userdata
-#   meizu20-duranium-<date>-<rev>.root.ext4.zst
-#   meizu20-duranium-<date>-<rev>.dtb         device tree for Mu's FdtBlob
+#   meizu20-duranium-<date>-<rev>.root.ext4.zst compressed userdata
 #   meizu20-duranium-<date>-<rev>.SHA256SUMS
+# The uncompressed root remains available locally for the image gate.
 # scripts/flash/flash-meizu20.sh flashes them (manual fastboot; red lines:
 # never touch xbl/abl/tz/modem/dtbo_b/super/modemst*/persist/boot_b).
 #
@@ -66,14 +66,22 @@ fi
 # That assembly needs mtools + e2fsprogs + zstd — check before the
 # hour-long kernel build, not after it. --packages-only stops before
 # assembly and skips this.
-for a in "$@"; do [ "$a" = "--packages-only" ] && PACKAGES_ONLY=1; done
+for a in "$@"; do
+    case "$a" in --packages-only|--plan) PACKAGES_ONLY=1 ;; esac
+done
 if [ "${PACKAGES_ONLY:-0}" -eq 0 ]; then
-    for t in mformat mmd mcopy mdir zstd debugfs e2fsck blkid truncate; do
+    for t in mformat mmd mcopy mdir zstd debugfs e2fsck blkid truncate curl python3; do
         command -v "$t" >/dev/null 2>&1 || {
-            echo "error: ESP assembly needs '$t' (dnf install mtools e2fsprogs zstd util-linux / apt install mtools e2fsprogs zstd util-linux)" >&2
+            echo "error: image assembly needs '$t'" >&2
             exit 1
         }
     done
+    WORK="$(mktemp -d)"
+    trap 'rm -rf "$WORK"' EXIT
+    read -r MU_SHA256 MU_URL < "$REPO/devices/meizu/meizu20/mu-image.pin"
+    echo "==> fetching the paired Meizu 20 Mu firmware"
+    curl -fsSL --retry 3 --retry-all-errors --max-time 90 "$MU_URL" -o "$WORK/mu.img"
+    printf '%s  %s\n' "$MU_SHA256" "$WORK/mu.img" | sha256sum -c -
 fi
 export MARATHON_IMAGE_LAYOUT=root-only
 
@@ -101,9 +109,6 @@ ROOT_RAW="$1"
 NAME="meizu20-duranium-$(date +%Y%m%d)-$(git -C "$REPO" rev-parse --short HEAD)"
 mkdir -p "$DEST"
 
-WORK="$(mktemp -d)"
-trap 'rm -rf "$WORK"' EXIT
-
 echo "==> two-legs check: kernel apk vs root image"
 KERNEL=linux-meizu-meizu20
 IMG_KERNEL=$(debugfs -R 'cat /usr/lib/apk/db/installed' "$ROOT_RAW" 2>/dev/null |
@@ -126,6 +131,7 @@ if ! debugfs -R "cat /$DTB_PATH" "$ROOT_RAW" 2>/dev/null | cmp -s "$WORK/$DTB_NA
     exit 1
 fi
 (cd "$WORK" && sha256sum -c "$REPO/devices/meizu/meizu20/mu-fdtblob.sha256")
+python3 "$SCRIPT_DIR/ci/check-meizu20-mu-dtb.py" "$WORK/mu.img" "$WORK/$DTB_NAME"
 
 echo "==> extracting kernel + initramfs"
 tar -xOzf "$KERNEL_APK" boot/vmlinuz-efi > "$WORK/vmlinuz-efi"
@@ -202,8 +208,9 @@ mv "$ROOT_RAW" "$DEST/$NAME.root.ext4"
 rm -f "$OUT_DIR"/meizu-meizu20_marathon_edge_"$VERSION".raw 2>/dev/null || true
 e2fsck -fn "$DEST/$NAME.root.ext4"
 zstd -T0 -10 -f "$DEST/$NAME.root.ext4" -o "$DEST/$NAME.root.ext4.zst"
-mv "$WORK/$DTB_NAME" "$DEST/$NAME.dtb"
-(cd "$DEST" && sha256sum "$NAME.esp.img" "$NAME.root.ext4" "$NAME.root.ext4.zst" "$NAME.dtb" > "$NAME.SHA256SUMS")
+mv "$WORK/mu.img" "$DEST/$NAME.mu.img"
+(cd "$DEST" && sha256sum "$NAME.mu.img" "$NAME.esp.img" "$NAME.root.ext4.zst" > "$NAME.SHA256SUMS")
+echo "==> $DEST/$NAME.mu.img  (paired Mu for boot_b)"
 echo "==> $DEST/$NAME.esp.img  (flash to recovery_a)"
 echo "==> $DEST/$NAME.root.ext4  (flash to userdata)"
 cat "$DEST/$NAME.SHA256SUMS"

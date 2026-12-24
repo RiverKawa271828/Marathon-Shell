@@ -357,9 +357,10 @@ jobs:
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: env.DEVICE == 'meizu-meizu20'
         with:
-          name: ${{ env.NAME }}${{ env.DEV }}.dtb
-          path: ${{ env.OUT }}/${{ env.NAME }}.dtb
+          name: ${{ env.NAME }}${{ env.DEV }}.mu.img
+          path: ${{ env.OUT }}/${{ env.NAME }}.mu.img
           if-no-files-found: error
+          compression-level: 0
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: env.DEVICE != 'meizu-meizu20'
         with:

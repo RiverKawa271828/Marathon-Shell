@@ -1,7 +1,7 @@
 # Meizu 20 (m2381, SM8550 / kalama) mainline kernel.
 #
-# Source is the Meizu 20 kernel fork rebased onto Linux v7.3.11.
-# The release archive pins 2aa7f3a99817c2ecb6fd62146479257dded5ebe9.
+# Source is the Meizu 20 kernel fork rebased onto Linux v7.4.
+# The release archive pins 5d8c9f2b9a2f0097580f6e97e8babde2828e1496.
 # Use a release asset because GitHub's generated archives can fail in CI.
 # Enable the GN5 lens for the Meizu 20 autofocus test image. The paired
 # Mu FdtBlob must include the same actuator node as the packaged DTB.
@@ -26,9 +26,9 @@
 # compressed modules; DEBUG_INFO disabled, early power-lock cmdline flags
 # dropped (-74.3 mW idle), and build/package narrowed to single DTB + Image.
 pkgname=linux-meizu-meizu20
-pkgver=7.3.11
-pkgrel=192
-_source_tag=v7.3.11-r192
+pkgver=7.4
+pkgrel=193
+_source_tag=v7.4-r193
 _flavor="meizu-meizu20"
 pkgdesc="Mainline kernel for Meizu 20 (SM8550)"
 arch="aarch64"
@@ -51,6 +51,9 @@ makedepends="
 	openssl-dev
 	perl
 	python3
+	rust
+	rust-bindgen
+	rust-src
 	zstd
 	"
 source="linux-meizu-meizu20-fork-$_source_tag.tar.gz::https://github.com/RiverKawa271828/linux-mobile-ports/releases/download/$_source_tag/linux-meizu-meizu20-fork-v$pkgver.tar.gz
@@ -66,6 +69,11 @@ builddir="$srcdir/linux-meizu-meizu20-fork-v$pkgver"
 prepare() {
 	default_prepare
 	cp "$srcdir/config-$_flavor.$arch" .config
+	make ARCH="$_carch" LLVM=1 olddefconfig
+	if ! grep -qx 'CONFIG_ANDROID_BINDER_IPC_RUST=y' .config; then
+		echo "Deckard requires Rust Binder in the Meizu 20 kernel" >&2
+		return 1
+	fi
 }
 
 build() {
@@ -113,9 +121,9 @@ package() {
 sha512sums="
 1a54c2fdaead9ec26bfa078e600f65a049adeb2e820b6daa3d41859ba2eb758442210260c2ecad1281224d806255934ae811bb8265e46101e70d228588b7a74c  0001-dt-bindings-media-add-giantec-gt9764.patch
 dce5479e63a7542427b4943234e68bff5e029dfeb797cba5b55ab5ee390d5ee99c8ae84db968eaf3b4166f03f6125d2d1f02379c11d444ba5cffb1f2c71a6eb0  0002-meizu20-connect-gn5-focus-lens.patch
-6142ea8e3c3453a183fa2176b53192a730e0fede4ee6c74ea12a6383b05980cb52ad3a9434c3c9626f5c72560b24126ffcbfe84417913e4f5069b27f41f97390  0003-meizu20-audioreach-voice.patch
+da79572950dab08452c14b2dd22a3af890abb83f1a8c64e293e855993a69180ad2a985aad88b1cebfd60c5752d65b9277e84e46bdb14839edc79430f91e2be82  0003-meizu20-audioreach-voice.patch
 11e89751c5fb79695212c1ff749d9a5677b128605d333ead94398b7633470c13d209ffbd2198d456fe9e6d8770cd812a3a96639c2c14ab2888557d0d685e49cc  0004-meizu20-aw8697-ram-effects.patch
 128222efd39c48c09c5a4b189ba9971db6abc99770c7768d9aff86051036fbdc64416a327803b4b104971f0634c7932e82d8b4a95c0b11dca5c722644511f1a0  0005-meizu20-defer-front-flash.patch
-e7583b6290fcb307635ee63a3d4b93ddb8b9b4a3b75438985200417e462c2416f0d1857038c10c8cfb5037371ba95d4a95ff45969e1cdfe93ade9ba2fa7a608b  linux-meizu-meizu20-fork-v7.3.11-r192.tar.gz
-169d348af897d4f76b05dd971f7c14ede2b894e86dbffed5ee618ac7a479e6c3c123be58c86ba4e7c761cc571f7b8e13bdf65228f1c9b442cd960a575324a226  config-meizu-meizu20.aarch64
+e854fa2c5b8f14239711dcab2b0d297c42b9e55198e7c8606a16ddec27f129646bd343448c5fcf79f32a29a2d5981715a37f863ec0bc9c1f86d0aa1ae98d831b  linux-meizu-meizu20-fork-v7.4-r193.tar.gz
+4d911a0c13ca02b65ddbbb03f1c844e656d5ae60c97930f0d39f77ef0860f1370e413ab29d7b5a02463d91adbfd2531d63f210739b00b2877d828bed3247158d  config-meizu-meizu20.aarch64
 "
