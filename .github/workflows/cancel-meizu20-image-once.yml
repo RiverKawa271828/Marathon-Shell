@@ -1,0 +1,23 @@
+name: Cancel superseded Meizu 20 Linux 7.3.11 image
+on:
+  push:
+    branches: [codex/cancel-meizu20-7.3.11-image]
+
+permissions:
+  actions: write
+
+jobs:
+  cancel:
+    if: github.repository == 'RiverKawa271828/Marathon-Shell'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Cancel the old image build
+        shell: bash
+        run: |
+          status=$(gh run view 51512661062 --repo "$GITHUB_REPOSITORY" --json status --jq .status)
+          if [ "$status" != completed ]; then
+            gh run cancel 51512661062 --repo "$GITHUB_REPOSITORY"
+          fi
