@@ -1,0 +1,17 @@
+Subject: nvmem: qcom-spmi-sdam: include the register prefix in the cell address space
+
+diff --git a/drivers/nvmem/qcom-spmi-sdam.c b/drivers/nvmem/qcom-spmi-sdam.c
+--- a/drivers/nvmem/qcom-spmi-sdam.c
++++ b/drivers/nvmem/qcom-spmi-sdam.c
+@@ -160,7 +160,10 @@
+ 	sdam->sdam_config.owner = THIS_MODULE;
+ 	sdam->sdam_config.add_legacy_fixed_of_cells = true;
+ 	sdam->sdam_config.stride = 1;
+-	sdam->sdam_config.size = sdam->size;
++	/* Cell offsets are peripheral-relative. SDAM_SIZE counts only RAM,
++	 * which begins at 0x40. Keep the access checks in sdam_is_valid().
++	 */
++	sdam->sdam_config.size = SDAM_MEM_START + sdam->size;
+ 	sdam->sdam_config.word_size = 1;
+ 	sdam->sdam_config.reg_read = sdam_read;
+ 	sdam->sdam_config.reg_write = sdam_write;

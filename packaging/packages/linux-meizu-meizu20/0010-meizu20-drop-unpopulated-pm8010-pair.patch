@@ -1,0 +1,147 @@
+Subject: arm64: dts: qcom: meizu20: remove unused PM8010 M/N inherited from QRD
+
+diff --git a/arch/arm64/boot/dts/qcom/sm8550-meizu-20.dts b/arch/arm64/boot/dts/qcom/sm8550-meizu-20.dts
+--- a/arch/arm64/boot/dts/qcom/sm8550-meizu-20.dts
++++ b/arch/arm64/boot/dts/qcom/sm8550-meizu-20.dts
+@@ -27,7 +27,6 @@
+ #include <dt-bindings/regulator/qcom,rpmh-regulator.h>
+ #include <dt-bindings/interrupt-controller/irq.h>
+ #include "sm8550.dtsi"
+-#include "pm8010.dtsi"
+ #include "pm8550.dtsi"
+ #include "pm8550b.dtsi"
+ #define PMK8550VE_SID 5
+@@ -1019,132 +1018,7 @@
+ 			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
+ 		};
+ 	};
+-
+-	regulators-6 {
+-		compatible = "qcom,pm8010-rpmh-regulators";
+-		qcom,pmic-id = "m";
+-
+-		vdd-l1-l2-supply = <&vreg_s4g_1p3>;
+-		vdd-l3-l4-supply = <&vreg_bob2>;
+-		vdd-l5-supply = <&vreg_s6g_1p8>;
+-		vdd-l6-supply = <&vreg_bob2>;
+-		vdd-l7-supply = <&vreg_bob2>;
+-
+-		/* 【RT ldom1/2 1056/1056】 */
+-		vreg_l1m_1p056: ldo1 {
+-			regulator-name = "vreg_l1m_1p056";
+-			regulator-min-microvolt = <1056000>;
+-			regulator-max-microvolt = <1056000>;
+-			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
+-		};
+-
+-		vreg_l2m_1p056: ldo2 {
+-			regulator-name = "vreg_l2m_1p056";
+-			regulator-min-microvolt = <1056000>;
+-			regulator-max-microvolt = <1056000>;
+-			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
+-		};
+-
+-		/* 【RT ldom3/4 2800/2800】 */
+-		vreg_l3m_2p8: ldo3 {
+-			regulator-name = "vreg_l3m_2p8";
+-			regulator-min-microvolt = <2800000>;
+-			regulator-max-microvolt = <2800000>;
+-			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
+-		};
+-
+-		vreg_l4m_2p8: ldo4 {
+-			regulator-name = "vreg_l4m_2p8";
+-			regulator-min-microvolt = <2800000>;
+-			regulator-max-microvolt = <2800000>;
+-			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
+-		};
+-
+-		/* 【RT ldom5 1800/1800】 */
+-		vreg_l5m_1p8: ldo5 {
+-			regulator-name = "vreg_l5m_1p8";
+-			regulator-min-microvolt = <1800000>;
+-			regulator-max-microvolt = <1800000>;
+-			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
+-		};
+-
+-		/* 【RT ldom7 2800-2904 init 2800（v2 2904-3500 取 RT 全值）】 */
+-		vreg_l7m_2p9: ldo7 {
+-			regulator-name = "vreg_l7m_2p904";
+-			regulator-min-microvolt = <2800000>;
+-			regulator-max-microvolt = <2904000>;
+-			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
+-		};
+-	};
+-
+-	regulators-7 {
+-		compatible = "qcom,pm8010-rpmh-regulators";
+-		qcom,pmic-id = "n";
+-
+-		vdd-l1-l2-supply = <&vreg_s4g_1p3>;
+-		vdd-l3-l4-supply = <&vreg_bob2>;
+-		vdd-l5-supply = <&vreg_s6g_1p8>;
+-		vdd-l6-supply = <&vreg_bob1>;
+-		vdd-l7-supply = <&vreg_bob1>;
+-
+-		/* 【RT ldon1 1104/1104 init 1104】 */
+-		vreg_l1n_1p104: ldo1 {
+-			regulator-name = "vreg_l1n_1p104";
+-			regulator-min-microvolt = <1104000>;
+-			regulator-max-microvolt = <1104000>;
+-			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
+-		};
+-
+-		/* 【RT ldon2 1104-1104 init 1104（v2 min=1056，取 RT）】 */
+-		vreg_l2n_1p056: ldo2 {
+-			regulator-name = "vreg_l2n_1p056";
+-			regulator-min-microvolt = <1104000>;
+-			regulator-max-microvolt = <1104000>;
+-			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
+-		};
+-
+-		/* 【RT ldon3/4 2800/2800】 */
+-		vreg_l3n_2p8: ldo3 {
+-			regulator-name = "vreg_l3n_2p8";
+-			regulator-min-microvolt = <2800000>;
+-			regulator-max-microvolt = <2800000>;
+-			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
+-		};
+-
+-		vreg_l4n_2p8: ldo4 {
+-			regulator-name = "vreg_l4n_2p8";
+-			regulator-min-microvolt = <2800000>;
+-			regulator-max-microvolt = <2800000>;
+-			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
+-		};
+-
+-		/* 【RT ldon5 1800/1800 always-on（RT init 1800）】 */
+-		vreg_l5n_1p8: ldo5 {
+-			regulator-name = "vreg_l5n_1p8";
+-			regulator-min-microvolt = <1800000>;
+-			regulator-max-microvolt = <1800000>;
+-			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
+-			regulator-always-on;
+-		};
+-
+-		/* 【RT ldon6 3304/3304 init 3304（v2 2800——实体差 2.8→3.3V，
+-		 * 取 RT；消费面=相机/传感族未启用）】 */
+-		vreg_l6n_3p3: ldo6 {
+-			regulator-name = "vreg_l6n_3p3";
+-			regulator-min-microvolt = <3304000>;
+-			regulator-max-microvolt = <3304000>;
+-			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
+-			regulator-always-on;
+-		};
+-
+-		/* 【RT ldon7 2960/2960 init 2960】 */
+-		vreg_l7n_2p96: ldo7 {
+-			regulator-name = "vreg_l7n_2p96";
+-			regulator-min-microvolt = <2960000>;
+-			regulator-max-microvolt = <2960000>;
+-			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
+-		};
+-	};
++	/* Camera supplies use the two I2C PM8008s. No PM8010 M/N in CMD-DB. */
+ };
+ 
+ /* 【A：RT xo_board = 0x493e000 = 76.8MHz；sleep_clk 32.764kHz = SM8550
