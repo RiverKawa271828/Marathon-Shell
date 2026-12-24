@@ -11,7 +11,8 @@
 maintainer="Bart Ribbers <bribbers@disroot.org>"
 pkgname=qt6-qtbase
 pkgver=6.12.1
-pkgrel=101
+# Rebuild static InputSupport with Alpine GCC 16 (LTO bytecode 16).
+pkgrel=102
 pkgdesc="A cross-platform application and UI framework"
 url="https://qt.io/"
 arch="all"
