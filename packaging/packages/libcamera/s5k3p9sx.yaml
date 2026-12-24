@@ -61,6 +61,7 @@ algorithms:
                  -0.013872, -0.582255,  1.596126 ]
   - Adjust:
       contrast: 0.90
-      saturation: 0.88
+      saturation: 1.0
   - Agc:
+      relativeLuminanceTarget: 0.18
 ...

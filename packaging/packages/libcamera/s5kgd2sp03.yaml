@@ -9,7 +9,9 @@ algorithms:
   - BlackLevel:
   - Awb:
       algorithm: bayes
-      transversePos: 0.06
+      # The measured indoor neutral point can need lower gains than the
+      # vendor daylight locus predicts. Let AWB move outwards on the locus.
+      transversePos: 0.10
       transverseNeg: 0.04
       AwbMode:
         Auto: { lo: 2500, hi: 10000 }

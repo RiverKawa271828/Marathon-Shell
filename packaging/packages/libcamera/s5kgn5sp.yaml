@@ -3,6 +3,7 @@
 ---
 # Meizu 20 GN5 main camera. Flyme rayprus_s5kgn5sp03 (also checked against _st):
 # refPtV1 white points are inverted from sensor ratios to libcamera gains.
+# Mix 75% of the vendor matrix with identity to avoid amplifying residual WB error.
 # cc13_ife_v2 is the daylight/bright-light (lux index 1–190), no-flash,
 # unity-DRC branch. Preserve its CCT plateaus and interpolate across the gaps.
 # The CamX tuning table is row-major RGB before hardware register reordering.
@@ -15,6 +16,7 @@ algorithms:
       # Allow the higher R/G and B/G measured on a neutral target under
       # indoor lighting. A narrow band around the locus left a magenta cast.
       transversePos: 0.08
+      transverseNeg: 0.08
       AwbMode:
         Auto: { lo: 2500, hi: 10000 }
       # SoftISP supplies a fixed lux estimate. Keep the illuminant prior flat.
@@ -40,29 +42,29 @@ algorithms:
   - Ccm:
       ccms:
         - ct: 2500
-          ccm: [  2.545919, -1.802780,  0.256861,
-                 -0.417002,  1.381591,  0.035411,
-                 -0.310264, -1.633428,  2.943692 ]
+          ccm: [  2.159439, -1.352085,  0.192646,
+                 -0.312751,  1.286193,  0.026558,
+                 -0.232698, -1.225071,  2.457769 ]
         - ct: 2800
-          ccm: [  2.315110, -1.535085,  0.219975,
-                 -0.285461,  1.236205,  0.049256,
-                 -0.075610, -1.554007,  2.629618 ]
+          ccm: [  1.986332, -1.151314,  0.164981,
+                 -0.214096,  1.177154,  0.036942,
+                 -0.056707, -1.165505,  2.222213 ]
         - ct: 3200
-          ccm: [  2.315110, -1.535085,  0.219975,
-                 -0.285461,  1.236205,  0.049256,
-                 -0.075610, -1.554007,  2.629618 ]
+          ccm: [  1.986332, -1.151314,  0.164981,
+                 -0.214096,  1.177154,  0.036942,
+                 -0.056707, -1.165505,  2.222213 ]
         - ct: 3500
-          ccm: [  2.266434, -1.307078,  0.040643,
-                 -0.205141,  1.450847, -0.225706,
-                 0.010000, -1.032777,  2.022777 ]
+          ccm: [  1.949825, -0.980309,  0.030482,
+                 -0.153856,  1.338135, -0.169279,
+                  0.007500, -0.774583,  1.767083 ]
         - ct: 4400
-          ccm: [  2.266434, -1.307078,  0.040643,
-                 -0.205141,  1.450847, -0.225706,
-                 0.010000, -1.032777,  2.022777 ]
+          ccm: [  1.949825, -0.980309,  0.030482,
+                 -0.153856,  1.338135, -0.169279,
+                  0.007500, -0.774583,  1.767083 ]
         - ct: 4800
-          ccm: [  2.266434, -1.307078,  0.040643,
-                 -0.205141,  1.450847, -0.225706,
-                  0.010666, -0.943443,  1.932777 ]
+          ccm: [  1.949825, -0.980309,  0.030482,
+                 -0.153856,  1.338135, -0.169279,
+                  0.007999, -0.707582,  1.699583 ]
   - Adjust:
   - Agc:
   - Af:
