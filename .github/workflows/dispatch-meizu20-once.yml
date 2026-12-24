@@ -1,0 +1,21 @@
+name: Queue Meizu 20 candidate Linux 7.3.11
+on:
+  push:
+    branches: [codex/dispatch-meizu20-7.3.11-source-fix]
+
+permissions:
+  actions: write
+
+jobs:
+  dispatch:
+    if: github.repository == 'RiverKawa271828/Marathon-Shell'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Dispatch the existing Image workflow
+        run: |
+          gh api --method POST "repos/$GITHUB_REPOSITORY/actions/workflows/image.yml/dispatches" --input - <<'JSON'
+          {"ref":"codex/meizu20-7.3.11-image","inputs":{"device":"meizu-meizu20","after":"26122401","rebuild":"false"}}
+          JSON
