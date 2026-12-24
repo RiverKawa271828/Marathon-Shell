@@ -131,7 +131,8 @@ ApplicationWindow {
                 app.returnCapture(path);
         }
         function onCaptureFailed(requestId, message) {
-            Notices.show(qsTr("Couldn't take the photo. Check free storage and try again."));
+            Notices.show(message ? qsTr("Couldn't take the photo: %1").arg(message)
+                                 : qsTr("Couldn't take the photo. Try again."));
         }
     }
 

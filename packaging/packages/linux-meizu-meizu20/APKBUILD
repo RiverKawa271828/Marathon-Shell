@@ -27,7 +27,7 @@
 # dropped (-74.3 mW idle), and build/package narrowed to single DTB + Image.
 pkgname=linux-meizu-meizu20
 pkgver=7.4
-pkgrel=194
+pkgrel=195
 _source_tag=v7.4-r193
 _flavor="meizu-meizu20"
 pkgdesc="Mainline kernel for Meizu 20 (SM8550)"
@@ -63,6 +63,7 @@ source="linux-meizu-meizu20-fork-$_source_tag.tar.gz::https://github.com/RiverKa
 	0004-meizu20-aw8697-ram-effects.patch
 	0005-meizu20-defer-front-flash.patch
 	0006-meizu20-use-root-port-reset-gpios.patch
+	0007-meizu20-power-cycle-gd2-between-streams.patch
 	config-$_flavor.$arch
 	"
 builddir="$srcdir/linux-meizu-meizu20-fork-v$pkgver"
@@ -126,6 +127,7 @@ da79572950dab08452c14b2dd22a3af890abb83f1a8c64e293e855993a69180ad2a985aad88b1ceb
 11e89751c5fb79695212c1ff749d9a5677b128605d333ead94398b7633470c13d209ffbd2198d456fe9e6d8770cd812a3a96639c2c14ab2888557d0d685e49cc  0004-meizu20-aw8697-ram-effects.patch
 128222efd39c48c09c5a4b189ba9971db6abc99770c7768d9aff86051036fbdc64416a327803b4b104971f0634c7932e82d8b4a95c0b11dca5c722644511f1a0  0005-meizu20-defer-front-flash.patch
 cea16a1e3c22b14d2dac5be0b7463873dd887ac3867635942a8f955820e67b446b15339118043379f9e75261bc688034660235b9c169005c927376cf2bc46540  0006-meizu20-use-root-port-reset-gpios.patch
+8d7290e7186c2621db559c09ddd6b0cc357de0183fe21ad9a9afb55ceee1b85b3e355e0dcefe8031ab7fda53eda1d3892ce75952aeb1e7d054452dcc0d0f0a76  0007-meizu20-power-cycle-gd2-between-streams.patch
 e854fa2c5b8f14239711dcab2b0d297c42b9e55198e7c8606a16ddec27f129646bd343448c5fcf79f32a29a2d5981715a37f863ec0bc9c1f86d0aa1ae98d831b  linux-meizu-meizu20-fork-v7.4-r193.tar.gz
 4d911a0c13ca02b65ddbbb03f1c844e656d5ae60c97930f0d39f77ef0860f1370e413ab29d7b5a02463d91adbfd2531d63f210739b00b2877d828bed3247158d  config-meizu-meizu20.aarch64
 "

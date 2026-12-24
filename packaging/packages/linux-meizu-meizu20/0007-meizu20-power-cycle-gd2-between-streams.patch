@@ -1,0 +1,14 @@
+Subject: media: i2c: s5kgd2sp03: suspend immediately after streaming
+
+On m2381 the camera switches from viewfinder to full resolution and
+back in less than a second. Replaying the firmware trigger in standby
+can leave the sensor NACKing the PLL setup and the next boot sequence.
+Allow runtime suspend at stream-off so the next enable starts with
+reset asserted and the normal power-on sequence. Preserve no_probe.
+
+diff --git a/drivers/media/i2c/s5kgd2sp03.c b/drivers/media/i2c/s5kgd2sp03.c
+--- a/drivers/media/i2c/s5kgd2sp03.c
++++ b/drivers/media/i2c/s5kgd2sp03.c
+@@ -2837 +2837 @@ static int s5kgd2_probe(struct i2c_client *client)
+-					 no_probe ? -1 : 1000);
++					 no_probe ? -1 : 0);
