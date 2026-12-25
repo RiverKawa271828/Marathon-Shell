@@ -5,11 +5,21 @@
 # (994000: bus scan + chip ID read over i2c). It never auto-binds at
 # boot (autoprobe race family, same disease as 988000 pre-retimer-unit).
 # 880000 stays LETHAL - do NOT extend.
-# a80000 (i2c0, NFC nfc@28) bind removed 2026-10-07: chip answers IRQs
-# but NCI init never completes on mainline (suspect fw-download state);
-# user verdict = remove from idle stack. Restore the a80000 bind line to
-# re-enable NFC.
-echo 0 > /sys/bus/platform/drivers_autoprobe
+autoprobe=/sys/bus/platform/drivers_autoprobe
+original=$(cat "$autoprobe") || exit 1
+trap 'echo "$original" > "$autoprobe"' EXIT
+echo 0 > "$autoprobe" || exit 1
 modprobe i2c_qcom_geni 2>/dev/null || true
-echo 994000.i2c > /sys/bus/platform/drivers/geni_i2c/bind
-echo 1 > /sys/bus/platform/drivers_autoprobe
+driver=/sys/bus/platform/drivers/geni_i2c
+for bus in 994000.i2c a80000.i2c; do
+    [ -L "$driver/$bus" ] || echo "$bus" > "$driver/bind" || exit 1
+done
+echo "$original" > "$autoprobe" || exit 1
+trap - EXIT
+modprobe nxp_nci_i2c
+# The I2C child was created while automatic probing was suspended.
+for chip in /sys/bus/i2c/devices/*-0028; do
+    [ -e "$chip/of_node/compatible" ] || continue
+    grep -q 'nxp,nxp-nci-i2c' "$chip/of_node/compatible" || continue
+    [ -L "$chip/driver" ] || echo "${chip##*/}" > /sys/bus/i2c/drivers_probe
+done

@@ -59,6 +59,7 @@ TestCase {
         lockScreen.opacity = 1;
         SessionStore.isLocked = false;
         Display.screenOn = true;
+        Security.sensorSize = 0;
         Security.fingerprintAvailable = false;
         Security.fingerprintBlocked = "";
         NotificationService.clear();
@@ -224,6 +225,22 @@ TestCase {
         Security.fingerprintBlocked = "restart";
         verify(glyph.visible);
         verify(!print.visible);
+    }
+
+    function test_underDisplayRingStaysOnPanelCentre() {
+        Security.sensorX = 540;
+        Security.sensorY = 1796;
+        Security.sensorSize = 190;
+        Security.fingerprintAvailable = true;
+        const ring = findChild(lockScreen, "unlockPrintPinned");
+        tryCompare(ring, "visible", true);
+        compare(ring.x + ring.width / 2, 540);
+        compare(ring.y + ring.height / 2, 1796);
+        compare(ring.radius, 95);
+        compare(ring.border.width, 5);
+        verify(Qt.colorEqual(ring.color, "transparent"));
+        Security.fingerprintBlocked = "restart";
+        verify(!ring.visible);
     }
 
     function test_aFingerOnTheSensorLightsAndFillsThePrint() {

@@ -5,6 +5,7 @@ QtObject {
     property bool hasQuickPIN: false
     property bool isLockedOut: false
     property int lockoutSecondsRemaining: 0
+    property int appViewportTop: 0
     property bool fingerprintAvailable: false
     property bool fingerprintEnrollmentDisabled: false
     property bool hasFingerprintReader: false

@@ -41,6 +41,7 @@ pub mod qobject {
 
     extern "RustQt" {
         #[qobject]
+        #[qproperty(i32, app_viewport_top, cxx_name = "appViewportTop")]
         #[qproperty(i32, auth_mode, cxx_name = "authMode", READ = auth_mode, NOTIFY = auth_mode_changed)]
         #[qproperty(bool, has_quick_pin, cxx_name = "hasQuickPIN", READ, NOTIFY = quick_pin_changed)]
         #[qproperty(bool, fingerprint_available, cxx_name = "fingerprintAvailable", READ = fingerprint_available, NOTIFY = fingerprint_changed)]
@@ -247,6 +248,7 @@ static PIN_UNLOCK_UNWRITABLE: AtomicBool = AtomicBool::new(false);
     reason = "independent lock states, each a Qt property"
 )]
 pub struct SecurityRust {
+    app_viewport_top: i32,
     has_quick_pin: bool,
     /// fprintd's default device, if there is one.
     reader: Option<OwnedObjectPath>,
@@ -315,6 +317,7 @@ impl cxx_qt::Initialize for Security {
             rust.enrollment_disabled = disabled;
         }
         let push = |obj: Pin<&mut Self>| ipc::signal("Security", "StateChanged", (state(&obj),));
+        self.as_mut().on_app_viewport_top_changed(push).release();
         self.as_mut().on_auth_mode_changed(push).release();
         self.as_mut().on_fingerprint_changed(push).release();
         self.as_mut()
@@ -969,6 +972,10 @@ fn state(security: &Security) -> State {
         (
             "fingerprintTouching".to_owned(),
             value(security.fingerprint_touching),
+        ),
+        (
+            "appViewportTop".to_owned(),
+            value(security.app_viewport_top),
         ),
         (
             "fingerprintSensorX".to_owned(),
@@ -1908,9 +1915,35 @@ async fn listen_for_fingerprint(
         return Ok(false);
     };
     let device = fprint_device(path).await.map_err(|e| e.to_string())?;
-    if let Err(e) = device.claim(user).await {
-        log::warn("security", format_args!("fingerprint claim: {e}"));
-        return Err(fl!("fingerprint-busy"));
+    // The enrolment helper uses a different bus connection. Its release
+    // can still be pending when the screen locks after enrolment.
+    for attempt in 0..=10 {
+        match device.claim(user).await {
+            Ok(()) => break,
+            Err(e)
+                if attempt < 10
+                    && matches!(&e, zbus::Error::MethodError(name, _, _) if name.as_str() == "net.reactivated.Fprint.Error.AlreadyInUse") =>
+            {
+                if future::or(
+                    async {
+                        stop.recv().await.ok();
+                        true
+                    },
+                    async {
+                        Timer::after(Duration::from_millis(150)).await;
+                        false
+                    },
+                )
+                .await
+                {
+                    return Ok(false);
+                }
+            }
+            Err(e) => {
+                log::warn("security", format_args!("fingerprint claim: {e}"));
+                return Err(fl!("fingerprint-busy"));
+            }
+        }
     }
     let verify = future::or(
         verify_until_match(qt, &device, mine, &stop),

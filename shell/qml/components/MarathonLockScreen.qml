@@ -913,24 +913,29 @@ Item {
         }
     }
 
-    // The same ring, pinned to the physical under-display sensor on
-    // devices that ship a fingerprint-sensor.conf (Meizu 20): the finger
-    // goes to the panel position, so the indicator does too. State
-    // bindings are the hint stack's; the stock ring is hidden meanwhile.
-    Silica.FingerprintCoverage {
+    // The lock surface spans the panel. Keep the physical press target
+    // fixed even when the hints move or the clock changes size.
+    Rectangle {
         objectName: "unlockPrintPinned"
 
+        readonly property bool reading: lockScreen.fingerprintReading || lockScreen.fingerprintTouching
         visible: lockScreen.sensorPinned && lockScreen.fingerprintReady
         x: Security.fingerprintSensorX() - width / 2
         y: Security.fingerprintSensorY() - height / 2
         width: Security.fingerprintSensorSize()
         height: width
-        coverage: lockScreen.fingerprintMatched ? 1 : lockScreen.fingerprintReading && !lockScreen.fingerprintMissed ? 0.6 : 0
-        fillDuration: lockScreen.fingerprintReading && !lockScreen.fingerprintMatched ? 900 : 260
-        touching: lockScreen.fingerprintReading && !lockScreen.fingerprintMatched
-        error: lockScreen.fingerprintMissed
-        restColor: hintTone.glyph
-        animated: !MMotion.reduceMotion
+        radius: width / 2
+        color: "transparent"
+        border.width: Math.max(3, Math.round(width * 0.025))
+        border.color: lockScreen.fingerprintMissed ? Silica.Theme.errorColor : reading || lockScreen.fingerprintMatched ? Silica.Theme.highlightColor : hintTone.glyph
+        opacity: reading || lockScreen.fingerprintMatched || lockScreen.fingerprintMissed ? 1 : 0.75
+
+        Behavior on opacity {
+            NumberAnimation {
+                duration: MMotion.ms(120)
+            }
+        }
+
         z: 11
         Accessible.role: Accessible.StaticText
         Accessible.name: qsTr("Touch the sensor or swipe up")

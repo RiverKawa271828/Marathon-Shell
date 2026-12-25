@@ -28,6 +28,8 @@ ExecStart=/usr/bin/marathon-fp-hal --config /etc/marathon-fingerprint/hal.conf
 StateDirectory=marathon-fingerprint
 StateDirectoryMode=0700
 RuntimeDirectory=marathon-fp-vdev
+# fprintd owns storage.sock and keeps listening across HAL restarts.
+RuntimeDirectoryPreserve=restart
 RuntimeDirectoryMode=0755
 Restart=on-failure
 RestartSec=3

@@ -137,6 +137,20 @@ TestCase {
         };
     }
 
+    function test_underDisplaySensorUsesPanelCoordinates() {
+        Security.sensorX = 540;
+        Security.sensorY = 1796;
+        Security.sensorSize = 190;
+        Security.appViewportTop = 116;
+        const e = openEnrollment();
+        const ring = child(e.page, "sensorTarget");
+        compare(ring.x + ring.width / 2, 540);
+        compare(ring.y + ring.height / 2 + Security.appViewportTop, 1796);
+        Security.appViewportTop = 70;
+        compare(ring.y + ring.height / 2, 1726);
+        Security.appViewportTop = 0;
+    }
+
     function test_fingerprintEnrollment() {
         const e = openEnrollment();
         compare(Security.calls, [["enroll", "right-index-finger", "1234"]]);

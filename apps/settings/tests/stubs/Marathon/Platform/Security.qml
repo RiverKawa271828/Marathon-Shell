@@ -84,6 +84,7 @@ QtObject {
     function enrollFingerprint(finger, pin) {
         calls = calls.concat([["enroll", finger, pin]]);
     }
+    property int appViewportTop: 0
     property int sensorX: 0
     property int sensorY: 0
     property int sensorSize: 0

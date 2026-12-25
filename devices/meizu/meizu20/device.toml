@@ -23,7 +23,7 @@ deckard = true
 modem = true
 gnss = true
 camera = true
-nfc = false
+nfc = true
 keyboard = false
 trackpad = false
 
@@ -48,7 +48,7 @@ loader = "Mu-Silicium m2381Pkg (boot_b)"
 # Nura's mainline fork. The main entry uses the root image's UUID.
 [kernel]
 package = "linux-meizu-meizu20"
-version = "7.3.0_rc6"
+version = "7.4"
 
 [display]
 panel = "BOE B5011A05 AMOLED, 1080x2400, 4-lane DSI, DSC, 60/90/120/144 Hz"
@@ -85,7 +85,7 @@ gps = "ModemManager AFW-gated LOC engine plus XTRA"
 wifi = "Qualcomm WCN7850 (ath12k), 2.4/5 GHz"
 bluetooth = "Qualcomm WCN7850 (hci_uart, btqca)"
 battery = "pm8550 charger and qcom-battmgr; UPower"
-nfc = "NCI controller on i2c0 0x28 (SN100/NCI family); userspace masked by default"
+nfc = "NCI controller on i2c0 0x28 (SN100/NCI family); nxp-nci over GENI I2C with neard"
 cameras = "S5K3P9 wide, S5KGN5 main, S5KGD2 front, S5K5E9 depth; CAMSS + libcamera, GUI partial"
 fingerprint = "Qualcomm QFS4008 under-display ultrasonic; no mainline driver"
 sensors = [

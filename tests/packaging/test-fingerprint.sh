@@ -42,6 +42,10 @@ EOF2
 cat > "$W/bin/marathon-fp-hal" <<EOF2
 #!/bin/sh
 echo "\$*" > "$W/arm-args"
+if [ -n "\${ARM_FAIL:-}" ]; then
+	echo "arm: ERR sensor unavailable"
+	exit 1
+fi
 sleep 30 &
 trap 'echo stopped > "$W/arm-stopped"; exit 1' TERM
 wait
@@ -94,6 +98,13 @@ rm -f "$W/arm-stopped" "$W/arm-args"
 LAST=enroll-failed run enroll left-thumb
 [ "$rc" = 1 ] || fail "a failed enrolment exited $rc"
 [ "$(tail -n 1 "$W/out")" = enroll-failed ] || fail "a failed enrolment printed $(cat "$W/out")"
+
+# A dead HAL must end the pending fprintd request while stdin stays open.
+rc=0
+ARM_FAIL=1 HANG=1 timeout 5 sh "$helper" enroll right-thumb < "$W/stdin" > "$W/out" 2> "$W/err" || rc=$?
+[ "$rc" = 1 ] || fail "failed arm exited $rc"
+grep -q 'sensor unavailable' "$W/err" || fail "lost HAL error"
+rm -f "$W/enroll-stopped"
 
 # Closing stdin stops the enrolment.
 mkfifo "$W/in"

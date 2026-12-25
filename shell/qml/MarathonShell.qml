@@ -3673,6 +3673,13 @@ Item {
         }
     }
 
+    // Settings runs in a separate Wayland surface below the status bar.
+    Binding {
+        target: Security
+        property: "appViewportTop"
+        value: Constants.safeAreaTop
+    }
+
     FingerprintKeyGuard {
         id: fingerprintKey
 
@@ -3683,10 +3690,6 @@ Item {
         onListen: Security.authenticateBiometric(0)
         onBlankRequested: lockScreen.cancelUnlock()
         onStop: Security.cancelAuthentication()
-        // Ultrasonic sensor (device-shipped fingerprint-sensor.conf): no
-        // power-key association - listen as soon as the lock screen can,
-        // not on a key press. Stock devices keep the key-gated flow.
-        onListeningChanged: if (listening && Security.fingerprintSensorAutoListen()) listen()
     }
 
     Timer {
@@ -3930,8 +3933,7 @@ Item {
             Power.hasActiveCalls = active;
             // The sensor runs only in a call, to blank the screen at the ear.
             Display.setProximityWanted(state === "active");
-            if (state !== "active")
-                Display.setProximityBlank(false);
+            Display.setProximityBlank(state === "active" && Display.proximityNear);
             if (state !== "active" && state !== "idle" && state !== "terminated")
                 return;
             AudioManagerCpp.stopRingtone();

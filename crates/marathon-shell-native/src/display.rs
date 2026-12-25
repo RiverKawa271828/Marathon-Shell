@@ -51,7 +51,7 @@ pub mod qobject {
             proximity_available,
             cxx_name = "proximityAvailable",
             READ,
-            CONSTANT
+            NOTIFY
         )]
         #[qproperty(f64, brightness, READ, NOTIFY)]
         /// How much of the frame's light to keep, under 1 at the bottom of
@@ -316,6 +316,7 @@ pub struct DisplayRust {
     keyboard_presses: u64,
     sensors: Option<Sender<(bool, bool)>>,
     ambient_sensor: Option<Sender<bool>>,
+    proximity_sensor: Option<Sender<bool>>,
     accelerometer: Option<Sender<bool>>,
     rotation_wanted: bool,
     android_rotation: u32,
@@ -375,6 +376,7 @@ impl Default for DisplayRust {
             keyboard_presses: 0,
             sensors: None,
             ambient_sensor: None,
+            proximity_sensor: None,
             accelerometer: None,
             rotation_wanted: false,
             android_rotation: 0,
@@ -577,6 +579,12 @@ impl Display {
                 }
             });
             self.as_mut().rust_mut().ambient_sensor = Some(tx);
+        }
+        if !self.proximity_available {
+            let (tx, rx) = async_channel::unbounded();
+            let qt = self.qt_thread();
+            io::each_system_bus(move |bus| proximity_proxy(qt.clone(), bus, rx.clone()));
+            self.as_mut().rust_mut().proximity_sensor = Some(tx);
         }
         crate::compass::start(Path::new(&iio_dir.to_string()));
         let (tx, rx) = async_channel::bounded(8);
@@ -1184,6 +1192,9 @@ impl Display {
         if let Some(sensors) = &self.sensors {
             sensors.try_send((want_light, self.proximity_wanted)).ok();
         }
+        if let Some(sensor) = &self.proximity_sensor {
+            sensor.try_send(self.proximity_wanted).ok();
+        }
         if let Some(sensor) = &self.ambient_sensor {
             sensor.try_send(want_light).ok();
         }
@@ -1713,6 +1724,12 @@ async fn sensors(
 trait SensorProxy {
     fn claim_accelerometer(&self) -> zbus::Result<()>;
     fn release_accelerometer(&self) -> zbus::Result<()>;
+    fn claim_proximity(&self) -> zbus::Result<()>;
+    fn release_proximity(&self) -> zbus::Result<()>;
+    #[zbus(property)]
+    fn has_proximity(&self) -> zbus::Result<bool>;
+    #[zbus(property)]
+    fn proximity_near(&self) -> zbus::Result<bool>;
     fn claim_light(&self) -> zbus::Result<()>;
     fn release_light(&self) -> zbus::Result<()>;
     #[zbus(property)]
@@ -1725,6 +1742,55 @@ trait SensorProxy {
     fn light_level_unit(&self) -> zbus::Result<String>;
     #[zbus(property)]
     fn light_level(&self) -> zbus::Result<f64>;
+}
+
+async fn proximity_proxy(
+    qt: cxx_qt::CxxQtThread<Display>,
+    bus: zbus::Connection,
+    wanted: Receiver<bool>,
+) {
+    let mut requested = false;
+    let Ok(proxy) = SensorProxyProxy::builder(&bus)
+        .cache_properties(zbus::proxy::CacheProperties::No)
+        .build()
+        .await
+    else {
+        return;
+    };
+    let mut claimed = false;
+    let mut previous = None;
+    loop {
+        let interval = if requested { 200 } else { 5000 };
+        match io::recv_within(&wanted, Some(Duration::from_millis(interval))).await {
+            Some(Ok(value)) => requested = value,
+            Some(Err(_)) => break,
+            None => {}
+        }
+
+        let available = proxy.has_proximity().await.unwrap_or(false);
+        if claimed && (!requested || !available) {
+            let _ = proxy.release_proximity().await;
+            claimed = false;
+        }
+        if requested && available && !claimed {
+            claimed = proxy.claim_proximity().await.is_ok();
+        }
+        let near = claimed && proxy.proximity_near().await.unwrap_or(false);
+        if previous != Some((available, near)) {
+            previous = Some((available, near));
+            qt.queue(move |mut obj| {
+                set!(
+                    obj,
+                    proximity_available,
+                    proximity_available_changed,
+                    available
+                );
+                let active_near = near && obj.proximity_wanted;
+                set!(obj, proximity_near, proximity_near_changed, active_near);
+            })
+            .ok();
+        }
+    }
 }
 
 fn orientation(proxy: &str) -> Option<&'static str> {

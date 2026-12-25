@@ -18,7 +18,10 @@ MIC_CONTROLS = {
     "VA DEC0 MUX": "0",
     "VA DEC1 MUX": "0",
     "VA DMIC MUX0": "1",
-    "VA DMIC MUX1": "2",
+    # Match the working UCM Mic1 path on both voice channels.
+    "VA DMIC MUX1": "1",
+    "VA_DEC0 Volume": "90",
+    "VA_DEC1 Volume": "90",
     "VA_AIF1_CAP Mixer DEC0": "on",
     "VA_AIF1_CAP Mixer DEC1": "on",
 }
@@ -75,6 +78,24 @@ def mixer(cmd, name, *args):
     ).stdout
 
 
+def suspend_media(account, suspend):
+    # Ringback and the ringtone can leave the media graph open for several
+    # seconds. Only release this board's endpoints, never Bluetooth or USB.
+    runtime = f"/run/user/{account.pw_uid}"
+    for kind, node in (("sink", "alsa_output.platform-sound.HiFi__Speaker__sink"),
+                       ("source", "alsa_input.platform-sound.HiFi__Mic1__source")):
+        try:
+            subprocess.run(
+                ["pactl", "suspend-" + kind, node, str(int(suspend))],
+                user=account.pw_uid, group=account.pw_gid, extra_groups=[],
+                env={**os.environ, "XDG_RUNTIME_DIR": runtime,
+                     "PULSE_SERVER": f"unix:{runtime}/pulse/native"},
+                check=True, capture_output=True, timeout=2,
+            )
+        except (OSError, subprocess.SubprocessError) as error:
+            print(f"Media suspend={suspend} {kind}: {error}", flush=True)
+
+
 def prepare_mic(saved):
     for name, value in MIC_CONTROLS.items():
         status = mixer("cget", name)
@@ -107,6 +128,7 @@ def main():
     account = pwd.getpwnam("user")
     saved = {}
     sysfs = None
+    media_suspended = False
     current_mode = "off"
     current_mute = None
     last_error = None
@@ -131,6 +153,9 @@ def main():
                         wanted_mode, muted = audio_settings(account)
                         try:
                             if wanted_mode != current_mode:
+                                if not media_suspended:
+                                    media_suspended = True
+                                    suspend_media(account, True)
                                 if not saved:
                                     prepare_mic(saved)
                                 sysfs.write_text(wanted_mode + "\n")
@@ -146,10 +171,13 @@ def main():
                                 last_error = str(error)
                             stop_call(sysfs, saved)
                             current_mode, current_mute = "off", None
-                    timeout = 1
+                    timeout = 0.25 if current_mode == "off" else 0.5
                 else:
                     if sysfs is not None and (current_mode != "off" or saved):
                         stop_call(sysfs, saved)
+                    if media_suspended:
+                        suspend_media(account, False)
+                        media_suspended = False
                     current_mode, current_mute, last_error = "off", None, None
                     timeout = None
                 if events.select(timeout) and not monitor.stdout.read(65536):
@@ -158,6 +186,8 @@ def main():
             if sysfs is not None:
                 stop_call(sysfs, saved)
             monitor.terminate()
+            if media_suspended:
+                suspend_media(account, False)
 
 
 if __name__ == "__main__":

@@ -13,6 +13,8 @@ QtObject {
     signal ussdFailed(string reason)
 
     function reset() {
+        callMuted = false;
+        speakerphone = false;
         callState = "idle";
         activeNumber = "";
         hasModem = true;
@@ -50,10 +52,16 @@ QtObject {
     function sendDTMF(digit) {
         record("dtmf:" + digit);
     }
+    property bool callMuted: false
+    property bool speakerphone: false
+    function isCallMuted() { return callMuted; }
+    function isSpeakerphoneOn() { return speakerphone; }
     function setCallMuted(muted) {
+        callMuted = muted;
         record("mute:" + muted);
     }
     function setSpeakerphone(on) {
+        speakerphone = on;
         record("speaker:" + on);
     }
 }

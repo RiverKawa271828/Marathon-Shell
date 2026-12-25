@@ -150,7 +150,20 @@ Item {
         objectName: "sensorTarget"
         visible: root.phase === "scanning" && Security.fingerprintSensorSize() > 0
         x: Security.fingerprintSensorX() - width / 2
-        y: Security.fingerprintSensorY() - height / 2
+        // The wizard sits below the status bar and progress indicator.
+        // Convert the panel centre to this step's local coordinates.
+        property real panelTop: 0
+        function locate() {
+            panelTop = root.mapToItem(null, 0, 0).y;
+        }
+        onVisibleChanged: if (visible) Qt.callLater(locate)
+        Connections {
+            target: root
+            function onHeightChanged() {
+                Qt.callLater(sensorTarget.locate);
+            }
+        }
+        y: Security.fingerprintSensorY() - panelTop - height / 2
         width: Security.fingerprintSensorSize()
         height: width
         radius: width / 2
@@ -254,6 +267,8 @@ Item {
                             return qsTr("After a restart, your passcode is asked for first.");
                         if (root.phase === "failed")
                             return root.failure;
+                        if (sensorTarget.visible && (root.result === "" || root.result === "enroll-stage-passed"))
+                            return qsTr("Hold your thumb on the ring for 2–3 seconds. Lift after each step, then press again.");
                         if (root.result === "enroll-stage-passed" && root.edge === 0)
                             return qsTr("Touch with the tip of your thumb.");
                         if (root.result === "enroll-stage-passed" && root.edge === 1)

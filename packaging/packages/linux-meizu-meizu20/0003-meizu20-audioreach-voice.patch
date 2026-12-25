@@ -746,7 +746,7 @@ diff --git a/sound/soc/qcom/sc8280xp.c b/sound/soc/qcom/sc8280xp.c
  
  	dai_data = sc8280xp_get_dai_data(data->priv, cpu_dai->id);
  	if (dai_data && dai_data->jack_setup == SC8280XP_JACK_SETUP_CODEC) {
-@@ -527,6 +540,177 @@
+@@ -527,6 +540,180 @@
  			link->ops = &sc8280xp_be_ops;
  		}
  	}
@@ -847,6 +847,9 @@ diff --git a/sound/soc/qcom/sc8280xp.c b/sound/soc/qcom/sc8280xp.c
 +		ret = snd_soc_dai_set_sysclk(cpu, LPAIF_MI2S_BCLK,
 +					     MEIZU_VOICE_BCLK, SND_SOC_CLOCK_OUT);
 +	if (!ret)
++		ret = snd_soc_dai_set_sysclk(amp, 0, MEIZU_VOICE_BCLK,
++					     SND_SOC_CLOCK_IN);
++	if (!ret)
 +		ret = snd_soc_dai_set_fmt(amp, data->priv->codec_dai_fmt);
 +	if (!ret)
 +		ret = snd_soc_dai_set_tdm_slot(amp, 0, 0, 2, 32);
@@ -924,7 +927,7 @@ diff --git a/sound/soc/qcom/sc8280xp.c b/sound/soc/qcom/sc8280xp.c
  }
  
  static const struct qcom_snd_soc_common monza_priv_data;
-@@ -571,6 +755,8 @@
+@@ -571,6 +758,8 @@
  	card->num_dapm_routes = data->priv->num_dapm_routes;
  	card->controls = data->priv->controls;
  	card->num_controls = data->priv->num_controls;
@@ -933,7 +936,7 @@ diff --git a/sound/soc/qcom/sc8280xp.c b/sound/soc/qcom/sc8280xp.c
  
  	ret = qcom_snd_parse_of(card);
  	if (ret)
-@@ -744,6 +930,7 @@
+@@ -744,6 +933,7 @@
  	.mi2s_mclk_enable = true,
  	.mi2s_bclk_enable = true,
  	.mi2s_bclk_factor = 2,

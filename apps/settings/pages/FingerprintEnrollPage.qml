@@ -162,7 +162,7 @@ Page {
                         horizontalAlignment: Text.AlignHCenter
                         wrapMode: Text.Wrap
                         color: Theme.secondaryColor
-                        text: page.phase === "done" ? qsTr("Touch the sensor to unlock your phone. Your PIN is still asked for after a restart.") : page.phase === "failed" ? page.failure : page.guidance.detail
+                        text: page.phase === "done" ? qsTr("Touch the sensor to unlock your phone. Your PIN is still asked for after a restart.") : page.phase === "failed" ? page.failure : sensorTarget.visible && (page.result === "" || page.result === "enroll-stage-passed") ? qsTr("Hold your finger on the ring for 2–3 seconds. Lift after each step, then press again.") : page.guidance.detail
                     }
                     Label {
                         objectName: "enrollStep"
@@ -186,7 +186,9 @@ Page {
             objectName: "sensorTarget"
             visible: page.phase === "scanning" && Security.fingerprintSensorSize() > 0
             x: Security.fingerprintSensorX() - width / 2
-            y: Security.fingerprintSensorY() - height / 2
+            // Panel coordinates include the status bar above the app surface.
+            parent: page
+            y: Security.fingerprintSensorY() - Security.appViewportTop - height / 2
             width: Security.fingerprintSensorSize()
             height: width
             radius: width / 2

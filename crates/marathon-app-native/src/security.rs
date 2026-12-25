@@ -23,6 +23,7 @@ pub mod qobject {
         #[qobject]
         #[qproperty(i32, auth_mode, cxx_name = "authMode", READ, NOTIFY = state_changed)]
         #[qproperty(bool, has_quick_pin, cxx_name = "hasQuickPIN", READ, NOTIFY = state_changed)]
+        #[qproperty(i32, app_viewport_top, cxx_name = "appViewportTop", READ, NOTIFY = state_changed)]
         #[qproperty(bool, fingerprint_available, cxx_name = "fingerprintAvailable", READ, NOTIFY = state_changed)]
         #[qproperty(bool, fingerprint_enrollment_disabled, cxx_name = "fingerprintEnrollmentDisabled", READ, NOTIFY = state_changed)]
         #[qproperty(bool, has_fingerprint_reader, cxx_name = "hasFingerprintReader", READ, NOTIFY = state_changed)]
@@ -188,6 +189,7 @@ const SECURITY: Service = Service::shell("Security");
 #[derive(Default)]
 #[allow(clippy::struct_excessive_bools, reason = "the QML properties")]
 pub struct SecurityRust {
+    app_viewport_top: i32,
     auth_mode: i32,
     has_quick_pin: bool,
     fingerprint_available: bool,
@@ -283,6 +285,7 @@ impl cxx_qt::Initialize for Security {
             x.fingerprint_scan_type = get(&s, "fingerprintScanType");
             x.fingerprint_blocked = get(&s, "fingerprintBlocked");
             x.fingerprint_touching = get(&s, "fingerprintTouching");
+            x.app_viewport_top = get(&s, "appViewportTop");
             x.sensor_x = get(&s, "fingerprintSensorX");
             x.sensor_y = get(&s, "fingerprintSensorY");
             x.sensor_size = get(&s, "fingerprintSensorSize");

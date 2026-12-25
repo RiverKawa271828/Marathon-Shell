@@ -30,6 +30,18 @@ Page {
     readonly property real sideWidth: keypadBeside ? width - keypad.naturalWidth * keypad.scale - Theme.horizontalPageMargin : width
     readonly property real column: Math.round((sideWidth - 2 * Theme.paddingLarge) / 3)
 
+    // The call may already have been routed from the incoming call overlay.
+    Timer {
+        interval: 500
+        repeat: true
+        triggeredOnStart: true
+        running: root.status === PageStatus.Active && root.endedAt === 0 && Application.state === Qt.ApplicationActive
+        onTriggered: {
+            root.speaker = Telephony.isSpeakerphoneOn();
+            root.muted = Telephony.isCallMuted();
+        }
+    }
+
     function sendTone(digit) {
         Telephony.sendDTMF(digit);
         tones += digit;
