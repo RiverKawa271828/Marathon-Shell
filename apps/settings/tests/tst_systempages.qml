@@ -230,6 +230,9 @@ TestCase {
         Security.fingerprintDeleted("left-thumb");
         compare(fingers.removing, "");
         verify(child(fingers, "addFinger").enabled);
+        Security.fingerprintEnrollmentDisabled = true;
+        verify(!child(fingers, "addFinger").enabled);
+        verify(child(fingers, "finger-right-thumb").enabled);
     }
 
     function test_lockDelay() {

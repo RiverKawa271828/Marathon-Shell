@@ -1,0 +1,556 @@
+diff --git a/drivers/firmware/qcom/Kconfig b/drivers/firmware/qcom/Kconfig
+index 3ad22f8fc3e5..cd7c5d20ef78 100644
+--- a/drivers/firmware/qcom/Kconfig
++++ b/drivers/firmware/qcom/Kconfig
+@@ -46,6 +46,15 @@ config QCOM_TZMEM_MODE_SHMBRIDGE
+ 	  With this selected, all buffers passed to the TrustZone must be allocated
+ 	  using the TZMem allocator or else the TrustZone will refuse to use them.
+ 
++config QCOM_QSEE_RPMB
++	bool "Legacy QSEE RPMB listener for Meizu 20"
++	depends on QCOM_SCM=y && SCSI_UFSHCD=y && QCOMTEE != n
++	help
++	  Serve the legacy QSEE RPMB listener used by the Meizu 20
++	  fingerprint trusted application via the UFS RPMB well-known LUN.
++	  The listener is activated after boot via a root-only parameter.
++	  Device traffic can include authenticated writes supplied by QSEE.
++
+ config QCOM_QSEECOM
+ 	bool "Qualcomm QSEECOM interface driver"
+ 	depends on QCOM_SCM=y
+diff --git a/drivers/firmware/qcom/Makefile b/drivers/firmware/qcom/Makefile
+index 88ce74d74c3e..725741620308 100644
+--- a/drivers/firmware/qcom/Makefile
++++ b/drivers/firmware/qcom/Makefile
+@@ -5,6 +5,7 @@
+ 
+ obj-$(CONFIG_QCOM_SCM)		+= qcom-scm.o
+ qcom-scm-objs += qcom_scm.o qcom_scm-smc.o qcom_scm-legacy.o
++qcom-scm-$(CONFIG_QCOM_QSEE_RPMB) += qcom_qsee_rpmb.o
+ CFLAGS_qcom_scm-smc.o := -I$(src)
+ obj-$(CONFIG_QCOM_TZMEM)	+= qcom_tzmem.o
+ obj-$(CONFIG_QCOM_QSEECOM)	+= qcom_qseecom.o
+diff --git a/drivers/firmware/qcom/qcom_qsee_rpmb.c b/drivers/firmware/qcom/qcom_qsee_rpmb.c
+new file mode 100644
+index 000000000000..a9dd3f9c300b
+--- /dev/null
++++ b/drivers/firmware/qcom/qcom_qsee_rpmb.c
+@@ -0,0 +1,335 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/*
++ * Legacy QSEE RPMB transport for the Meizu 20, based on the bengalos
++ * Fairphone 5 listener by isyourbrainfoss.
++ */
++#define pr_fmt(fmt) "qsee-rpmb: " fmt
++
++#include <linux/err.h>
++#include <linux/firmware/qcom/qcom_scm.h>
++#include <linux/firmware/qcom/qcom_tzmem.h>
++#include <linux/init.h>
++#include <linux/jiffies.h>
++#include <linux/slab.h>
++#include <linux/string.h>
++#include <linux/unaligned.h>
++#include <asm/barrier.h>
++#include <scsi/scsi_device.h>
++#include <scsi/scsi_host.h>
++#include <ufs/ufs.h>
++
++#include "qcom_scm.h"
++
++#define RPMB_FRAME_SIZE		512
++#define RPMB_MAX_FRAMES		8
++#define RPMB_FRAME_COUNTER	0x1f4
++#define RPMB_FRAME_RESULT	0x1fc
++#define RPMB_FRAME_TYPE		0x1fe
++
++#define RPMB_READ_COUNTER	0x0002
++#define RPMB_AUTH_WRITE		0x0003
++#define RPMB_AUTH_READ		0x0004
++#define RPMB_READ_RESULT	0x0005
++
++#define QSEE_RPMB_PROVISION_KEY	0x101
++#define QSEE_RPMB_READ		0x102
++#define QSEE_RPMB_WRITE		0x103
++#define QSEE_RPMB_GET_INFO	0x104
++
++#define QSEE_REQ_STATUS		0x04
++#define QSEE_REQ_COUNT		0x04
++#define QSEE_REQ_BLOCK_SIZE	0x08
++#define QSEE_REQ_FRAME_OFFSET	0x0c
++#define QSEE_RESP_SIZE		0x08
++#define QSEE_RESP_FRAME_OFFSET	0x0c
++#define QSEE_RESP_WRITE_FRAME	0x14
++
++/* Meizu 20 region 0 exposes 65536 256-byte data blocks. */
++#define QSEE_INFO_RELIABLE	0x40
++#define QSEE_INFO_BLOCK_COUNT	0x8000
++
++/* The buffers are allocated at boot, before activation is allowed. */
++static u8 *listener_buffer;
++static u8 *transfer_buffer;
++/* The SCM listener lock covers registration and every service transaction. */
++static bool listener_registered;
++
++static struct scsi_device *qsee_rpmb_find_device(void)
++{
++	const u64 lun = SCSI_W_LUN_BASE + (UFS_UPIU_RPMB_WLUN & 0x7f);
++	struct scsi_device *sdev = NULL;
++	struct Scsi_Host *host;
++
++	host = scsi_host_lookup(0);
++	if (!host)
++		return NULL;
++
++	/* On Meizu 20 the internal storage controller is UFS host 0. */
++	if (host->hostt->proc_name && !strcmp(host->hostt->proc_name, "ufshcd"))
++		sdev = scsi_device_lookup(host, 0, 0, lun);
++	scsi_host_put(host);
++
++	return sdev;
++}
++
++static int qsee_rpmb_transfer(struct scsi_device *sdev, size_t bytes, bool out)
++{
++	int resid = 0;
++	const struct scsi_exec_args args = { .resid = &resid };
++	u8 cdb[12] = {
++		out ? SECURITY_PROTOCOL_OUT : SECURITY_PROTOCOL_IN,
++		0xec, 0, 1,
++	};
++	int ret;
++
++	put_unaligned_be32(bytes, cdb + 6);
++	ret = scsi_execute_cmd(sdev, cdb, out ? REQ_OP_DRV_OUT : REQ_OP_DRV_IN,
++			       transfer_buffer, bytes, 30 * HZ, 0, &args);
++	if (ret < 0)
++		return ret;
++
++	return ret || resid ? -EIO : 0;
++}
++
++static int qsee_rpmb_counter(struct scsi_device *sdev, u8 *request)
++{
++	int ret;
++
++	memset(transfer_buffer, 0, RPMB_FRAME_SIZE);
++	put_unaligned_be16(RPMB_READ_COUNTER, transfer_buffer + RPMB_FRAME_TYPE);
++	ret = qsee_rpmb_transfer(sdev, RPMB_FRAME_SIZE, true);
++	if (!ret)
++		ret = qsee_rpmb_transfer(sdev, RPMB_FRAME_SIZE, false);
++	if (ret)
++		return ret;
++
++	if (get_unaligned_be16(transfer_buffer + RPMB_FRAME_TYPE) != 0x0200 ||
++	    get_unaligned_be16(transfer_buffer + RPMB_FRAME_RESULT))
++		return -EIO;
++
++	put_unaligned_le32(QSEE_INFO_RELIABLE, request + 0x10);
++	put_unaligned_le32(RPMB_FRAME_SIZE, request + 0x14);
++	put_unaligned_le32(QSEE_INFO_BLOCK_COUNT, request + 0x18);
++	put_unaligned_le32(get_unaligned_be32(transfer_buffer + RPMB_FRAME_COUNTER),
++			   request + 0x1c);
++	return 0;
++}
++
++static int qsee_rpmb_rw(struct scsi_device *sdev, u8 *request, u32 opcode)
++{
++	/* Accept the explicit offset and the inline layouts used by legacy TAs. */
++	const u32 offsets[] = {
++		get_unaligned_le32(request + QSEE_REQ_BLOCK_SIZE) >= RPMB_FRAME_SIZE ?
++			get_unaligned_le32(request + QSEE_REQ_FRAME_OFFSET) : U32_MAX,
++		0x18, 0x10, 0x14, 0x20, 0x08,
++	};
++	u32 count = get_unaligned_le32(request + QSEE_REQ_COUNT);
++	u8 *frame = NULL, *empty_frame = NULL;
++	unsigned int i, type = 0;
++	bool inline_write_response;
++	u32 write_count;
++	size_t bytes;
++	int ret;
++
++	if (count > RPMB_MAX_FRAMES)
++		return -EINVAL;
++	if (!count)
++		count = 1;
++
++	for (i = 0; i < ARRAY_SIZE(offsets); i++) {
++		if (offsets[i] < QSEE_RESP_SIZE ||
++		    offsets[i] > QCOM_QSEE_RPMB_BUFFER_SIZE - RPMB_FRAME_SIZE)
++			continue;
++
++		frame = request + offsets[i];
++		type = get_unaligned_be16(frame + RPMB_FRAME_TYPE);
++		if (type == 1)
++			return -EPERM;
++		if (type == RPMB_READ_COUNTER || type == RPMB_AUTH_READ ||
++		    type == RPMB_READ_RESULT ||
++		    (opcode == QSEE_RPMB_WRITE && type == RPMB_AUTH_WRITE))
++			break;
++		if (!empty_frame && opcode == QSEE_RPMB_READ &&
++		    !memchr_inv(frame, 0, RPMB_FRAME_SIZE))
++			empty_frame = frame;
++	}
++
++	if (i == ARRAY_SIZE(offsets)) {
++		if (!empty_frame)
++			return -EIO;
++		frame = empty_frame;
++		type = RPMB_READ_COUNTER;
++	}
++
++	inline_write_response = type == RPMB_AUTH_WRITE && count > 1;
++	if (inline_write_response) {
++		write_count = get_unaligned_le32(request + QSEE_RESP_WRITE_FRAME);
++		if (write_count && write_count <= 16)
++			count = write_count;
++	}
++	if (count > RPMB_MAX_FRAMES)
++		return -EINVAL;
++	bytes = RPMB_FRAME_SIZE * count;
++	if ((size_t)(frame - request) > QCOM_QSEE_RPMB_BUFFER_SIZE - bytes)
++		return -EINVAL;
++
++	if (type == RPMB_AUTH_WRITE) {
++		memcpy(transfer_buffer, frame, bytes);
++		for (i = 0; i < count; i++) {
++			if (get_unaligned_be16(transfer_buffer + i * RPMB_FRAME_SIZE +
++					       RPMB_FRAME_TYPE) != RPMB_AUTH_WRITE)
++				return -EPERM;
++		}
++		ret = qsee_rpmb_transfer(sdev, bytes, true);
++		if (ret)
++			return ret;
++
++		memset(transfer_buffer, 0, RPMB_FRAME_SIZE);
++		put_unaligned_be16(RPMB_READ_RESULT, transfer_buffer + RPMB_FRAME_TYPE);
++		ret = qsee_rpmb_transfer(sdev, RPMB_FRAME_SIZE, true);
++		if (ret)
++			return ret;
++
++		if (inline_write_response)
++			frame = request + QSEE_RESP_WRITE_FRAME;
++		bytes = RPMB_FRAME_SIZE;
++	} else {
++		memcpy(transfer_buffer, frame, RPMB_FRAME_SIZE);
++		if (frame == empty_frame)
++			put_unaligned_be16(type, transfer_buffer + RPMB_FRAME_TYPE);
++
++		/* Validate the DMA copy before every device-bound transfer. */
++		if (get_unaligned_be16(transfer_buffer + RPMB_FRAME_TYPE) != type)
++			return -EINVAL;
++
++		ret = qsee_rpmb_transfer(sdev, RPMB_FRAME_SIZE, true);
++		if (ret)
++			return ret;
++
++		if (type != RPMB_AUTH_READ)
++			bytes = RPMB_FRAME_SIZE;
++	}
++
++	ret = qsee_rpmb_transfer(sdev, bytes, false);
++	if (ret)
++		return ret;
++
++	memcpy(frame, transfer_buffer, bytes);
++	if (inline_write_response) {
++		put_unaligned_le32(bytes, request + QSEE_RESP_SIZE);
++		put_unaligned_le32(QSEE_RESP_WRITE_FRAME, request + QSEE_RESP_FRAME_OFFSET);
++	} else if (bytes > RPMB_FRAME_SIZE && frame >= request + 0x10) {
++		put_unaligned_le32(bytes, request + QSEE_RESP_SIZE);
++	}
++	return 0;
++}
++
++bool qcom_qsee_rpmb_serve(void)
++{
++	struct scsi_device *sdev;
++	u32 opcode;
++	int ret;
++
++	if (!listener_registered)
++		return false;
++
++	opcode = get_unaligned_le32(listener_buffer);
++	switch (opcode) {
++	case QSEE_RPMB_PROVISION_KEY:
++		ret = -EPERM;
++		break;
++	case QSEE_RPMB_READ:
++	case QSEE_RPMB_WRITE:
++	case QSEE_RPMB_GET_INFO:
++		sdev = qsee_rpmb_find_device();
++		if (!sdev) {
++			ret = -ENODEV;
++			break;
++		}
++
++		if (opcode == QSEE_RPMB_GET_INFO)
++			ret = qsee_rpmb_counter(sdev, listener_buffer);
++		else
++			ret = qsee_rpmb_rw(sdev, listener_buffer, opcode);
++		scsi_device_put(sdev);
++		break;
++	default:
++		ret = -EIO;
++		break;
++	}
++
++	put_unaligned_le32(ret, listener_buffer + QSEE_REQ_STATUS);
++	/* Publish the complete response before the listener-response SMC. */
++	dsb(st);
++	pr_info_ratelimited("cmd=%#x transport_status=%d\n", opcode, ret);
++	return true;
++}
++
++static int __init qcom_qsee_rpmb_init(void)
++{
++	static const struct qcom_tzmem_pool_config config = {
++		.initial_size = 0x120000,
++		.policy = QCOM_TZMEM_POLICY_ON_DEMAND,
++		.increment = 0x100000,
++		.max_size = 0x440000,
++	};
++	struct qcom_tzmem_pool *pool;
++	u8 *buffer, *transfer;
++
++	if (!qcom_scm_is_available())
++		return -ENODEV;
++	pool = qcom_tzmem_pool_new(&config);
++	if (IS_ERR(pool))
++		return PTR_ERR(pool);
++
++	buffer = qcom_tzmem_alloc(pool, QCOM_QSEE_RPMB_BUFFER_SIZE, GFP_KERNEL);
++	transfer = kmalloc_array(RPMB_MAX_FRAMES, RPMB_FRAME_SIZE, GFP_KERNEL);
++	if (!buffer || !transfer) {
++		kfree(transfer);
++		if (buffer)
++			qcom_tzmem_free(buffer);
++		qcom_tzmem_pool_free(pool);
++		return -ENOMEM;
++	}
++
++	memset(buffer, 0, QCOM_QSEE_RPMB_BUFFER_SIZE);
++	listener_buffer = buffer;
++	transfer_buffer = transfer;
++	pr_info("listener buffer ready, size=%#x\n", QCOM_QSEE_RPMB_BUFFER_SIZE);
++	return 0;
++}
++late_initcall(qcom_qsee_rpmb_init);
++
++bool qcom_qsee_rpmb_is_ready(void)
++{
++	return listener_buffer != NULL;
++}
++
++bool qcom_qsee_rpmb_is_registered(void)
++{
++	return listener_registered;
++}
++
++int qcom_qsee_rpmb_enable(void)
++{
++	struct scsi_device *sdev;
++	int ret;
++
++	if (listener_registered)
++		return 0;
++	if (!listener_buffer)
++		return -ENODEV;
++
++	sdev = qsee_rpmb_find_device();
++	if (!sdev)
++		return -ENODEV;
++	scsi_device_put(sdev);
++
++	ret = qcom_scm_qsee_rpmb_register(qcom_tzmem_to_phys(listener_buffer));
++	if (ret)
++		return ret;
++
++	/* Firmware owns this registration until reboot. */
++	listener_registered = true;
++	return 0;
++}
+diff --git a/drivers/firmware/qcom/qcom_scm.c b/drivers/firmware/qcom/qcom_scm.c
+index b1a821d3b1bc..ed4c0bd2423c 100644
+--- a/drivers/firmware/qcom/qcom_scm.c
++++ b/drivers/firmware/qcom/qcom_scm.c
+@@ -2333,6 +2333,138 @@ static int qcom_scm_qseecom_init(struct qcom_scm *scm)
+ 
+ #endif /* CONFIG_QCOM_QSEECOM */
+ 
++#ifdef CONFIG_QCOM_QSEE_RPMB
++#define QSEE_LISTENER_SVC		2
++#define QSEE_LISTENER_DEREGISTER		2
++#define QSEE_LISTENER_RESPONSE		3
++#define QSEE_LISTENER_CONTINUE		4
++#define QSEE_LISTENER_REGISTER		6
++#define QSEE_LISTENER_MAX_ROUNDS	32
++
++/* Serialize the invoke, shared buffer access and listener response. */
++static DEFINE_MUTEX(qtee_listener_lock);
++static bool qsee_rpmb_matrix_tried;
++
++int qcom_scm_qsee_rpmb_register(phys_addr_t pa)
++{
++	struct qcom_scm_desc desc = {
++		.owner = ARM_SMCCC_OWNER_TRUSTED_OS,
++		.svc = QSEE_LISTENER_SVC,
++		.cmd = QSEE_LISTENER_REGISTER,
++		.arginfo = QCOM_SCM_ARGS(3, QCOM_SCM_VAL, QCOM_SCM_RW, QCOM_SCM_VAL),
++		.args = { QCOM_QSEE_RPMB_LISTENER_ID, pa, QCOM_QSEE_RPMB_BUFFER_SIZE },
++	};
++	struct qcom_scm_res res = {};
++	int ret;
++
++	lockdep_assert_held(&qtee_listener_lock);
++
++	if (!qcom_scm_is_available())
++		return -ENODEV;
++
++	ret = qcom_scm_call(__scm->dev, &desc, &res);
++	dev_info(__scm->dev, "QSEE RPMB register: ret=%d status=%#llx\n",
++		 ret, res.result[0]);
++	if (ret)
++		return ret;
++
++	return res.result[0] ? -EIO : 0;
++}
++
++static void qcom_scm_qsee_rpmb_matrix_call(u32 cmd)
++{
++	const struct qcom_scm_desc desc = {
++		.owner = ARM_SMCCC_OWNER_TRUSTED_OS,
++		.svc = QSEE_LISTENER_SVC,
++		.cmd = cmd,
++		.arginfo = QCOM_SCM_ARGS(1, QCOM_SCM_VAL),
++		.args = { QCOM_QSEE_RPMB_LISTENER_ID },
++	};
++	struct qcom_scm_res res = {};
++	int ret;
++
++	ret = qcom_scm_call(__scm->dev, &desc, &res);
++	dev_info(__scm->dev, "QSEE RPMB matrix: cmd=%u ret=%d status=%#llx\n",
++		 cmd, ret, res.result[0]);
++}
++
++static int qcom_scm_qsee_rpmb_activate(const char *val,
++				      const struct kernel_param *kp)
++{
++	bool matrix = sysfs_streq(val, "matrix");
++
++	if (!matrix && !sysfs_streq(val, "1"))
++		return -EINVAL;
++	if (system_state != SYSTEM_RUNNING)
++		return -EAGAIN;
++
++	guard(mutex)(&qtee_listener_lock);
++	if (matrix) {
++		if (qsee_rpmb_matrix_tried || qcom_qsee_rpmb_is_registered())
++			return -EBUSY;
++		if (!qcom_scm_is_available() || !qcom_qsee_rpmb_is_ready())
++			return -ENODEV;
++		qsee_rpmb_matrix_tried = true;
++		qcom_scm_qsee_rpmb_matrix_call(QSEE_LISTENER_DEREGISTER);
++		qcom_scm_qsee_rpmb_matrix_call(QSEE_LISTENER_CONTINUE);
++	}
++	return qcom_qsee_rpmb_enable();
++}
++
++static const struct kernel_param_ops qsee_rpmb_activate_ops = {
++	.set = qcom_scm_qsee_rpmb_activate,
++};
++
++module_param_cb(qsee_rpmb_activate, &qsee_rpmb_activate_ops, NULL, 0200);
++MODULE_PARM_DESC(qsee_rpmb_activate, "Register the legacy RPMB listener after boot");
++
++static bool qcom_scm_qsee_rpmb_pending(const struct qcom_scm_res *res)
++{
++	/* Meizu reports zero in the status register, FP5 reports 0xee02. */
++	return (res->result[0] == QSEECOM_RESULT_INCOMPLETE ||
++		res->result[0] == QSEECOM_RESULT_BLOCKED_ON_LISTENER) &&
++	       (res->result[1] == 0 ||
++		res->result[1] == QSEECOM_SCM_RES_QSEOS_LISTENER_ID) &&
++	       res->result[2] == QCOM_QSEE_RPMB_LISTENER_ID;
++}
++
++static int qcom_scm_qtee_call(const struct qcom_scm_desc *desc,
++			      struct qcom_scm_res *res)
++{
++	const struct qcom_scm_desc response = {
++		.owner = ARM_SMCCC_OWNER_TRUSTED_OS,
++		.svc = QSEE_LISTENER_SVC,
++		.cmd = QSEE_LISTENER_RESPONSE,
++		.arginfo = QCOM_SCM_ARGS(2, QCOM_SCM_VAL, QCOM_SCM_VAL),
++		.args = { QCOM_QSEE_RPMB_LISTENER_ID, 0 },
++	};
++	unsigned int round = 0;
++	int ret;
++
++	guard(mutex)(&qtee_listener_lock);
++	ret = qcom_scm_call(__scm->dev, desc, res);
++	while (!ret && qcom_scm_qsee_rpmb_pending(res)) {
++		if (round++ == QSEE_LISTENER_MAX_ROUNDS) {
++			dev_warn_ratelimited(__scm->dev, "QSEE RPMB drain limit reached\n");
++			return -EBUSY;
++		}
++
++		if (!qcom_qsee_rpmb_serve())
++			break;
++
++		ret = qcom_scm_call(__scm->dev, &response, res);
++	}
++
++	return ret;
++}
++#else
++static int qcom_scm_qtee_call(const struct qcom_scm_desc *desc,
++			      struct qcom_scm_res *res)
++{
++	return qcom_scm_call(__scm->dev, desc, res);
++}
++#endif
++
+ /**
+  * qcom_scm_qtee_invoke_smc() - Invoke a QTEE object.
+  * @inbuf: start address of memory area used for inbound buffer.
+@@ -2365,7 +2497,7 @@ int qcom_scm_qtee_invoke_smc(phys_addr_t inbuf, size_t inbuf_size,
+ 	struct qcom_scm_res res;
+ 	int ret;
+ 
+-	ret = qcom_scm_call(__scm->dev, &desc, &res);
++	ret = qcom_scm_qtee_call(&desc, &res);
+ 	if (ret)
+ 		return ret;
+ 
+@@ -2404,7 +2536,7 @@ int qcom_scm_qtee_callback_response(phys_addr_t buf, size_t buf_size,
+ 	struct qcom_scm_res res;
+ 	int ret;
+ 
+-	ret = qcom_scm_call(__scm->dev, &desc, &res);
++	ret = qcom_scm_qtee_call(&desc, &res);
+ 	if (ret)
+ 		return ret;
+ 
+diff --git a/drivers/firmware/qcom/qcom_scm.h b/drivers/firmware/qcom/qcom_scm.h
+index cf90a565fdfb..c47d528ccb47 100644
+--- a/drivers/firmware/qcom/qcom_scm.h
++++ b/drivers/firmware/qcom/qcom_scm.h
+@@ -66,6 +66,17 @@ struct qcom_scm_res {
+ 	u64 result[MAX_QCOM_SCM_RETS];
+ };
+ 
++#ifdef CONFIG_QCOM_QSEE_RPMB
++#define QCOM_QSEE_RPMB_LISTENER_ID	0x2000
++#define QCOM_QSEE_RPMB_BUFFER_SIZE	0x10000
++
++int qcom_scm_qsee_rpmb_register(phys_addr_t pa);
++int qcom_qsee_rpmb_enable(void);
++bool qcom_qsee_rpmb_is_ready(void);
++bool qcom_qsee_rpmb_is_registered(void);
++bool qcom_qsee_rpmb_serve(void);
++#endif
++
+ int qcom_scm_wait_for_wq_completion(struct device *dev, u32 wq_ctx);
+ int scm_get_wq_ctx(u32 *wq_ctx, u32 *flags, u32 *more_pending);
+ 

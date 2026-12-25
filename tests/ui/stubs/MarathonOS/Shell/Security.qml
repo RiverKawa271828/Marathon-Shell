@@ -6,6 +6,7 @@ QtObject {
     property bool isLockedOut: false
     property int lockoutSecondsRemaining: 0
     property bool fingerprintAvailable: false
+    property bool fingerprintEnrollmentDisabled: false
     property bool hasFingerprintReader: false
     // [finger, pin] for each enrolment started, and the cancels.
     property var enrolls: []
@@ -43,6 +44,18 @@ QtObject {
         enrolling = true;
         enrolls = enrolls.concat([[finger, pin]]);
         return true;
+    }
+    property int sensorX: 0
+    property int sensorY: 0
+    property int sensorSize: 0
+    function fingerprintSensorX() {
+        return sensorX;
+    }
+    function fingerprintSensorY() {
+        return sensorY;
+    }
+    function fingerprintSensorSize() {
+        return sensorSize;
     }
     function cancelFingerprintEnroll() {
         if (enrolling)

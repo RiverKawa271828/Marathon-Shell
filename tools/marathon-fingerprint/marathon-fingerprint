@@ -30,6 +30,14 @@ finger() {
 	esac
 }
 
+# The fingerprint HAL owns the TA session behind fprintd's virtual
+# device. The helper runs as root through pkexec, so it can ask the
+# running supervisor to arm the matching sensor session: verify needs no
+# arming here (the HAL watches fprintd's VerifyStart), but enrollment
+# must open a TA enroll session before the page's first touch.
+hal=${MARATHON_FP_HAL:-/usr/bin/marathon-fp-hal}
+hal_conf=${MARATHON_FP_HAL_CONF:-/etc/marathon-fingerprint/hal.conf}
+
 # fprintd's tools translate what they print.
 export LC_ALL=C
 
@@ -37,29 +45,55 @@ case ${1:-} in
 enroll)
 	[ $# = 2 ] || die 2 "usage: enroll FINGER"
 	finger "$2"
+	# The device package marks readers whose HAL cannot authorize enrollment.
+	if grep -qx 'enrollment-disabled=true' /etc/marathon/fingerprint-sensor.conf 2>/dev/null; then
+		die 1 "trusted fingerprint enrollment authorization is unavailable"
+	fi
 	dir=$(mktemp -d) || die 1 "cannot make a temporary directory"
-	trap 'rm -rf "$dir"' EXIT
+	arm=
+	cleanup() {
+		[ -z "$arm" ] || kill "$arm" 2> /dev/null
+		rm -rf "$dir"
+	}
+	trap cleanup EXIT
 	mkfifo "$dir/out" || die 1 "cannot make a pipe"
+	# Start the HAL enroll session first so it is already waiting when
+	# fprintd-enroll claims the virtual device: the HAL syncs the key
+	# table as soon as the listener appears, before fprintd's EnrollStart
+	# delete check. A cancelled page (closing this process) disconnects
+	# the client, which unwinds the TA session with 107.
+	if [ -x "$hal" ] && [ -f "$hal_conf" ]; then
+		"$hal" --config "$hal_conf" --arm-enroll "$user" > /dev/null 2>&1 &
+		arm=$!
+	fi
 	fprintd-enroll -f "$2" "$user" > "$dir/out" 2>&1 &
 	enroll=$!
+	# Open the reader before watching stdin. If stdin is already closed,
+	# stopping the writer before it opens the FIFO would block the reader.
+	exec 4< "$dir/out"
 	# A background job reads /dev/null and ignores SIGINT: the watcher
 	# reads stdin by fd 3 and ends the enrolment with SIGTERM, on which
 	# fprintd sees its client go and stops.
 	exec 3<&0
 	{
-		cat <&3
+		while IFS= read -r unused; do :; done <&3
 		kill "$enroll"
-	} > /dev/null 2>&1 &
+		[ -z "$arm" ] || kill "$arm" 2> /dev/null
+	} 4<&- > /dev/null 2>&1 &
 	watcher=$!
+	exec 3<&-
 	while IFS= read -r line; do
 		case $line in
 		"Enroll result: "*) echo "${line#Enroll result: }" ;;
 		*) echo "$line" >&2 ;;
 		esac
-	done < "$dir/out"
+	done <&4
+	exec 4<&-
 	wait "$enroll"
 	status=$?
 	kill "$watcher" 2> /dev/null
+	wait "$watcher" 2> /dev/null
+	[ -z "$arm" ] || kill "$arm" 2> /dev/null
 	[ "$status" = 0 ] || exit 1
 	;;
 delete)

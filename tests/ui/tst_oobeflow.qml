@@ -36,6 +36,7 @@ TestCase {
         SessionStore.isLocked = true;
         Security.hasQuickPIN = false;
         Security.firstRunPins = [];
+        Security.fingerprintEnrollmentDisabled = false;
         Security.hasFingerprintReader = false;
         Security.enrolls = [];
         Security.enrolling = false;
@@ -515,6 +516,15 @@ TestCase {
         compare(oobe.beat, 4);
         compare(Security.enrolls, []);
         compare(child("oobeProgress").count, 5);
+    }
+
+    function test_disabledEnrollmentSkipsFingerprint() {
+        Security.hasFingerprintReader = true;
+        Security.fingerprintEnrollmentDisabled = true;
+        oobe.beat = 2;
+        compare(child("oobeProgress").count, 5);
+        enterPasscode();
+        compare(Security.enrolls, []);
     }
 
     function test_aReaderAddsTheRightThumbWithTheNewPin() {

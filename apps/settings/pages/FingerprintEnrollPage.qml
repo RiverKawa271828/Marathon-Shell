@@ -177,6 +177,32 @@ Page {
             }
         }
 
+        // The under-display sensor sits at a fixed panel position. Mark its
+        // touch area here too: the centred print above shows progress, but
+        // the finger has to rest on the sensor, not on that print.
+        Rectangle {
+            id: sensorTarget
+
+            objectName: "sensorTarget"
+            visible: page.phase === "scanning" && Security.fingerprintSensorSize() > 0
+            x: Security.fingerprintSensorX() - width / 2
+            y: Security.fingerprintSensorY() - height / 2
+            width: Security.fingerprintSensorSize()
+            height: width
+            radius: width / 2
+            color: "transparent"
+            border.width: Math.max(3, Math.round(width * 0.025))
+            border.color: page.guidance.retry ? Theme.errorColor : Theme.highlightColor
+            opacity: Security.fingerprintTouching ? 1 : 0.75
+            z: 2
+
+            Behavior on opacity {
+                NumberAnimation {
+                    duration: 120
+                }
+            }
+        }
+
         Button {
             id: button
 

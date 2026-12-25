@@ -22,7 +22,7 @@ Item {
     property bool asksPasscode: true
     readonly property bool asksOnline: Network.wifiAvailable
     // Enrolment needs the PIN this run sets.
-    readonly property bool asksFingerprint: asksPasscode && Security.hasFingerprintReader
+    readonly property bool asksFingerprint: asksPasscode && Security.hasFingerprintReader && !Security.fingerprintEnrollmentDisabled
     // E-paper shows paper, not the wallpaper.
     readonly property bool asksLook: !MColors.eink
     property bool leaving: false

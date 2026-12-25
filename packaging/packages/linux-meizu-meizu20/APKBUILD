@@ -27,7 +27,7 @@
 # dropped (-74.3 mW idle), and build/package narrowed to single DTB + Image.
 pkgname=linux-meizu-meizu20
 pkgver=7.4
-pkgrel=196
+pkgrel=197
 _source_tag=v7.4-r193
 _flavor="meizu-meizu20"
 pkgdesc="Mainline kernel for Meizu 20 (SM8550)"
@@ -67,6 +67,9 @@ source="linux-meizu-meizu20-fork-$_source_tag.tar.gz::https://github.com/RiverKa
 	0008-dw9768-report-deferred-supplies.patch
 	0009-spmi-sdam-cover-peripheral-offsets.patch
 	0010-meizu20-drop-unpopulated-pm8010-pair.patch
+	0011-firmware-qcom-legacy-qsee-rpmb-listener.patch
+	0012-tee-qcomtee-allow-large-inbound-shm.patch
+	0013-meizu20-qfs4008-sensor-irq-module.patch
 	config-$_flavor.$arch
 	"
 builddir="$srcdir/linux-meizu-meizu20-fork-v$pkgver"
@@ -134,6 +137,9 @@ cea16a1e3c22b14d2dac5be0b7463873dd887ac3867635942a8f955820e67b446b15339118043379
 688b9f5bb3e1daeda383d39a4eb3f922f96674fb6254dfc99797e5435d64ea0e85b27d45e8faf342fbe0429a7a4f072ebb42e88943e51d4546c63f6f8abee134  0010-meizu20-drop-unpopulated-pm8010-pair.patch
 f485822dd2ea34e26a6e61b5b9e3ebd218e67f04b29114219e088548d14389bef4502cda74804eeacddc5b57fae33c09d989df769fe47486c9144945d3be4cce  0009-spmi-sdam-cover-peripheral-offsets.patch
 ad0090e508f90a588c0f2e1dbda627bebea2d12dfe8f8c170edca4f28f1e4f378397f8a0747c65a5f00fdeade52a42e53ba5bef0e9d31c9da024e623d898ac62  0008-dw9768-report-deferred-supplies.patch
+aa9b83d5ac951e2a5023d4480e5bfe4d381d29fc97ab719403c64d6ead5da73ac375d99b3e128175127c22c9d018d4f2f8e263d0a25c0bcf07fda2bc02f86ea8  0011-firmware-qcom-legacy-qsee-rpmb-listener.patch
+10d343a1b6eb439994d770f5084d19146de1d669971a974381a0db65359cd22bea22f1aaf1c090854d6f3a7e4197525018a94fc1099fe7161f46f379d93aeb75  0012-tee-qcomtee-allow-large-inbound-shm.patch
+62cb084081b3ddf7fe8e52e11fcfc4e2ae59db54829f45cbcbc0fd2136bf57b070702d446d393e9adaf0bbdcbe9e28a606e1e6c50490665b0c086c4a45a8634f  0013-meizu20-qfs4008-sensor-irq-module.patch
 e854fa2c5b8f14239711dcab2b0d297c42b9e55198e7c8606a16ddec27f129646bd343448c5fcf79f32a29a2d5981715a37f863ec0bc9c1f86d0aa1ae98d831b  linux-meizu-meizu20-fork-v7.4-r193.tar.gz
 4d911a0c13ca02b65ddbbb03f1c844e656d5ae60c97930f0d39f77ef0860f1370e413ab29d7b5a02463d91adbfd2531d63f210739b00b2877d828bed3247158d  config-meizu-meizu20.aarch64
 "

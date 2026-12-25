@@ -29,6 +29,10 @@ enable meizu-bind-nfc-haptics.service
 # the T4c playback operating point. Pure userspace, opens no PCM.
 enable meizu-sndcard-bind.service
 enable meizu-audio-route.service
+# QFS4008 fingerprint: HAL owns the TA/trial-module setup; fprintd runs
+# with the virtual-device bridge drop-in so it is ready for the shell.
+enable marathon-fp-hal.service
+enable fprintd.service
 # cellular: registration self-heal guard + boot MM failed-state rescue.
 # Data plane = NetworkManager standard form (NM autoconnect profiles);
 # mm-dial ships for manual rescue only.

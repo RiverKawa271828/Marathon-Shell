@@ -1,0 +1,37 @@
+# Marathon fingerprint HAL (QFS4008 resident caretaker, P4.1 + the
+# P4.2 fprintd bridge). StateDirectory provisions
+# /var/lib/marathon-fingerprint at 0700 (decision A); RuntimeDirectory
+# provisions the vdev socket parent fprintd's libfprint binds into
+# (the HAL also creates it itself, so the manual device legs work
+# without the unit). KillMode=control-group lets the resident core
+# receive the SIGTERM too - it closes the framework before exiting, so
+# the TA is never left pinned.
+[Unit]
+Description=Marathon fingerprint HAL (QFS4008 TA caretaker)
+# Do not order after multi-user.target: fprintd is WantedBy multi-user
+# and ordered after this unit, which made an ordering cycle at shutdown.
+After=local-fs.target systemd-udev-trigger.service
+Before=fprintd.service
+
+[Service]
+Type=simple
+# Wait for qcomtee's /dev/tee0 to appear before the HAL preflight (the
+# module is loaded by udev coldplug; capped at 10s).
+ExecStartPre=/bin/sh -c 'i=0; while [ ! -e /dev/tee0 ] && [ $i -lt 40 ]; do sleep 0.25; i=$((i+1)); done; test -e /dev/tee0'
+# Register the legacy QSEE RPMB listener before the TA loads (the
+# parameter is write-only and returns EBUSY once registered, so - ignores
+# restarts). Older kernels without the patch simply skip this step.
+ExecStartPre=-/bin/sh -c 'test ! -e /sys/module/qcom_scm/parameters/qsee_rpmb_activate || echo matrix > /sys/module/qcom_scm/parameters/qsee_rpmb_activate'
+# Ships in the Meizu 20 kernel package (CONFIG_MEIZU_QFS4008_TRIAL=m).
+ExecStartPre=-/sbin/modprobe meizu_qfs4008_trial
+ExecStart=/usr/bin/marathon-fp-hal --config /etc/marathon-fingerprint/hal.conf
+StateDirectory=marathon-fingerprint
+StateDirectoryMode=0700
+RuntimeDirectory=marathon-fp-vdev
+RuntimeDirectoryMode=0755
+Restart=on-failure
+RestartSec=3
+KillMode=control-group
+
+[Install]
+WantedBy=multi-user.target

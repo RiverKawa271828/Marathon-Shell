@@ -24,6 +24,7 @@ pub mod qobject {
         #[qproperty(i32, auth_mode, cxx_name = "authMode", READ, NOTIFY = state_changed)]
         #[qproperty(bool, has_quick_pin, cxx_name = "hasQuickPIN", READ, NOTIFY = state_changed)]
         #[qproperty(bool, fingerprint_available, cxx_name = "fingerprintAvailable", READ, NOTIFY = state_changed)]
+        #[qproperty(bool, fingerprint_enrollment_disabled, cxx_name = "fingerprintEnrollmentDisabled", READ, NOTIFY = state_changed)]
         #[qproperty(bool, has_fingerprint_reader, cxx_name = "hasFingerprintReader", READ, NOTIFY = state_changed)]
         /// fprintd's names, such as "right-index-finger".
         #[qproperty(QStringList, enrolled_fingers, cxx_name = "enrolledFingers", READ, NOTIFY = state_changed)]
@@ -158,6 +159,17 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "cancelFingerprintEnroll"]
         fn cancel_fingerprint_enroll(self: &Security);
+        /// Where the device's under-display sensor sits, from
+        /// /etc/marathon/fingerprint-sensor.conf (0 = no pinned sensor).
+        #[qinvokable]
+        #[cxx_name = "fingerprintSensorX"]
+        fn fingerprint_sensor_x(self: &Security) -> i32;
+        #[qinvokable]
+        #[cxx_name = "fingerprintSensorY"]
+        fn fingerprint_sensor_y(self: &Security) -> i32;
+        #[qinvokable]
+        #[cxx_name = "fingerprintSensorSize"]
+        fn fingerprint_sensor_size(self: &Security) -> i32;
         /// An empty `finger` deletes every one. Answers with
         /// `fingerprintDeleted` or `fingerprintFailed`.
         #[qinvokable]
@@ -179,12 +191,16 @@ pub struct SecurityRust {
     auth_mode: i32,
     has_quick_pin: bool,
     fingerprint_available: bool,
+    fingerprint_enrollment_disabled: bool,
     has_fingerprint_reader: bool,
     enrolled_fingers: QStringList,
     fingerprint_stages: i32,
     fingerprint_scan_type: QString,
     fingerprint_blocked: QString,
     fingerprint_touching: bool,
+    sensor_x: i32,
+    sensor_y: i32,
+    sensor_size: i32,
     is_locked_out: bool,
     lockout_seconds_remaining: i32,
     failed_attempts: i32,
@@ -260,12 +276,16 @@ impl cxx_qt::Initialize for Security {
             x.recording_combo = get(&s, "recordingCombo");
             x.recorded_combo = get(&s, "recordedCombo");
             x.fingerprint_available = get(&s, "fingerprintAvailable");
+            x.fingerprint_enrollment_disabled = get(&s, "fingerprintEnrollmentDisabled");
             x.has_fingerprint_reader = get(&s, "hasFingerprintReader");
             x.enrolled_fingers = get(&s, "enrolledFingers");
             x.fingerprint_stages = get(&s, "fingerprintStages");
             x.fingerprint_scan_type = get(&s, "fingerprintScanType");
             x.fingerprint_blocked = get(&s, "fingerprintBlocked");
             x.fingerprint_touching = get(&s, "fingerprintTouching");
+            x.sensor_x = get(&s, "fingerprintSensorX");
+            x.sensor_y = get(&s, "fingerprintSensorY");
+            x.sensor_size = get(&s, "fingerprintSensorSize");
             x.is_locked_out = get(&s, "isLockedOut");
             x.lockout_seconds_remaining = get(&s, "lockoutSecondsRemaining");
             x.failed_attempts = get(&s, "failedAttempts");
@@ -313,6 +333,18 @@ fn relay_fingerprint(qt: &cxx_qt::CxxQtThread<Security>) {
 }
 
 impl Security {
+    fn fingerprint_sensor_x(&self) -> i32 {
+        self.sensor_x
+    }
+
+    fn fingerprint_sensor_y(&self) -> i32 {
+        self.sensor_y
+    }
+
+    fn fingerprint_sensor_size(&self) -> i32 {
+        self.sensor_size
+    }
+
     crate::shell::calls! { SECURITY;
         set_quick_pin(pin: &QString, system_password: &QString) => "SetQuickPIN";
         set_trackpad_combo(combo: &QString, pin: &QString) => "SetTrackpadCombo";

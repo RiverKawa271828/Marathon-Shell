@@ -14,6 +14,7 @@ QtObject {
     property int authMode: 0
     property bool hasQuickPIN: false
     property bool fingerprintAvailable: false
+    property bool fingerprintEnrollmentDisabled: false
     property bool hasFingerprintReader: false
     property var enrolledFingers: []
     property int fingerprintStages: 0
@@ -44,12 +45,16 @@ QtObject {
         authMode = 0;
         hasQuickPIN = false;
         fingerprintAvailable = false;
+        fingerprintEnrollmentDisabled = false;
         hasFingerprintReader = false;
         enrolledFingers = [];
         fingerprintStages = 0;
         fingerprintScanType = "press";
         fingerprintBlocked = "";
         fingerprintTouching = false;
+        sensorX = 0;
+        sensorY = 0;
+        sensorSize = 0;
         isLockedOut = false;
         failedAttempts = 0;
         canEraseAllContent = false;
@@ -78,6 +83,18 @@ QtObject {
     }
     function enrollFingerprint(finger, pin) {
         calls = calls.concat([["enroll", finger, pin]]);
+    }
+    property int sensorX: 0
+    property int sensorY: 0
+    property int sensorSize: 0
+    function fingerprintSensorX() {
+        return sensorX;
+    }
+    function fingerprintSensorY() {
+        return sensorY;
+    }
+    function fingerprintSensorSize() {
+        return sensorSize;
     }
     function cancelFingerprintEnroll() {
         calls = calls.concat([["cancelEnroll"]]);

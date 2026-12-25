@@ -44,6 +44,7 @@ pub mod qobject {
         #[qproperty(i32, auth_mode, cxx_name = "authMode", READ = auth_mode, NOTIFY = auth_mode_changed)]
         #[qproperty(bool, has_quick_pin, cxx_name = "hasQuickPIN", READ, NOTIFY = quick_pin_changed)]
         #[qproperty(bool, fingerprint_available, cxx_name = "fingerprintAvailable", READ = fingerprint_available, NOTIFY = fingerprint_changed)]
+        #[qproperty(bool, fingerprint_enrollment_disabled, cxx_name = "fingerprintEnrollmentDisabled", READ = fingerprint_enrollment_disabled, NOTIFY = fingerprint_changed)]
         #[qproperty(bool, has_fingerprint_reader, cxx_name = "hasFingerprintReader", READ = has_fingerprint_reader, NOTIFY = fingerprint_changed)]
         /// "" while a finger can unlock; "restart" until the PIN or password
         /// is used once after the shell starts, "attempts" after too many
@@ -71,6 +72,8 @@ pub mod qobject {
         fn auth_mode(self: &Security) -> i32;
         #[cxx_name = "fingerprintAvailable"]
         fn fingerprint_available(self: &Security) -> bool;
+        #[cxx_name = "fingerprintEnrollmentDisabled"]
+        fn fingerprint_enrollment_disabled(self: &Security) -> bool;
         #[cxx_name = "hasFingerprintReader"]
         fn has_fingerprint_reader(self: &Security) -> bool;
         #[cxx_name = "fingerprintBlocked"]
@@ -279,6 +282,7 @@ pub struct SecurityRust {
     sensor_size: i32,
     /// Ultrasonic lock screen: listen without a key press.
     sensor_auto_listen: bool,
+    enrollment_disabled: bool,
 }
 
 /// What an attempt checked, for the messages and the audit log.
@@ -303,11 +307,12 @@ impl cxx_qt::Initialize for Security {
             rust.data_encryption = QString::from(encryption);
             rust.user.clone_from(&user);
             rust.remote_connection = "unavailable";
-            let (x, y, size, auto_listen) = sensor_config();
+            let (x, y, size, auto_listen, disabled) = sensor_config();
             rust.sensor_x = x;
             rust.sensor_y = y;
             rust.sensor_size = size;
             rust.sensor_auto_listen = auto_listen;
+            rust.enrollment_disabled = disabled;
         }
         let push = |obj: Pin<&mut Self>| ipc::signal("Security", "StateChanged", (state(&obj),));
         self.as_mut().on_auth_mode_changed(push).release();
@@ -365,6 +370,10 @@ impl Security {
 
     fn fingerprint_available(&self) -> bool {
         self.reader.is_some() && !self.fingers.is_empty()
+    }
+
+    fn fingerprint_enrollment_disabled(&self) -> bool {
+        self.enrollment_disabled
     }
 
     fn has_fingerprint_reader(&self) -> bool {
@@ -934,6 +943,10 @@ fn state(security: &Security) -> State {
             value(security.fingerprint_available()),
         ),
         (
+            "fingerprintEnrollmentDisabled".to_owned(),
+            value(security.enrollment_disabled),
+        ),
+        (
             "hasFingerprintReader".to_owned(),
             value(security.has_fingerprint_reader()),
         ),
@@ -956,6 +969,18 @@ fn state(security: &Security) -> State {
         (
             "fingerprintTouching".to_owned(),
             value(security.fingerprint_touching),
+        ),
+        (
+            "fingerprintSensorX".to_owned(),
+            value(security.sensor_x),
+        ),
+        (
+            "fingerprintSensorY".to_owned(),
+            value(security.sensor_y),
+        ),
+        (
+            "fingerprintSensorSize".to_owned(),
+            value(security.sensor_size),
         ),
         ("isLockedOut".to_owned(), value(security.is_locked_out())),
         (
@@ -1582,11 +1607,15 @@ fn unhex(text: &str) -> Option<Vec<u8>> {
 /// ships it; no stock device does, which keeps the generic lock screen
 /// glyph and the key-gated listening). Unknown keys are ignored so the
 /// file can carry notes.
-fn sensor_config() -> (i32, i32, i32, bool) {
-    let mut out = (0, 0, 0, false);
+fn sensor_config() -> (i32, i32, i32, bool, bool) {
     let Ok(text) = fs::read_to_string("/etc/marathon/fingerprint-sensor.conf") else {
-        return out;
+        return Default::default();
     };
+    parse_sensor_config(&text)
+}
+
+fn parse_sensor_config(text: &str) -> (i32, i32, i32, bool, bool) {
+    let mut out = (0, 0, 0, false, false);
     for line in text.lines() {
         let line = line.split('#').next().unwrap_or("").trim();
         let Some((key, value)) = line.split_once('=') else {
@@ -1594,6 +1623,7 @@ fn sensor_config() -> (i32, i32, i32, bool) {
         };
         let value = value.trim();
         match key.trim() {
+            "enrollment-disabled" => out.4 |= value == "true",
             "sensor-x" => out.0 = value.parse().unwrap_or(0),
             "sensor-y" => out.1 = value.parse().unwrap_or(0),
             "sensor-size" => out.2 = value.parse().unwrap_or(0),
@@ -2099,6 +2129,18 @@ async fn delete_fingerprints(
 #[cfg(test)]
 #[allow(clippy::unwrap_used, reason = "tests")]
 mod tests {
+    #[test]
+    fn enrollment_policy_preserves_sensor_geometry() {
+        assert!(!super::parse_sensor_config("").4);
+        let config = include_str!(
+            "../../../packaging/packages/device-meizu-meizu20-marathon/fingerprint-sensor.conf"
+        );
+        assert_eq!(
+            super::parse_sensor_config(config),
+            (540, 1796, 190, true, false)
+        );
+    }
+
     use super::{
         data_encryption_state, hex, let_go, note_pin_unlock, notes_unlock, verify_pin, Probe,
         Secret,

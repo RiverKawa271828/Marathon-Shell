@@ -1,0 +1,62 @@
+--- a/drivers/tee/qcomtee/shm.c
++++ b/drivers/tee/qcomtee/shm.c
+@@ -25,7 +25,7 @@
+  * requires a size larger than %MAX_INBOUND_BUFFER_SIZE, the user should
+  * consider using another form of shared memory with QTEE.
+  */
+-#define MAX_INBOUND_BUFFER_SIZE SZ_4M
++#define MAX_INBOUND_BUFFER_SIZE (SZ_16M + SZ_4M)
+ 
+ /**
+  * qcomtee_msg_buffers_alloc() - Allocate inbound and outbound buffers.
+@@ -114,15 +114,48 @@
+ 	return 0;
+ }
+ 
++/* The stock alloc_pages_exact() path cannot exceed the buddy order limit. */
++#define QFS_TRIAL_SHM_LIMIT (SZ_16M + SZ_4M)
++#define BUDDY_SHM_LIMIT (PAGE_SIZE << MAX_PAGE_ORDER)
++
+ static int pool_op_alloc(struct tee_shm_pool *pool, struct tee_shm *shm,
+ 			 size_t size, size_t align)
+ {
+-	return tee_dyn_shm_alloc_helper(shm, size, align, qcomtee_shm_register);
++	struct page *first;
++	int ret;
++
++	if (size <= BUDDY_SHM_LIMIT)
++		return tee_dyn_shm_alloc_helper(shm, size, align, qcomtee_shm_register);
++	if (size > QFS_TRIAL_SHM_LIMIT)
++		return -E2BIG;
++
++	shm->size = PAGE_ALIGN(size);
++	shm->num_pages = shm->size >> PAGE_SHIFT;
++	first = alloc_contig_pages(shm->num_pages, GFP_KERNEL,
++				   NUMA_NO_NODE, NULL);
++	if (!first)
++		return -ENOMEM;
++
++	shm->kaddr = page_address(first);
++	memset(shm->kaddr, 0, shm->size);
++	shm->paddr = page_to_phys(first);
++	ret = qcomtee_shm_register(shm->ctx, shm, NULL, 0, 0);
++	if (ret)
++		free_contig_range(page_to_pfn(first), shm->num_pages);
++
++	return ret;
+ }
+ 
+ static void pool_op_free(struct tee_shm_pool *pool, struct tee_shm *shm)
+ {
+-	tee_dyn_shm_free_helper(shm, qcomtee_shm_unregister);
++	if (shm->size <= BUDDY_SHM_LIMIT) {
++		tee_dyn_shm_free_helper(shm, qcomtee_shm_unregister);
++		return;
++	}
++
++	qcomtee_shm_unregister(shm->ctx, shm);
++	memzero_explicit(shm->kaddr, shm->size);
++	free_contig_range(PHYS_PFN(shm->paddr), shm->num_pages);
+ }
+ 
+ static void pool_op_destroy_pool(struct tee_shm_pool *pool)

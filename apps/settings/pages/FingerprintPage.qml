@@ -117,9 +117,9 @@ Page {
             objectName: "addFinger"
             width: list.width
             visible: Logic.fingersLeft(Security.enrolledFingers).length > 0
-            enabled: page.removing === ""
+            enabled: !Security.fingerprintEnrollmentDisabled && page.removing === ""
             icon: "image://theme/icon-m-add"
-            text: qsTr("Add fingerprint")
+            text: Security.fingerprintEnrollmentDisabled ? qsTr("Fingerprint enrollment unavailable") : qsTr("Add fingerprint")
             onClicked: pageStack.push(Qt.resolvedUrl("AddFingerprintDialog.qml"))
         }
 

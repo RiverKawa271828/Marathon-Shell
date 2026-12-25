@@ -32,7 +32,7 @@
 # modprobe config to allow both the PAS remoteprocs and IPA to probe.
 pkgname=device-meizu-meizu20-marathon
 pkgver=1.0.0
-pkgrel=24
+pkgrel=25
 pkgdesc="Meizu 20 Marathon session, UI profile and hardware services"
 url="https://github.com/RiverKawa271828/Marathon-Shell"
 arch="aarch64"
@@ -99,6 +99,7 @@ source="device-profile.conf meizu20-shell-session meizu20-eglfs-kms.json
  qbootctl-meizu.service devshell.service
  meizu20-retire-mmrescue.conf meizu-power-config.sh meizu-power-config.service meizu-background-a510.conf
  fprintd-vdev.conf fingerprint-sensor.conf
+ marathon-fp-hal.service hal.conf marathon-fp-hal qfs4008-tee-probe fingerprint.elf
  "
 
 build() {
@@ -273,17 +274,28 @@ package() {
 
 	install -Dm755 "$srcdir/meizu-call-audio" "$pkgdir/usr/lib/meizu20/meizu-call-audio"
 
-	# Fingerprint bridge (qfs4008-linux P4.2): the QFS4008 sensor speaks
+	# Fingerprint stack (qfs4008-linux P4.5): the QFS4008 sensor speaks
 	# TrustZone only, so fprintd sees it as a libfprint virtual storage
-	# device on the socket marathon-fp-hal feeds. The HAL itself and
-	# fprintd land via P4.5 image integration; the drop-in is inert
-	# until then.
+	# device on the socket marathon-fp-hal feeds. The HAL, its C core
+	# probe, the signed TA image and the fprintd drop-in all come from
+	# this package; the kernel package provides the RPMB listener and
+	# CONFIG_MEIZU_QFS4008_TRIAL module. The prebuilt binaries are the
+	# validated qfs4008-linux builds recorded in devices/meizu/meizu20/
+	# HANDOFF.md.
 	install -Dm644 "$srcdir/fprintd-vdev.conf" \
 		"$pkgdir/usr/lib/systemd/system/fprintd.service.d/50-meizu20-vdev.conf"
-	# Sensor placement for the lock screen ring + keyless listening
-	# (Security's fingerprintSensor* properties read this once).
 	install -Dm644 "$srcdir/fingerprint-sensor.conf" \
 		"$pkgdir/etc/marathon/fingerprint-sensor.conf"
+	install -Dm755 "$srcdir/marathon-fp-hal" \
+		"$pkgdir/usr/bin/marathon-fp-hal"
+	install -Dm755 "$srcdir/qfs4008-tee-probe" \
+		"$pkgdir/usr/bin/qfs4008-tee-probe"
+	install -Dm644 "$srcdir/fingerprint.elf" \
+		"$pkgdir/usr/lib/qfs4008/fingerprint.elf"
+	install -Dm644 "$srcdir/hal.conf" \
+		"$pkgdir/etc/marathon-fingerprint/hal.conf"
+	install -Dm644 "$srcdir/marathon-fp-hal.service" \
+		"$pkgdir/usr/lib/systemd/system/marathon-fp-hal.service"
 
 	# AudioReach voice call graphs (built from the Flyme ACDB by
 	# temp/meizu20-voice-audio/build-firmware.sh; the speaker graph is
@@ -329,7 +341,7 @@ aa42f11814a3110af42e535c8f32c0f972a7a8b166e27f6a817332c4273bfcee6ea755eb0e515683
 27a65df3d34733fd82a5459c9bd44358d9c4bb8c0a0d9e431b84b791db29cc0ec5761e6e86d9d74cc428301224c156bd094b1532c055ff48cf4291d93e841ebe  greetd-meizu20.toml
 eb67142506ac19a38f6578fbda84126fe4d0bacf9df3c796f9d5cccf44eee4d6e936c8ec6333cded2e52ac27ee9cd1bce2daea19a9e0394a42790597d4b85255  50-meizu20-session.conf
 ef5c1273c56ab1bd18cf183ed41efd948da8ecef6688f45d5c31cb23ca6e17e82da386a14499c6bf0a2f83833c7bbb52b92d3515ef9fdb3be0306279eeff7c93  60-meizu20-watchdog.conf
-2ecb59898c617fae1430051c9eb1b86b363a6f0bd14c69ae07d31873aa3001e16d55e33d7b9203b1f37a6d240722f0aa04a0e8b603f61412fd10c5747375b35e  50-device-meizu-meizu20-marathon.preset
+cfe81f828b714fec86109f9890b98751b601ce6812666f33a87fba23190ae2ccce0d66b4c2c9a0ae8e431977bde314f19cf487aec8a3f8691904328cba8b9f8a  50-device-meizu-meizu20-marathon.preset
 efc26aed138aad77b16de657c74395ba92aef8c5855554de88069f7e3956b7705a427c366b0d0f79113fdf26d779babe52da8d6befdb81370b01f42323917362  deckard.cfg
 2f0ce83b9aedcc5ef0ecc4005fc968304fc40fee5faf1cc67d0b7c1b6bb3f3d987c9b0743680e00db217d71ae9d850365a1df775dd8ffd7ddd8e58ada26ed12d  meizu-touch-load.sh
 48ef95afe39a985a923e786813bd822bd08afdf1702edb32f3ae25962bd92069ba3d4f65564aabf67e894bd296b59998035518fa7c75b56df8a138ad15a2e9a1  meizu-amps-load.sh
@@ -397,6 +409,11 @@ c33bd7cb8e0054144701c76db456c64c92f3631dabfd481a9ad47319a8edd868302514b2c692d205
 03110a4453e9a606175184a2ce52d8428261ea20cb8417d66152c8039ee58b7a8b06b3587981923f89de8a5643d9c8cc1b6e83038670967db46be9accf057bb0  meizu-power-config.sh
 01d9e0133ac19d28fabd7f37d89ba2f5e523f6380ba83dae0a585bc1a8cd8dd5a67f0c9a285fff0fa3afee0b882c8fb8c2313d809b24757649cf1034ad074915  meizu-power-config.service
 f56bae21485fb2a174d5fad5373a069ea2965b1982de34bfe9ad9a253b32b56b127c28270529509aed2fbd0ae8a8f283e615118390f8752086fc08d48fe4e673  meizu-background-a510.conf
-eeae59120fd34d9876a3a6afb1008d92b1c07566fd6f6b364d3ea81956a81c8df55c9e261e07953531354fdd877e92b323486781941c211f3deac2659d136182  fprintd-vdev.conf
+e6f419ddc7073856663605926b2e7b63d9d658c5b11bf781aee65125a7bde995614cb79ea1c9fa105a9e2788126b2fa0804c6f7e1f5509e610a350b77c1c75bd  fprintd-vdev.conf
 e8811bb021976fae8c77bc20aff5dbc06bffad7a2faa883ef1dba6de666e1d62afe7b17226ba4a286562fed2f64fd47a21644e0b53a657b819eb9185e2f21368  fingerprint-sensor.conf
+c21af37de4feca2ade081edf3892abc966f96c021766d6613dd39287ea576a196a5ead9ef2e0f7548ea63e4c485027112dbb878221e79d1001fa64a336dd35de  marathon-fp-hal
+0dea158a1a878449c2b250c2f150b1e86d7104c6208c8bd71dda2e58c1b3e18f99b539085422118e049e829c1808b5abfed4e58f7bb26ff27330877f4b14d961  qfs4008-tee-probe
+dab0a7a61bfc1f251bf0ad4844cbf6dd7a95d9939be29326760113be0a6ed1aa426634e908de518fb4279e261a14e9c33bd0a34d0ac1cfe214232739a1b51215  fingerprint.elf
+8f3fea2d8ce3b3800134de5f6c4889bed1fd0ad529926524a51036efbe4a0b74e0c1ac3be862a84d4afb357a1a79d9c20377aceaba5be0e7ab1b325378efea3f  hal.conf
+8253eca3a943decc2813b030dcb48b083090ed8a5adc20085e9ea04518ffcf95cccbcb35466f5ed212fa232e3155915fb45102239734ab83e012b137b981b341  marathon-fp-hal.service
 "

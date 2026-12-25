@@ -2367,3 +2367,59 @@ commit+push 后 CI 才能编进镜像；当前手机上手动装的固件随刷�
 切换器不会显示设备配置中标为 0 的辅助镜头。人像模式接入时，先核实
 Bayer 排列、曝光和增益，验证 GN5 与 5E9 能否同时稳定取流并记录帧时间戳。
 再做内外参和畸变标定，验证两路对齐、景深遮罩、人物边缘和虚化稳定性。
+
+### 2026-12-25 · 下个会话优先继续魅族 20 屏下指纹
+
+用户已刷入 26122403（Marathon 0380a7772，7.4.0 #197，包 r196）。
+开机到图形目标约 24.9 秒，传感器等待 13.2 秒，PMIC RTC 已接管校时。
+用户确认开机彩块息屏再亮可恢复，暂缓排查。错误日志在本地
+`temp/boot196.L2P0FR/log`。本次验收没有测试指纹。
+
+1. 先到同级仓库 `../qfs4008-linux`（交接时 main 80e0713，工作区干净），
+   读 `run/roundS/roundS-NOTES.md`、`docs/meizu20/codex-task-20261224.md`
+   和 `docs/meizu20/codex-handoff.md`。本文件 12 月 14 日的 -90 记录是历史背景。
+2. **上次指纹试验后已经重刷系统**。先通过 USB SSH 核对当前镜像、
+   marathon-fp-hal 单元与日志、fprintd 枚举、设备配置和已部署版本。
+   先确认旧会话故障是否仍存在，再决定是否需要恢复服务。保持 PIN 回退，
+   persist 只读，不记录指纹图像、模板、令牌或凭据。
+3. Marathon 工作区仍有 5 处未提交改动，涉及设备包和 marathon-shell 的
+   APKBUILD、fingerprint-sensor.conf、tools/marathon-fingerprint/marathon-fingerprint
+   及 tests/packaging/test-fingerprint.sh。先看 git diff，保留已有工作。
+   配置因缺少可信录入授权提供方而设置 enrollment-disabled=true，
+   不能据此假定设置页已支持录入。先核实可信授权路径，再验证设置页、
+   取消后会话释放及锁屏验证。需要按手指时通知用户。
+4. 本次运行 `sh tests/packaging/test-fingerprint.sh "$PWD/tools/marathon-fingerprint/marathon-fingerprint"`
+   返回 PASS，覆盖模拟命令。录入与解锁仍待实机验收。
+
+### 2026-12-25 · 重刷后屏下指纹复核
+
+优先读同级仓库 [真机与可信授权交接](../../../../qfs4008-linux/docs/meizu20/handoff-20261225.md)。7.4.0 真机只有 fprintd 虚拟读头，缺少 marathon-fp-hal 单元。Deckard 注册了软件 Gatekeeper。新增的授权接口仅通过模拟测试，原厂服务连接、录入和解锁尚未验收。设置页与首次设置已在源码中读取录入禁用标志，真机尚未部署。保留两仓库未提交改动。
+
+### 2026-12-25 · 屏下指纹日用收尾（工作树未提交，真机已部署）
+
+接上一节「重刷后屏下指纹复核」。本轮把屏下指纹从「手工 arm + 临时模块」收成日用闭环，源码改动保留在两仓工作树（未提交，待用户确认推送/CI）：
+
+- **自动布防**：`qfs4008-linux` HAL 新增 `watch.rs`，用 `gdbus monitor` 监听 fprintd `VerifyFingerSelected` + `finger-needed`，锁屏 `VerifyStart` 后自动跑 TA 112 轮询、命中/拒绝投一次 `SCAN`、fprintd 取消/收屏立即停；不依赖 Shell 额外调用。`verify`/`enroll` 会话开头先同步 vdev registry；arm 客户端断开即 107 展开。
+- **自动录入 arm**：`tools/marathon-fingerprint/marathon-fingerprint` 在 enroll 时先起 `marathon-fp-hal --arm-enroll "$user"` 再起 `fprintd-enroll`；取消杀两个客户端。helper 模拟测试 `tests/packaging/test-fingerprint.sh` PASS（含成功/取消 arm 断言）。
+- **开机自启/打包**：
+  - `linux-meizu-meizu20` r197：0011 legacy RPMB listener（`CONFIG_QCOM_QSEE_RPMB=y`，`matrix` 激活语义）、0012 qcomtee large-shm（20MiB）、0013 in-tree `meizu_qfs4008_trial` 模块（`=m`）；13 个 patch 应用、`olddefconfig`、模块编译通过（未本地整编完整镜像）。
+  - `device-meizu-meizu20-marathon` r25：打包 `marathon-fp-hal`、`qfs4008-tee-probe`、`fingerprint.elf`、`hal.conf`、`marathon-fp-hal.service`；drop-in `[Install]` + preset 启用 HAL 与 fprintd；`fingerprint-sensor.conf` 去掉 `enrollment-disabled=true`（录入开放）。
+  - `marathon-shell` r608（含 Settings/OOBE 录入页按压区圆圈 `sensorTarget`、`fingerprintEnrollmentDisabled` 状态读取）。
+- **真机（08:40 CST，生产布局已部署）**：`/usr/bin/marathon-fp-hal`、`/usr/bin/qfs4008-tee-probe`、`/usr/lib/qfs4008/fingerprint.elf`、`/etc/marathon-fingerprint/hal.conf`、`marathon-fp-hal.service` (enabled)、`fprintd.service` (enabled)；`/lib/modules/7.4.0/extra/meizu_qfs4008_trial.ko` + depmod；`qcomtee.ko.zst` 换 patched large-shm（stock 留 `.stock` 备份）；当前仍运行 #198 内核（ESP 手刷版）。`fprintd-list user` 仍见 `right-thumb`（本地 stub 在测试中曾被 fprintd 替换逻辑删掉，已按原 89 字节恢复）。
+- **已验证**：服务启动链（ExecStartPre RPMB EBUSY 忽略 + modprobe 成功）、自动 verify 布防与取消、helper 自动 enroll 打开/取消 301→107、TA 无残留闩、`fprintd-list` 正常。
+- **待用户配合验收**：① 按已录手指确认 `verify-match`；② 重启后确认服务/模块/RPMB 自启、`right-thumb` 保留、锁屏按手指解锁；③ Settings/OOBE 录入新手指（Shell 新 UI 圆圈 + 自动 enroll）；④ 确认提交推送与 CI 出 r197 内核/新镜像。详见 qfs4008-linux `docs/meizu20/handoff-20261225.md` 末节。
+
+#### 2026-12-25 09:00 · 重启自启验证与 service ordering 修复
+
+- 08:54 真机锁屏自动解锁成功（power wake → Shell VerifyStart → HAL 自动
+  arm → HIT → `Authentication success: user=user method=fingerprint`）。
+- 08:55 重启验证：08:57:48 HAL/fprintd active；dmesg 显示
+  `qsee-rpmb register ret=0 (21.798s)`、trial irq 256/257、qcomtee
+  srcversion B8227FBF…（large-shm）自动加载；`right-thumb` 模板与
+  89B fprintd stub 保留，`fprintd-list user` 正常。
+- 修复关机 ordering cycle：HAL unit 去掉 `After=multi-user.target` /
+  `ConditionPathExists`, 改 `After=local-fs.target
+  systemd-udev-trigger.service` + `ExecStartPre` 等 `/dev/tee0`；新单元
+  已装入设备包并部署到手机（未重启）。
+- 补回 `fprintd-vdev.conf` `FP_VIRTUAL_DEVICE_HOT_SECONDS=-1`（丢此行
+  会让虚拟设备 3 分钟后 TOO_HOT；已回写仓库/设备包/手机）。
