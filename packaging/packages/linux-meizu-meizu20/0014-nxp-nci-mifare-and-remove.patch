@@ -1,0 +1,157 @@
+--- a/drivers/nfc/nxp-nci/core.c
++++ b/drivers/nfc/nxp-nci/core.c
+@@ -124,6 +124,7 @@
+ };
+ 
+ static const struct nci_ops nxp_nci_ops = {
++	.mifare_interface = 0x80,
+ 	.open = nxp_nci_open,
+ 	.close = nxp_nci_close,
+ 	.send = nxp_nci_send,
+@@ -186,15 +187,15 @@
+ 		nxp_nci_fw_work_complete(info, -ESHUTDOWN);
+ 	cancel_work_sync(&info->fw_info.work);
+ 
++	/* Unregister may call close, which takes info_lock. */
++	nci_unregister_device(ndev);
+ 	mutex_lock(&info->info_lock);
+ 
+ 	if (info->phy_ops->set_mode)
+ 		info->phy_ops->set_mode(info->phy_id, NXP_NCI_MODE_COLD);
+ 
+-	nci_unregister_device(ndev);
++	mutex_unlock(&info->info_lock);
+ 	nci_free_device(ndev);
+-
+-	mutex_unlock(&info->info_lock);
+ }
+ EXPORT_SYMBOL(nxp_nci_remove);
+ 
+--- a/include/net/nfc/nci_core.h
++++ b/include/net/nfc/nci_core.h
+@@ -63,6 +63,8 @@
+ };
+ 
+ struct nci_ops {
++	/* Optional vendor protocol and interface with identical IDs. */
++	u8 mifare_interface;
+ 	int   (*init)(struct nci_dev *ndev);
+ 	int   (*open)(struct nci_dev *ndev);
+ 	int   (*close)(struct nci_dev *ndev);
+--- a/include/net/nfc/nfc.h
++++ b/include/net/nfc/nfc.h
+@@ -90,6 +90,7 @@
+  * @ats: Answer To Select returned by an ISO 14443 Type A target upon activation
+  */
+ struct nfc_target {
++	u8 mifare_protocol;
+ 	u32 idx;
+ 	u32 supported_protocols;
+ 	u16 sens_res;
+--- a/net/nfc/nci/core.c
++++ b/net/nfc/nci/core.c
+@@ -188,6 +188,16 @@
+ 	*num = 0;
+ 
+ 	/* by default mapping is set to NCI_RF_INTERFACE_FRAME */
++	/* The Meizu controller accepts the proprietary mapping but omits
++	 * it from CORE_INIT_RSP.
++	 */
++	if (ndev->ops->mifare_interface) {
++		cfg[*num].rf_protocol = ndev->ops->mifare_interface;
++		cfg[*num].mode = NCI_DISC_MAP_MODE_POLL;
++		cfg[*num].rf_interface = ndev->ops->mifare_interface;
++		(*num)++;
++	}
++
+ 	for (i = 0; i < ndev->num_supported_rf_interfaces; i++) {
+ 		if (ndev->supported_rf_interfaces[i] ==
+ 		    NCI_RF_INTERFACE_ISO_DEP) {
+@@ -322,7 +332,11 @@
+ 		break;
+ 
+ 	default:
+-		cmd.rf_interface = NCI_RF_INTERFACE_FRAME;
++		if (ndev->ops->mifare_interface &&
++		    cmd.rf_protocol == ndev->ops->mifare_interface)
++			cmd.rf_interface = cmd.rf_protocol;
++		else
++			cmd.rf_interface = NCI_RF_INTERFACE_FRAME;
+ 		break;
+ 	}
+ 
+@@ -945,7 +959,7 @@
+ 		if (protocol == NFC_PROTO_JEWEL)
+ 			param.rf_protocol = NCI_RF_PROTOCOL_T1T;
+ 		else if (protocol == NFC_PROTO_MIFARE)
+-			param.rf_protocol = NCI_RF_PROTOCOL_T2T;
++			param.rf_protocol = nci_target->mifare_protocol ?: NCI_RF_PROTOCOL_T2T;
+ 		else if (protocol == NFC_PROTO_FELICA)
+ 			param.rf_protocol = NCI_RF_PROTOCOL_T3T;
+ 		else if (protocol == NFC_PROTO_ISO14443 ||
+--- a/net/nfc/nci/ntf.c
++++ b/net/nfc/nci/ntf.c
+@@ -321,7 +321,9 @@
+ 
+ 	if (rf_protocol == NCI_RF_PROTOCOL_T1T)
+ 		protocol = NFC_PROTO_JEWEL_MASK;
+-	else if (rf_protocol == NCI_RF_PROTOCOL_T2T)
++	else if (rf_protocol == NCI_RF_PROTOCOL_T2T ||
++		 (ndev->ops->mifare_interface &&
++		  rf_protocol == ndev->ops->mifare_interface))
+ 		protocol = NFC_PROTO_MIFARE_MASK;
+ 	else if (rf_protocol == NCI_RF_PROTOCOL_ISO_DEP)
+ 		if (rf_tech_and_mode == NCI_NFC_A_PASSIVE_POLL_MODE)
+@@ -345,6 +347,8 @@
+ 	if (rf_tech_and_mode == NCI_NFC_A_PASSIVE_POLL_MODE) {
+ 		nfca_poll = (struct rf_tech_specific_params_nfca_poll *)params;
+ 
++		if (protocol == NFC_PROTO_MIFARE_MASK)
++			target->mifare_protocol = rf_protocol;
+ 		target->sens_res = nfca_poll->sens_res;
+ 		target->sel_res = nfca_poll->sel_res;
+ 		target->nfcid1_len = nfca_poll->nfcid1_len;
+--- a/net/nfc/rawsock.c
++++ b/net/nfc/rawsock.c
+@@ -76,6 +76,14 @@
+ 		sk->sk_shutdown |= SEND_SHUTDOWN;
+ 		cancel_work_sync(&nfc_rawsock(sk)->tx_work);
+ 		rawsock_write_queue_purge(sk);
++
++		/* The final socket reference may be dropped by NCI RX work.
++		 * Deactivate here so dev_down can flush RX while holding the
++		 * device lock without waiting for a destructor taking it.
++		 */
++		nfc_deactivate_target(nfc_rawsock(sk)->dev,
++				      nfc_rawsock(sk)->target_idx,
++				      NFC_TARGET_MODE_IDLE);
+ 	}
+ 
+ 	sock_orphan(sk);
+@@ -317,9 +325,6 @@
+ 	pr_debug("sk=%p\n", sk);
+ 
+ 	if (sk->sk_state == TCP_ESTABLISHED) {
+-		nfc_deactivate_target(nfc_rawsock(sk)->dev,
+-				      nfc_rawsock(sk)->target_idx,
+-				      NFC_TARGET_MODE_IDLE);
+ 		nfc_put_device(nfc_rawsock(sk)->dev);
+ 	}
+ 
+--- a/net/nfc/nci/data.c
++++ b/net/nfc/nci/data.c
+@@ -298,6 +298,14 @@
+ 		/* frame I/F => remove the status byte */
+ 		pr_debug("frame I/F => remove the status byte\n");
+ 		status = skb->data[skb->len - 1];
++		/* An NXP Classic write ACK has four valid bits. Treat it
++		 * as a completed exchange and pass the ACK to userspace.
++		 */
++		if (ndev->ops->mifare_interface &&
++		    ndev->target_active_prot == NFC_PROTO_MIFARE &&
++		    skb->len == 3 && skb->data[0] == 0x10 &&
++		    skb->data[1] == 0x0a && status == 0x14)
++			status = 0;
+ 		skb_trim(skb, (skb->len - 1));
+ 	}
+ 

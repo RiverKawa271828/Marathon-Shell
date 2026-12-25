@@ -27,7 +27,7 @@
 # dropped (-74.3 mW idle), and build/package narrowed to single DTB + Image.
 pkgname=linux-meizu-meizu20
 pkgver=7.4
-pkgrel=198
+pkgrel=199
 _source_tag=v7.4-r193
 _flavor="meizu-meizu20"
 pkgdesc="Mainline kernel for Meizu 20 (SM8550)"
@@ -70,6 +70,7 @@ source="linux-meizu-meizu20-fork-$_source_tag.tar.gz::https://github.com/RiverKa
 	0011-firmware-qcom-legacy-qsee-rpmb-listener.patch
 	0012-tee-qcomtee-allow-large-inbound-shm.patch
 	0013-meizu20-qfs4008-sensor-irq-module.patch
+	0014-nxp-nci-mifare-and-remove.patch
 	config-$_flavor.$arch
 	"
 builddir="$srcdir/linux-meizu-meizu20-fork-v$pkgver"
@@ -127,6 +128,7 @@ package() {
 }
 
 sha512sums="
+17d545de433cd3599fa5751751c9c3b122d465468d6ed81473ce482ddc53a6d40ac7ec1f222f137b0590cba9a0e13e3efff75d806ec12e12bb6e68f2b59d9120  0014-nxp-nci-mifare-and-remove.patch
 1a54c2fdaead9ec26bfa078e600f65a049adeb2e820b6daa3d41859ba2eb758442210260c2ecad1281224d806255934ae811bb8265e46101e70d228588b7a74c  0001-dt-bindings-media-add-giantec-gt9764.patch
 dce5479e63a7542427b4943234e68bff5e029dfeb797cba5b55ab5ee390d5ee99c8ae84db968eaf3b4166f03f6125d2d1f02379c11d444ba5cffb1f2c71a6eb0  0002-meizu20-connect-gn5-focus-lens.patch
 29af26d68221b65ccb3f990201920b037c414dddf133577e6204c9ff80d9559ee5fb4b1904dde4e645ee2b4d5c7abdc42bab4b88c59b722ad07d794170fd3f4e  0003-meizu20-audioreach-voice.patch
