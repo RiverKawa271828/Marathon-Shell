@@ -2434,3 +2434,14 @@ Bayer 排列、曝光和增益，验证 GN5 与 5E9 能否同时稳定取流并�
   HAL 最终部署 `4e535c64…`（干净构建）。
 - 设备包 APKBUILD 加 `options="!check !strip"`（TA ELF 无 section，abuild strip 失败
   导致首轮 CI meizu-small 失败）。
+
+#### 2026-12-25 19:30 · 热更新 r609 与录入未定论
+
+- Shell r609 热更新到手机（备份 `/home/user/shell-r607-backup.tar`），19:24 锁屏指纹
+  解锁成功；Settings 添加 right-index 时 HAL 打开 301 并扫到 18 帧部分覆盖但无
+  `0x640101` accepted；怀疑旧 TA 存储/孤儿模板状态，用户决定重刷新 CI 镜像
+  `meizu20-duranium-20261225-7bc92aa`（26122501，commit 7bc92aa1e，shell r609 /
+  device r25 / kernel r197，run 51700394126 全绿）。
+- 下会话先按 qfs4008-linux handoff 末节验证干净 OOBE 录入（0/9，按住 2–3 秒再抬，
+  一次一格，共 9 次），再测锁屏解锁/重启持久化；CI artifact 下载慢，可用 release
+  asset（ci-packages）路径。
