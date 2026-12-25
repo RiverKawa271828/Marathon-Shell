@@ -915,7 +915,7 @@ Item {
 
     // The lock surface spans the panel. Keep the physical press target
     // fixed even when the hints move or the clock changes size.
-    Rectangle {
+    Silica.FingerprintRing {
         objectName: "unlockPrintPinned"
 
         readonly property bool reading: lockScreen.fingerprintReading || lockScreen.fingerprintTouching
@@ -923,10 +923,6 @@ Item {
         x: Security.fingerprintSensorX() - width / 2
         y: Security.fingerprintSensorY() - height / 2
         width: Security.fingerprintSensorSize()
-        height: width
-        radius: width / 2
-        color: "transparent"
-        border.width: Math.max(3, Math.round(width * 0.025))
         border.color: lockScreen.fingerprintMissed ? Silica.Theme.errorColor : reading || lockScreen.fingerprintMatched ? Silica.Theme.highlightColor : hintTone.glyph
         opacity: reading || lockScreen.fingerprintMatched || lockScreen.fingerprintMissed ? 1 : 0.75
 

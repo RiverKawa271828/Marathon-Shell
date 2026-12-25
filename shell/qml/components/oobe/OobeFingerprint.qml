@@ -144,7 +144,7 @@ Item {
 
     // Under-display sensor: the centred print shows progress, but the
     // thumb must rest on the fixed panel position at the bottom.
-    Rectangle {
+    Silica.FingerprintRing {
         id: sensorTarget
 
         objectName: "sensorTarget"
@@ -165,10 +165,6 @@ Item {
         }
         y: Security.fingerprintSensorY() - panelTop - height / 2
         width: Security.fingerprintSensorSize()
-        height: width
-        radius: width / 2
-        color: "transparent"
-        border.width: Math.max(3, Math.round(width * 0.025))
         border.color: rejectFlash.running || root.phase === "failed" ? Silica.Theme.errorColor : Silica.Theme.highlightColor
         opacity: Security.fingerprintTouching ? 1 : 0.75
         z: 2

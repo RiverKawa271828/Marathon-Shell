@@ -144,6 +144,7 @@ TestCase {
         Security.appViewportTop = 116;
         const e = openEnrollment();
         const ring = child(e.page, "sensorTarget");
+        compare(ring.border.width, 7);
         compare(ring.x + ring.width / 2, 540);
         compare(ring.y + ring.height / 2 + Security.appViewportTop, 1796);
         Security.appViewportTop = 70;
