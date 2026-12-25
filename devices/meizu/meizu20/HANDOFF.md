@@ -2423,3 +2423,14 @@ Bayer 排列、曝光和增益，验证 GN5 与 5E9 能否同时稳定取流并�
   已装入设备包并部署到手机（未重启）。
 - 补回 `fprintd-vdev.conf` `FP_VIRTUAL_DEVICE_HOT_SECONDS=-1`（丢此行
   会让虚拟设备 3 分钟后 TOO_HOT；已回写仓库/设备包/手机）。
+
+#### 2026-12-25 09:15 · 录入进度/解锁假失败修复
+
+- 录入：HAL 不再预投重复检查 SCAN，等 fprintd identify 动作就绪后由第一下触摸完成
+  重复检查；后续每按一次（约 1s 再抬指）推进一格，共 9 格；按住不再跳格。Shell
+  `Security.rs` 在 helper 拉起后轮询 fprintd `num-enroll-stages`/`scan-type`，读到
+  press 后更新页面 9 格（marathon-shell r609）。
+- 解锁假失败：清掉孤儿 `vdev-map` 槽 1（仅留 `3 12 user`）和残留 helper/claim 进程；
+  HAL 最终部署 `4e535c64…`（干净构建）。
+- 设备包 APKBUILD 加 `options="!check !strip"`（TA ELF 无 section，abuild strip 失败
+  导致首轮 CI meizu-small 失败）。

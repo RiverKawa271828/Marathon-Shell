@@ -2043,6 +2043,29 @@ async fn enroll_fingerprint(
         Some(path) => fprint_device(path).await.ok(),
         None => None,
     };
+    // fprintd reports the virtual driver's defaults (6 stages, swipe) until
+    // the HAL pushes the device's real stage count/scan type after the helper
+    // claims it. Poll briefly so the page shows 9/press, not the defaults.
+    let mut stages = stages;
+    if let Some(device) = &device {
+        for _ in 0..60 {
+            let new_stages = device.num_enroll_stages().await.unwrap_or(0);
+            let new_scan = device.scan_type().await.unwrap_or_default();
+            if new_stages > 0 && new_scan == "press" {
+                stages = new_stages;
+                let (s2, t2) = (new_stages, new_scan);
+                qt.queue(move |mut obj| {
+                    let mut rust = obj.as_mut().rust_mut();
+                    rust.enroll_stages = s2;
+                    rust.scan_type = t2;
+                    obj.fingerprint_changed();
+                })
+                .ok();
+                break;
+            }
+            Timer::after(Duration::from_millis(25)).await;
+        }
+    }
     let touching = async {
         match &device {
             Some(device) => watch_finger(qt, device).await,
