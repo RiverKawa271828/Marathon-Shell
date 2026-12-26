@@ -14,7 +14,7 @@ root) and writes its device layer: the files of the manifest's [layer]
 packages, /boot, the kernel's modules and the manifest's [layer] paths.
 With --system it also writes the rest as the system image. With
 --system-image it checks that the root's other packages, users and groups
-are all in that image, so the device can run on it. Either way it refuses
+are all in that image and uses its version as SYSTEM_MIN. Either way it refuses
 a device layer with an ELF that links a system library, or that needs a
 system package the system does not have.
 
@@ -292,8 +292,15 @@ def split(args):
     if not layer.get("packages") or missing:
         fail(f"{device}: [layer] packages not installed in {root}: {missing or 'none listed'}")
     packages = set(layer["packages"])
-    owner = {f: name for name, pkg in db.items() for f in pkg["files"]}
-    files = {f for name in packages for f in db[name]["files"]}
+    # apk records lib/firmware even on usr-merged roots. tar walks the
+    # physical usr/lib/firmware tree. Do not resolve a file's own symlink.
+    merged = (root / "lib").is_symlink() and os.readlink(root / "lib") in ("usr/lib", "/usr/lib")
+
+    def installed_path(path):
+        return "usr/" + path if merged and path.startswith("lib/") else path
+
+    owner = {installed_path(f): name for name, pkg in db.items() for f in pkg["files"]}
+    files = {installed_path(f) for name in packages for f in db[name]["files"]}
     trees = DEVICE_TREES + tuple(p.strip("/") for p in layer.get("paths", []))
 
     def is_device(path):
@@ -306,7 +313,16 @@ def split(args):
     device_files = sorted(f for f in walked if is_device(f))
 
     problems = elf_problems(root, device_files, owner)
+    system_min = args.version
     if args.system_image:
+        # The supplied image is the compatibility baseline for a device-only
+        # build. Requiring the new device version here would reject that pair.
+        baseline = read_trailer(args.system_image)
+        if (baseline.get("KIND"), baseline.get("ID"), baseline.get("ARCH")) != ("system", SYSTEM_ID, ARCH):
+            fail(f"{args.system_image}: expected a {SYSTEM_ID} {ARCH} system image")
+        if int(baseline["PLATFORM_LEVEL"]) > platform_level():
+            fail(f"{args.system_image}: platform level exceeds this device layer")
+        system_min = baseline["VERSION"]
         system_db = apk_db(image_cat(args.system_image, "/usr/lib/apk/db/installed"))
         lacking = sorted(set(db) - packages - set(system_db))
         problems += [f"{name} {db[name]['version']} is in {device}'s root but not in the system image"
@@ -331,7 +347,7 @@ def split(args):
     image_id = f"{device}-device_{variant}_{release_id}"
     extension = (f"ID={field(release, 'ID')}\nVERSION_ID={release_id}\nARCHITECTURE={ARCH}\n"
                  f"MARATHON_DEVICE={device}\nMARATHON_LAYER_VERSION={args.version}\n"
-                 f"MARATHON_PLATFORM_LEVEL={level}\nMARATHON_SYSTEM_MIN={args.version}\n")
+                 f"MARATHON_PLATFORM_LEVEL={level}\nMARATHON_SYSTEM_MIN={system_min}\n")
     transfers = {str(t.relative_to(root)): t.read_text().replace("@LAYER_VERSION@", args.version).encode()
                  for t in sorted((root / "usr/lib/sysupdate.device.d").glob("*.transfer"))}
     build(root, out / image_id / f"{image_id}_{args.version}.erofs",
@@ -340,7 +356,7 @@ def split(args):
            "usr/lib/marathon/layer/requires": requires.encode(),
            "usr/lib/marathon/layer/packages": "".join(f"{n}\n" for n in sorted(packages)).encode(), **transfers},
           {"KIND": "device", "ID": device, "VERSION": args.version, "ARCH": ARCH,
-           "PLATFORM_LEVEL": level, "SYSTEM_MIN": args.version, "REQUIRES": " ".join(requires.split())})
+           "PLATFORM_LEVEL": level, "SYSTEM_MIN": system_min, "REQUIRES": " ".join(requires.split())})
     if args.system:
         image_id = f"{SYSTEM_ID}_{variant}_{release_id}"
         system_release = os_release(release, IMAGE_ID=SYSTEM_ID, IMAGE_VERSION=args.version,

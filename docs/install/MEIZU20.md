@@ -53,6 +53,34 @@ mkosi bake) and then assembles the flashable pair in
 The wrapper refuses output if the ESP kernel and the root's
 `/usr/lib/modules` are not the same kernel apk build (the two-legs rule).
 
+### Optional offline layer build
+
+Select `meizu-meizu20` and enable `layers` in the Image workflow, or run
+`MARATHON_LAYERS=1 ./scripts/build-meizu20-image.sh`. The normal ext4, ESP
+and Mu artifacts remain available. The additional `layers/` directory
+contains a system EROFS, a Meizu device EROFS and SHA256SUMS. **Do not
+flash the EROFS files.** Mu boots the ext4 root. Layer selection at boot,
+rollback and OTA delivery still require a Meizu-specific implementation.
+
+To test a newer device layer with an existing system image, use a fresh
+output directory and the newly built root. A directory works without root
+privileges. Mounting an ext4 file requires root.
+
+```sh
+scripts/layers/split-meizu20-image.sh "$NEW_ROOT" "$NEW_VERSION" "$OUT" "$SYSTEM_EROFS"
+```
+
+Use an eight-digit YYMMDDNN version. This writes only the device layer and
+its checksum, after checking the supplied system's packages, accounts,
+platform level and the two verity trees. The system image stays unchanged.
+The full wrapper also accepts `MEIZU20_SYSTEM_IMAGE` with `MARATHON_LAYERS=1`.
+
+The device manifest assigns the kernel, firmware, base device and overlay
+to the device layer. Helpers linked to system libraries, including the GNSS
+XTRA subpackage, stay on the system side. The current system is derived
+from the Meizu build and still contains downstream userland changes.
+Compatibility with a stock Q25 or MP01 system has not been established.
+
 ## 2. Flash
 
 Reboot the phone to the bootloader from the running system

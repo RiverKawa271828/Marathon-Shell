@@ -32,6 +32,8 @@
 #
 # Env:
 #   MARATHON_BUILD_DIR        as for scripts/build-image.sh
+#   MARATHON_LAYERS=1         also emit offline EROFS layers, without changing Mu boot
+#   MEIZU20_SYSTEM_IMAGE      optional existing system EROFS for a device-only split
 #   MEIZU20_IMAGE_OUT         output directory
 #   MEIZU20_NO_SPACE_CHECK    skip the free-space check
 set -euo pipefail
@@ -40,6 +42,10 @@ REPO="$(dirname "$SCRIPT_DIR")"
 
 DEST="${MEIZU20_IMAGE_OUT:-${MARATHON_BUILD_DIR:-$HOME/.cache/marathon-build}/meizu20}"
 
+required=12
+if [ "${MARATHON_LAYERS:-0}" = 1 ]; then
+    required=18
+fi
 if [ -z "${MEIZU20_NO_SPACE_CHECK:-}" ]; then
     # GiB the parts need, summed per filesystem (root 8G, its zst ~4G, the
     # ESP ~0, mkosi's workspace/output on top).
@@ -54,8 +60,8 @@ if [ -z "${MEIZU20_NO_SPACE_CHECK:-}" ]; then
         probe="$dir"
         while [ ! -d "$probe" ]; do probe="$(dirname "$probe")"; done
         avail=$(df --output=avail -BG "$probe" | tail -1 | tr -dc 0-9)
-        [ "$avail" -ge 12 ] || {
-            echo "error: $dir has ${avail} GiB free; the build needs ~12 GiB there" >&2
+        [ "$avail" -ge "$required" ] || {
+            echo "error: $dir has ${avail} GiB free; the build needs ~$required GiB there" >&2
             exit 1
         }
     done
@@ -98,7 +104,8 @@ if [ "$(uname -m)" != "aarch64" ]; then
     echo "==> foreign-arch apk builds: arm64 containers under qemu-user binfmt (emulated; expect slow first builds, ccache warms them)"
 fi
 
-bash "$SCRIPT_DIR/build-image.sh" meizu-meizu20 "$@"
+# Meizu boots an ext4 root. Never select carrier initramfs or OTA templates.
+MARATHON_LAYERS=0 bash "$SCRIPT_DIR/build-image.sh" meizu-meizu20 "$@"
 [ "${PACKAGES_ONLY:-0}" -eq 0 ] || exit 0
 
 DURANIUM_DIR="${MARATHON_BUILD_DIR:-$HOME/.cache/marathon-build}/duranium"
@@ -214,3 +221,8 @@ echo "==> $DEST/$NAME.mu.img  (paired Mu for boot_b)"
 echo "==> $DEST/$NAME.esp.img  (flash to recovery_a)"
 echo "==> $DEST/$NAME.root.ext4  (flash to userdata)"
 cat "$DEST/$NAME.SHA256SUMS"
+
+if [ "${MARATHON_LAYERS:-0}" = 1 ]; then
+    bash "$SCRIPT_DIR/layers/split-meizu20-image.sh" "$DEST/$NAME.root.ext4" "$VERSION" "$DEST/layers" \
+        "${MEIZU20_SYSTEM_IMAGE:-}"
+fi

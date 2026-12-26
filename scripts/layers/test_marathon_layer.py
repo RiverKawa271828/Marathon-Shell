@@ -95,6 +95,18 @@ class LayerCase(unittest.TestCase):
         return self.run_tool("split", "--root", root, "--manifest", self.manifest, "--version", "26121901",
                              "--out", self.tmp / "out", *extra, check=check)
 
+    def test_usr_merged_firmware_follows_its_package(self):
+        root = make_root(self.tmp / "root", BASE)
+        (root / "lib").symlink_to("usr/lib")
+        db = root / "usr/lib/apk/db/installed"
+        db.write_text(db.read_text().replace("F:usr/lib/firmware", "F:lib/firmware"))
+        self.split(root, "--system")
+        images = list((self.tmp / "out").glob("*/*.erofs"))
+        self.assertEqual(len(images), 2)
+        for image in images:
+            _, files = self.listing(image)
+            self.assertEqual("usr/lib/firmware/acme.bin" in files, "-device_" in image.name)
+
     def test_split_puts_device_files_in_the_layer_and_the_rest_in_the_system(self):
         root = make_root(self.tmp / "root", BASE)
         for rel in ("usr/lib/sysupdate.d/marathon-10-system.transfer",
@@ -141,6 +153,52 @@ class LayerCase(unittest.TestCase):
         other = make_root(self.tmp / "other", BASE)
         self.run_tool("split", "--root", other, "--manifest", self.manifest, "--version", "26121902",
                       "--out", self.tmp / "out2", "--system-image", system)
+
+        device, = (self.tmp / "out2").glob("*/*.erofs")
+        self.run_tool("check", "--system", system, device)
+        self.assertEqual(layer.read_trailer(device)["SYSTEM_MIN"], "26121901")
+        self.assertIn("MARATHON_SYSTEM_MIN=26121901", layer.image_cat(
+            device, "/usr/lib/extension-release.d/extension-release.acme-phone-device"))
+
+    def test_meizu_offline_pair_and_device_only_rebuild(self):
+        helper = TOOL.with_name("split-meizu20-image.sh")
+        packages = {
+            "linux-meizu-meizu20": ("7.4-r199", {
+                "usr/lib/modules/6.18.0/kernel/dummy.ko": b"module",
+                "boot/vmlinuz-efi": b"kernel", "boot/dtbs/qcom/sm8550-meizu-20.dtb": b"dtb"}, ()),
+            "device-meizu-meizu20": ("1-r0", {"etc/machine-info": b"device"}, ()),
+            "firmware-meizu-meizu20": ("1-r0", {"usr/lib/firmware/qcom/sm8550/adsp.bin": b"dsp"}, ()),
+            "device-meizu-meizu20-marathon": ("1-r30", {
+                "usr/lib/firmware/qcom/sm8550/meizu/voice-earpiece.mzv": b"earpiece",
+                "usr/lib/firmware/qcom/sm8550/meizu/voice-speaker.mzv": b"speaker",
+                "usr/lib/firmware/qfs4008/fingerprint.elf": b"trusted app",
+                "usr/lib/meizu20/meizu-call-audio": b"audio",
+                "etc/marathon/device-profile.conf": b"profile"}, ()),
+            "device-meizu-meizu20-marathon-gnss": ("1-r30", {
+                "usr/libexec/meizu20/meizu-gnss-xtra": b"xtra"}, ()),
+            "marathon-shell": BASE["marathon-shell"],
+        }
+        root = make_root(self.tmp / "root", packages)
+        (root / "etc/modprobe.d").mkdir()
+        (root / "etc/modprobe.d/no-firmware.conf").write_text("blacklist ath11k")
+        out = self.tmp / "pair"
+        subprocess.run(["bash", helper, root, "26122601", out], check=True, capture_output=True)
+        system, = out.glob("marathon-system_*/*.erofs")
+        original = system.read_bytes()
+        (root / "usr/lib/meizu20/meizu-call-audio").write_text("fixed")
+        update = self.tmp / "update"
+        subprocess.run(["bash", helper, root, "26122602", update, system], check=True, capture_output=True)
+        device, = update.glob("*/*.erofs")
+        self.assertEqual(layer.image_cat(device, "/usr/lib/meizu20/meizu-call-audio"), "fixed")
+        self.assertEqual(system.read_bytes(), original)
+        self.assertEqual(layer.read_trailer(device)["SYSTEM_MIN"], "26122601")
+
+    def test_device_cannot_be_a_system_baseline(self):
+        self.system_image()
+        device, = (self.tmp / "out").glob("*-device_*/*.erofs")
+        r = self.split(make_root(self.tmp / "root", BASE), "--system-image", device, check=False)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("expected a marathon-system", r.stderr)
 
     def test_a_package_the_system_lacks_is_refused(self):
         system = self.system_image()

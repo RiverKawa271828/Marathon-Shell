@@ -32,13 +32,15 @@
 # modprobe config to allow both the PAS remoteprocs and IPA to probe.
 pkgname=device-meizu-meizu20-marathon
 pkgver=1.0.0
-pkgrel=29
+pkgrel=30
 pkgdesc="Meizu 20 Marathon session, UI profile and hardware services"
 url="https://github.com/RiverKawa271828/Marathon-Shell"
 arch="aarch64"
 license="Apache-2.0"
 options="!check !strip"
+subpackages="$pkgname-gnss:_gnss"
 depends="
+	$pkgname-gnss
 	device-meizu-meizu20
 	marathon-phone
 	neard neard-systemd
@@ -106,6 +108,13 @@ source="device-profile.conf meizu20-shell-session meizu20-eglfs-kms.json
 build() {
 	$CC $CFLAGS -O2 -Wall -o "$srcdir"/meizu-gnss-xtra \
 		"$srcdir"/meizu-gnss-xtra.c $(pkg-config --cflags --libs qmi-glib) -lm
+}
+
+# XTRA links libqmi and GLib. Keep its executable in the system image
+# while the board-specific service and timer remain on the device.
+_gnss() {
+	pkgdesc="Meizu 20 GNSS XTRA injection helper"
+	amove usr/libexec/meizu20/meizu-gnss-xtra
 }
 
 package() {
@@ -292,7 +301,11 @@ package() {
 	install -Dm755 "$srcdir/qfs4008-tee-probe" \
 		"$pkgdir/usr/bin/qfs4008-tee-probe"
 	install -Dm644 "$srcdir/fingerprint.elf" \
-		"$pkgdir/usr/lib/qfs4008/fingerprint.elf"
+		"$pkgdir/usr/lib/firmware/qfs4008/fingerprint.elf"
+	# This is a signed TrustZone firmware image, not a Linux executable.
+	# Keep the path used by the installed HAL and existing configurations.
+	mkdir -p "$pkgdir/usr/lib/qfs4008"
+	ln -s ../firmware/qfs4008/fingerprint.elf "$pkgdir/usr/lib/qfs4008/fingerprint.elf"
 	install -Dm644 "$srcdir/hal.conf" \
 		"$pkgdir/etc/marathon-fingerprint/hal.conf"
 	install -Dm644 "$srcdir/marathon-fp-hal.service" \

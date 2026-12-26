@@ -35,7 +35,7 @@ on:
         type: string
         default: ""
       layers:
-        description: Also split the Q25's and MP01's roots into the system image and device layers (docs/design/SYSTEM_DEVICE_SPLIT.md)
+        description: Split Q25 and MP01, or a selected Meizu 20 (offline EROFS pair only)
         type: boolean
         default: false
 
@@ -261,7 +261,7 @@ jobs:
         env:
           CI_APKS_DIR: ${{ runner.temp }}/apks
           AFTER: ${{ inputs.after }}
-          MARATHON_LAYERS: ${{ inputs.layers && (env.DEVICE == 'zinwa-q25' || env.DEVICE == 'minimal-mp01') && '1' || '0' }}
+          MARATHON_LAYERS: ${{ inputs.layers && (env.DEVICE == 'zinwa-q25' || env.DEVICE == 'minimal-mp01' || inputs.device == 'meizu-meizu20') && '1' || '0' }}
         run: |
           start=$(date +%s)
           build_script="scripts/build-$DEVICE-image.sh"
@@ -403,10 +403,9 @@ jobs:
         with:
           name: ${{ env.NAME }}${{ env.DEV }}.boot-uboot-mp01.img
           path: ${{ env.OUT }}/boot-uboot-mp01.img
-      # The split: this device's system image and device layer, and a
-      # userdata image that boots them. The layers job checks the MP01's
-      # against the Q25's system image, the one both ship.
-      - if: inputs.layers && (env.DEVICE == 'zinwa-q25' || env.DEVICE == 'minimal-mp01')
+      # Carrier targets also have a bootable userdata image. The explicitly
+      # selected Meizu pair is offline only and outside the shared-system check.
+      - if: inputs.layers && (env.DEVICE == 'zinwa-q25' || env.DEVICE == 'minimal-mp01' || inputs.device == 'meizu-meizu20')
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: ${{ env.NAME }}${{ env.DEV }}.layers
