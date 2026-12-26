@@ -3,8 +3,7 @@
 # Source is the Meizu 20 kernel fork rebased onto Linux v7.4.
 # The release archive pins 5d8c9f2b9a2f0097580f6e97e8babde2828e1496.
 # Use a release asset because GitHub's generated archives can fail in CI.
-# Enable the GN5 lens for the Meizu 20 autofocus test image. The paired
-# Mu FdtBlob must include the same actuator node as the packaged DTB.
+# The main entry uses the packaged DTB, including the GN5 actuator.
 #
 # Boot chain (see devices/meizu/meizu20/BOOT-CHAINS.md): Mu-Silicium in boot_b
 # reads \nura\boot.conf from the ESP (recovery_a), hands the kernel its command
@@ -12,8 +11,8 @@
 # below is the rescue fallback for boot paths that pass no LoadOptions; it
 # keeps root=/dev/sda22 (userdata, ext4). Neither CMDLINE_FORCE nor
 # CMDLINE_FROM_BOOTLOADER is set, so LoadOptions win whenever they exist.
-# The DTB comes from Mu's firmware FV, not from /boot/dtbs; Mu's FdtBlob is
-# built from this same kernel tree, so DTS changes mean reflashing boot_b.
+# The EFI stub reads \nura\sm8550-meizu-20.dtb from the ESP via dtb=.
+# Rescue uses the built-in Mu FdtBlob and the same EFI kernel.
 #
 # The image wrapper (scripts/build-meizu20-image.sh) enforces the two-legs
 # rule: the ESP kernel (boot/vmlinuz-efi) and the rootfs /usr/lib/modules must

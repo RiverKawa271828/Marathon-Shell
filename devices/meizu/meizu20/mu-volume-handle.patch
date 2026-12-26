@@ -1,0 +1,7 @@
+diff --git a/Platforms/Meizu/m2381Pkg/Library/NuraBootLib/NuraBootLib.c b/Platforms/Meizu/m2381Pkg/Library/NuraBootLib/NuraBootLib.c
+index fcadd86e..e18d0bb5 100644
+--- a/Platforms/Meizu/m2381Pkg/Library/NuraBootLib/NuraBootLib.c
++++ b/Platforms/Meizu/m2381Pkg/Library/NuraBootLib/NuraBootLib.c
+@@ -613 +613 @@ NuraBootStartEntry (
+-  KernelPath = FileDevicePath (Config->VolumeDevicePath, Entry->KernelPath);
++  KernelPath = FileDevicePath (Config->VolumeHandle, Entry->KernelPath);

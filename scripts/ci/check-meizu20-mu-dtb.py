@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Check the FdtBlob in a Mu-Silicium m2381 Android boot image."""
 
+import hashlib
 import gzip
 import lzma
 import struct
@@ -37,18 +38,22 @@ def fdt_blobs(volume):
 
 
 def main():
-    image, dtb = (Path(name).read_bytes() for name in sys.argv[1:])
+    image = Path(sys.argv[1]).read_bytes()
+    pin = Path(sys.argv[2]).read_text().splitlines()
+    expected, name = next(line.split() for line in pin if line.strip() and not line.startswith("#"))
+    if name != "sm8550-meizu-20.dtb" or len(expected) != 64:
+        sys.exit("Invalid rescue DTB pin")
     if len(image) < 4096 or image[:8] != b"ANDROID!" or struct.unpack_from("<I", image, 40)[0] != 4:
         sys.exit("error: expected a version 4 Android boot image for Meizu 20 Mu")
     kernel_size = struct.unpack_from("<I", image, 8)[0]
     try:
         payload = gzip.decompress(image[4096:4096 + kernel_size])
-        if any(blob == dtb for volume in firmware_volumes(payload) for blob in fdt_blobs(volume)):
-            print("Mu FdtBlob matches the Meizu 20 kernel DTB")
+        if any(hashlib.sha256(blob).hexdigest() == expected for volume in firmware_volumes(payload) for blob in fdt_blobs(volume)):
+            print("Mu FdtBlob matches the pinned rescue DTB")
             return
     except (OSError, EOFError, lzma.LZMAError):
         sys.exit("error: could not decompress the Meizu 20 Mu firmware")
-    sys.exit("error: Meizu 20 Mu FdtBlob differs from the kernel DTB")
+    sys.exit("error: Meizu 20 Mu FdtBlob differs from the pinned rescue DTB")
 
 
 if __name__ == "__main__":

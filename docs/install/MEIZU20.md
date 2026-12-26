@@ -10,19 +10,25 @@ means re-flashing its ESP + rootfs.
 ## How the phone boots
 
 ```
-XBL → ABL → boot_b: Mu-Silicium (nura's fork, untouched)
+XBL → ABL → boot_b: Mu-Silicium with the VolumeHandle fix
         → recovery_a: 100 MiB FAT32 ESP
             \EFI\BOOT\BOOTAA64.EFI  EFI-stub kernel (zboot PE)
             \nura\boot.conf         entries: main (root=UUID + initrd),
                                     rescue (no initrd, kernel's own cmdline)
+            \nura\sm8550-meizu-20.dtb  main entry only
             \nura\initramfs.img     pmOS mkinitfs initramfs
         → userdata (sda22, ext4): the Marathon root
 ```
 
+The main entry requires the VolumeHandle fix in the supplied Mu firmware.
+Older Mu r196 can fall through to rescue when given `dtb=`. Verify the
+installed firmware before updating the ESP. Rescue shares the EFI kernel and
+uses Mu's pinned internal DTB with no initramfs. Subsequent Linux DT changes
+ship on the ESP alongside the kernel.
+
 Only `recovery_a` and `userdata` are ever written. **Never flash
 `boot_b`, `xbl`, `abl`, `tz`, `modem`, `dtbo_b`, `super`, `modemst*` or
-`persist`** — `boot_b` holds the Mu firmware with the device tree baked
-in; everything else is nura's red-line list, and it applies here.
+`persist`** — `boot_b` holds Mu and its rescue device tree; everything else is nura's red-line list, and it applies here.
 
 ## What you need
 
