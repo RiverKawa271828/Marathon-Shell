@@ -107,14 +107,13 @@ rm -f "$FAILFLAG"
 # --- CSPL speaker protection calibration helpers ----------------------
 # cd CAL_* XM words (debugfs .../DSP1/controls): CAL_R=7, CAL_AMBIENT=8,
 # CAL_STATUS=9, CAL_CHECKSUM=10, CAL_R_SELECTED=11, CSPL_STATE=2.
-DSP1=/sys/kernel/debug/asoc/MEIZU20
 
 dsp_cset() {	# $1 amp, $2 ctl suffix, $3 byte value
-	amixer -c 0 cset "name=$1 DSP1 Protection cd $2" "$3" >/dev/null 2>&1
+	amixer -c "$CARD" cset "name=$1 DSP1 Protection cd $2" "$3" >/dev/null 2>&1
 }
 
 dsp_has() {	# $1 amp, $2 ctl suffix -> control exists
-	amixer -c 0 cget "name=$1 DSP1 Protection cd $2" >/dev/null 2>&1
+	amixer -c "$CARD" cget "name=$1 DSP1 Protection cd $2" >/dev/null 2>&1
 }
 
 dsp_is() {	# $1 amp, $2 ctl suffix, $3 expected byte string
@@ -122,7 +121,7 @@ dsp_is() {	# $1 amp, $2 ctl suffix, $3 expected byte string
 	# "; type=BYTES,access=...,values=4" (the element WIDTH) on read
 	# errors, and matching that bare "values=" line is exactly how the
 	# old verify passed green on an EPERM'd/unset control.
-	amixer -c 0 cget "name=$1 DSP1 Protection cd $2" 2>/dev/null \
+	amixer -c "$CARD" cget "name=$1 DSP1 Protection cd $2" 2>/dev/null \
 		| grep -q ": values=$3"
 }
 
@@ -133,10 +132,10 @@ be4() {	# $1 decimal -> MSB-first byte string as amixer prints it
 
 # Stock "DSP Set" write: cache only, any time.  Kernel applies at boot.
 dsp_set_cal() {	# $1 amp, $2 CAL_R decimal, $3 CAL_CHECKSUM decimal
-	amixer -c 0 cset "name=$1 DSP Set CAL_AMBIENT" 30 >/dev/null 2>&1 || return 1
-	amixer -c 0 cset "name=$1 DSP Set CAL_R" "$2" >/dev/null 2>&1 || return 1
-	amixer -c 0 cset "name=$1 DSP Set CAL_STATUS" 1 >/dev/null 2>&1 || return 1
-	amixer -c 0 cset "name=$1 DSP Set CAL_CHECKSUM" "$3" >/dev/null 2>&1 || return 1
+	amixer -c "$CARD" cset "name=$1 DSP Set CAL_AMBIENT" 30 >/dev/null 2>&1 || return 1
+	amixer -c "$CARD" cset "name=$1 DSP Set CAL_R" "$2" >/dev/null 2>&1 || return 1
+	amixer -c "$CARD" cset "name=$1 DSP Set CAL_STATUS" 1 >/dev/null 2>&1 || return 1
+	amixer -c "$CARD" cset "name=$1 DSP Set CAL_CHECKSUM" "$3" >/dev/null 2>&1 || return 1
 	echo "meizu-audio-route: $1 DSP Set CAL_R=$2 CHECKSUM=$3 (cache; kernel applies at boot)"
 	return 0
 }
@@ -190,26 +189,61 @@ for c in \
 do
 	name=${c%%:*}
 	val=${c#*:}
-	amixer -c 0 cset "name=$name" "$val" >/dev/null \
+	amixer -c "$CARD" cset "name=$name" "$val" >/dev/null \
 		|| echo "meizu-audio-route: FAILED cset '$name' '$val'"
 done
 
-# If pulseaudio already claimed the sinks (manual re-run while playing),
-# park them for the duration; PA un-suspends on the next stream itself.
-if su -s /bin/sh user -c "XDG_RUNTIME_DIR=/run/user/10000 pactl list sinks" 2>/dev/null \
-	| grep -q "State: RUNNING"; then
-	echo "meizu-audio-route: sinks busy (PA) - suspending for calibration"
-	su -s /bin/sh user -c "XDG_RUNTIME_DIR=/run/user/10000 pactl suspend meizu-spk 1" >/dev/null 2>&1
-	su -s /bin/sh user -c "XDG_RUNTIME_DIR=/run/user/10000 pactl suspend alsa_output.platform-sound.HiFi__Speaker__sink 1" >/dev/null 2>&1
-fi
+# Power the built-in graph only. A default device could be USB or Bluetooth.
+# Use the session owner's runtime directory even when launched by systemd.
+voice_idle() {
+	for route in /sys/bus/aprbus/devices/*/voice_route; do
+		[ -e "$route" ] || continue
+		[ "$(cat "$route")" = off ] || return 1
+	done
+}
+
+play_silence() {
+	su -s /bin/sh user -c '
+		export XDG_RUNTIME_DIR="/run/user/$(id -u)"
+		export PULSE_SERVER="unix:$XDG_RUNTIME_DIR/pulse/native"
+		# Three seconds of stereo S16_LE. Never leave a raw file in /tmp.
+		dd if=/dev/zero bs=19200 count=30 2>/dev/null |
+			timeout 8 pacat --playback --format=s16le --rate=48000 --channels=2 \
+				--device=alsa_output.platform-sound.HiFi__Speaker__sink
+	'
+}
+
+verify_amp() {
+	dsp_is "$1" CSPL_STATE "0x00,0x00,0x00,0x00" &&
+		dsp_is "$1" CAL_R_SELECTED "$2"
+}
+
+powered_verify() {
+	voice_idle || return 2
+	play_silence &
+	player=$!
+	verified=1
+	# The volatile controls can return EPERM once PipeWire suspends the card.
+	for tick in 1 2 3; do
+		sleep 1
+		kill -0 "$player" 2>/dev/null || break
+		if verify_amp "$1" "$2"; then
+			verified=0
+			break
+		fi
+	done
+	wait "$player" || return 2
+	return "$verified"
+}
 
 cal_amp() {	# $1 amp, $2 CAL_R bytes, $3 CAL_CHECKSUM bytes,
 		# $4 CAL_R decimal, $5 CAL_CHECKSUM decimal
 	amp=$1
+	voice_idle || return 1
 
 	if [ "$LEGACY" = "1" ]; then
 		# r100 dance: preload -> stop -> raw cd CAL_* -> preload -> verify
-		amixer -c 0 cset "name=$amp DSP1 Preload Switch" 1 >/dev/null 2>&1
+		amixer -c "$CARD" cset "name=$amp DSP1 Preload Switch" 1 >/dev/null 2>&1
 		j=0
 		while [ $j -lt 20 ]; do
 			dsp_has "$amp" CAL_R && break
@@ -217,12 +251,12 @@ cal_amp() {	# $1 amp, $2 CAL_R bytes, $3 CAL_CHECKSUM bytes,
 			sleep 1
 		done
 		dsp_has "$amp" CAL_R || return 1
-		amixer -c 0 cset "name=$amp DSP1 Preload Switch" 0 >/dev/null 2>&1
+		amixer -c "$CARD" cset "name=$amp DSP1 Preload Switch" 0 >/dev/null 2>&1
 		dsp_cset "$amp" CAL_AMBIENT "0x00,0x00,0x00,0x1e" || return 1
 		dsp_cset "$amp" CAL_R "$2" || return 1
 		dsp_cset "$amp" CAL_STATUS "0x00,0x00,0x00,0x01" || return 1
 		dsp_cset "$amp" CAL_CHECKSUM "$3" || return 1
-		amixer -c 0 cset "name=$amp DSP1 Preload Switch" 1 >/dev/null 2>&1
+		amixer -c "$CARD" cset "name=$amp DSP1 Preload Switch" 1 >/dev/null 2>&1
 	else
 		# S1 kernel path: cache already primed (r104 writes it before the
 		# mixer loop); re-assert and force the boot.  The CSPL
@@ -233,43 +267,19 @@ cal_amp() {	# $1 amp, $2 CAL_R bytes, $3 CAL_CHECKSUM bytes,
 		# pulse via PA (stock shape: calibration + path enable happen
 		# together).
 		dsp_set_cal "$amp" "$4" "$5" || return 1
-		amixer -c 0 cset "name=$amp DSP1 Preload Switch" 1 >/dev/null 2>&1
+		amixer -c "$CARD" cset "name=$amp DSP1 Preload Switch" 1 >/dev/null 2>&1
 	fi
 
-	# verify inside the just-booted (awake) window: poll, not single-shot
-	# (CSPL_STATE ctl appears at firmware load, values settle at core start).
-	# r104: the expected CAL_R byte string is an explicit argument.  The
-	# old nested "$2" resolved to verify_amp's OWN (empty) argument and
-	# the SEL check matched any "values=" line - a blind green light.
-	verify_amp() {	# $1 expected CAL_R byte string
-		dsp_is "$amp" CSPL_STATE "0x00,0x00,0x00,0x00" &&
-			dsp_is "$amp" CAL_R_SELECTED "$1"
-	}
-
-	powered_pulse() {	# 3s silence: powers the DAPM graph so the CSPL
-				# init (Re/ambient measurement) completes.  r106:
-				# was 0.6s - the DSP boot eats ~0.4s of it and the
-				# init regularly missed the powered window (GLOBAL_EN
-				# dropped mid-init, SEL stayed 0; every cold-boot
-				# attempt failed while XM itself was correct).
-		python3 -c "
-import array
-sr=48000; a=array.array(\"h\")
-for i in range(sr * 3):
-    a.append(0); a.append(0)
-open(\"/tmp/nura-silence.raw\",\"wb\").write(a.tobytes())
-" 2>/dev/null || return 0
-		su -s /bin/sh user -c "XDG_RUNTIME_DIR=/run/user/10000 pacat --playback --format=s16le --rate=48000 --channels=2 --device=meizu-spk /tmp/nura-silence.raw" >/dev/null 2>&1
-		rm -f /tmp/nura-silence.raw
-	}
-
-	j=0
-	while [ $j -lt 20 ]; do
-		verify_amp "$2" && return 0
-		[ $j -eq 2 ] && powered_pulse
-		j=$((j + 1))
-		sleep 1
-	done
+	verify_amp "$amp" "$2" && return 0
+	powered_verify "$amp" "$2"
+	result=$?
+	[ "$result" = 0 ] && return 0
+	# A missing session or a busy voice graph cannot be fixed by resetting
+	# the protection DSP. Leave both amplifiers alone and retry later.
+	if [ "$result" = 2 ] || ! voice_idle; then
+		echo "meizu-audio-route: $amp powered check unavailable; deferring"
+		return 1
+	fi
 
 	# already-booted amp (powered before the cache was primed): park,
 	# settle, boot again, and this time complete the init under power
@@ -277,25 +287,13 @@ open(\"/tmp/nura-silence.raw\",\"wb\").write(a.tobytes())
 	# what actually tears the DSP down - cache writes alone never reach
 	# a running DSP, only a boot does (12-06 verdict).
 	echo "meizu-audio-route: $amp verify failed - retry with forced reboot"
-	amixer -c 0 cset "name=$amp DSP1 Preload Switch" 0 >/dev/null 2>&1
+	amixer -c "$CARD" cset "name=$amp DSP1 Preload Switch" 0 >/dev/null 2>&1
 	sleep 3
-	amixer -c 0 cset "name=$amp DSP1 Preload Switch" 1 >/dev/null 2>&1
-	powered_pulse
-	j=0
-	while [ $j -lt 20 ]; do
-		verify_amp "$2" && return 0
-		j=$((j + 1))
-		sleep 1
-	done
-
-	return 1
+	amixer -c "$CARD" cset "name=$amp DSP1 Preload Switch" 1 >/dev/null 2>&1
+	powered_verify "$amp" "$2"
 }
 
-# r104 cold-boot reality: this unit runs Before=plasma, so pulseaudio (and
-# with it the powered_pulse player) is usually NOT up at the first attempt -
-# the honest verify then fails where the old blind verify "passed".  Retry
-# the calibration pair with a bounded budget: PA comes up ~90s into the
-# boot, and the first successful pulse completes CSPL init for real.
+# The user session may start later than this system unit.
 ok=0
 n=0
 while [ "$n" -lt 6 ]; do
@@ -305,15 +303,15 @@ while [ "$n" -lt 6 ]; do
 		break
 	fi
 	n=$((n + 1))
-	echo "meizu-audio-route: calibration attempt $n failed (pulseaudio up yet?) - retry in 45s"
-	sleep 45
+	echo "meizu-audio-route: calibration attempt $n failed"
+	[ "$n" -ge 6 ] || sleep 45
 done
 
 if [ "$ok" = 1 ]; then
-	amixer -c 0 cset "name=SPK DACPCM Source" DSP_TX1 >/dev/null 2>&1
-	amixer -c 0 cset "name=RCV DACPCM Source" DSP_TX1 >/dev/null 2>&1
+	amixer -c "$CARD" cset "name=SPK DACPCM Source" DSP_TX1 >/dev/null 2>&1
+	amixer -c "$CARD" cset "name=RCV DACPCM Source" DSP_TX1 >/dev/null 2>&1
 	echo "meizu-audio-route: CSPL protection RUNNING (CAL_R SPK 9599 / RCV 8626), DACPCM=DSP_TX1"
-	echo "meizu-audio-route: telemetry SPK SEL=$(amixer -c 0 cget 'name=SPK DSP1 Protection cd CAL_R_SELECTED' 2>/dev/null | grep ': values' | head -1) RCV SEL=$(amixer -c 0 cget 'name=RCV DSP1 Protection cd CAL_R_SELECTED' 2>/dev/null | grep ': values' | head -1)"
+	echo "meizu-audio-route: telemetry SPK SEL=$(amixer -c "$CARD" cget 'name=SPK DSP1 Protection cd CAL_R_SELECTED' 2>/dev/null | grep ': values' | head -1) RCV SEL=$(amixer -c "$CARD" cget 'name=RCV DSP1 Protection cd CAL_R_SELECTED' 2>/dev/null | grep ': values' | head -1)"
 	echo "meizu-audio-route: fast-switch: $(dmesg 2>/dev/null | grep 'fast-switch' | tail -2 | tr '\n' ' ')"
 else
 	touch "$FAILFLAG"
@@ -331,13 +329,13 @@ while [ $i -lt 20 ]; do
 	for pair in "RCV:375" "SPK:409"; do
 		amp=${pair%%:*}
 		target=${pair#*:}
-		cur=$(amixer -c 0 cget "name=$amp Digital PCM Volume" 2>/dev/null \
+		cur=$(amixer -c "$CARD" cget "name=$amp Digital PCM Volume" 2>/dev/null \
 			| grep -o "values=[0-9]*" | tail -1 | cut -d= -f2)
 		if [ "$cur" != "$target" ]; then
-			amixer -c 0 cset "name=$amp Digital PCM Volume" "$target" >/dev/null \
+			amixer -c "$CARD" cset "name=$amp Digital PCM Volume" "$target" >/dev/null \
 				|| echo "meizu-audio-route: FAILED re-pin $amp Digital"
 			if [ "$amp" = "RCV" ]; then
-				amixer -c 0 cset "name=RCV Analog PCM Volume" 3 >/dev/null \
+				amixer -c "$CARD" cset "name=RCV Analog PCM Volume" 3 >/dev/null \
 					|| echo "meizu-audio-route: FAILED re-pin RCV Analog"
 			fi
 			echo "meizu-audio-route: re-pinned $amp (was $cur, target $target)"
@@ -347,10 +345,10 @@ while [ $i -lt 20 ]; do
 	# writer pulling it back to direct drive is caught here.
 	for pair in "SPK:3" "RCV:3"; do
 		amp=${pair%%:*}
-		cur=$(amixer -c 0 cget "name=$amp DACPCM Source" 2>/dev/null \
+		cur=$(amixer -c "$CARD" cget "name=$amp DACPCM Source" 2>/dev/null \
 			| grep -o "values=[0-9]*" | tail -1 | cut -d= -f2)
 		if [ "$cur" != "3" ]; then
-			amixer -c 0 cset "name=$amp DACPCM Source" DSP_TX1 >/dev/null \
+			amixer -c "$CARD" cset "name=$amp DACPCM Source" DSP_TX1 >/dev/null \
 				|| echo "meizu-audio-route: FAILED DACPCM re-pin $amp"
 			echo "meizu-audio-route: DACPCM SENTINEL $amp was $cur - re-pinned DSP_TX1"
 		fi
@@ -369,7 +367,7 @@ while [ $i -lt 20 ]; do
 		cdec=$((rdec + 1))
 		rbytes=$(be4 "$rdec")
 		cbytes=$(be4 "$cdec")
-		sel=$(amixer -c 0 cget "name=$amp DSP1 Protection cd CAL_R_SELECTED" 2>/dev/null \
+		sel=$(amixer -c "$CARD" cget "name=$amp DSP1 Protection cd CAL_R_SELECTED" 2>/dev/null \
 			| grep "^  : values")
 		if [ -n "$sel" ] && ! echo "$sel" | grep -q ": values=$rbytes"; then
 			echo "meizu-audio-route: CAL SENTINEL $amp SEL decayed - re-running calibration"

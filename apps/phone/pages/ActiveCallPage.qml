@@ -217,9 +217,6 @@ Page {
         enabled: root.endedAt === 0
         icon: "image://theme/icon-m-end-call"
         text: qsTr("End call")
-        onClicked: {
-            Telephony.hangup();
-            root.phone.closeCallPages();
-        }
+        onClicked: Telephony.hangup()
     }
 }

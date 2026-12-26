@@ -8,6 +8,7 @@ import pwd
 import selectors
 import signal
 import subprocess
+import time
 
 MODEM_MANAGER = "org.freedesktop.ModemManager1"
 CALL = MODEM_MANAGER + ".Call"
@@ -18,8 +19,7 @@ MIC_CONTROLS = {
     "VA DEC0 MUX": "0",
     "VA DEC1 MUX": "0",
     "VA DMIC MUX0": "1",
-    # Match the working UCM Mic1 path on both voice channels.
-    "VA DMIC MUX1": "1",
+    "VA DMIC MUX1": "2",
     "VA_DEC0 Volume": "90",
     "VA_DEC1 Volume": "90",
     "VA_AIF1_CAP Mixer DEC0": "on",
@@ -28,11 +28,14 @@ MIC_CONTROLS = {
 
 
 def bus_call(bus, *args, **kwargs):
-    result = subprocess.run(
-        ["busctl", bus, "--json=short", "--timeout=2", "call", *args],
-        text=True, capture_output=True, timeout=3, **kwargs,
-    )
-    return json.loads(result.stdout)["data"][0] if result.returncode == 0 else {}
+    try:
+        result = subprocess.run(
+            ["busctl", bus, "--json=short", "--timeout=2", "call", *args],
+            check=True, text=True, capture_output=True, timeout=3, **kwargs,
+        )
+        return json.loads(result.stdout)["data"][0]
+    except (OSError, subprocess.SubprocessError, ValueError, KeyError, IndexError, TypeError):
+        return None
 
 
 def call_active():
@@ -42,33 +45,72 @@ def call_active():
     )
     # The modem owns ringback on outgoing calls. Incoming ringing uses
     # the media path until the modem marks the call active.
+    if not isinstance(objects, dict):
+        return None
+    unknown = False
     for modem, interfaces in objects.items():
         if VOICE not in interfaces:
             continue
-        paths = bus_call("--system", MODEM_MANAGER, modem, VOICE, "ListCalls")
+        paths = interfaces[VOICE].get("Calls", {}).get("data")
+        if not isinstance(paths, list):
+            paths = bus_call("--system", MODEM_MANAGER, modem, VOICE, "ListCalls")
+        if not isinstance(paths, list):
+            unknown = True
+            continue
         for path in paths:
             state = bus_call("--system", MODEM_MANAGER, path, PROPERTIES,
                              "Get", "ss", CALL, "State")
-            if state.get("data") in (1, 2, 4):
+            if not isinstance(state, dict) or not isinstance(state.get("data"), int):
+                unknown = True
+            elif state["data"] in (1, 2, 4):
                 return True
-    return False
+    return None if unknown else False
+
+
+def session_options(account):
+    runtime = f"/run/user/{account.pw_uid}"
+    return dict(user=account.pw_uid, group=account.pw_gid, extra_groups=[],
+                env={**os.environ, "XDG_RUNTIME_DIR": runtime,
+                     "DBUS_SESSION_BUS_ADDRESS": f"unix:path={runtime}/bus"})
 
 
 def audio_settings(account):
-    runtime = f"/run/user/{account.pw_uid}"
+    props = bus_call("--user", AUDIO, "/org/marathonos/Audio",
+                     PROPERTIES, "GetAll", "s", AUDIO + "1", **session_options(account))
+    if not isinstance(props, dict):
+        return None
     try:
-        props = bus_call(
-            "--user", AUDIO, "/org/marathonos/Audio",
-            PROPERTIES, "GetAll", "s", AUDIO + "1",
-            user=account.pw_uid, group=account.pw_gid, extra_groups=[],
-            env={**os.environ, "XDG_RUNTIME_DIR": runtime,
-                 "DBUS_SESSION_BUS_ADDRESS": f"unix:path={runtime}/bus"},
+        speaker = props["Speakerphone"]["data"]
+        muted = props["InputMuted"]["data"]
+    except (KeyError, TypeError):
+        return None
+    if not isinstance(speaker, bool) or not isinstance(muted, bool):
+        return None
+    return ("speaker" if speaker else "earpiece"), muted
+
+
+def watch_audio(account, events):
+    # Wake on settings changes. Always read back from the service, never
+    # use a signal payload as permission to unmute the microphone.
+    try:
+        monitor = subprocess.Popen(
+            ["busctl", "--user", "monitor",
+             f"--match=type='signal',interface='{PROPERTIES}',member='PropertiesChanged',"
+             f"path='/org/marathonos/Audio',arg0='{AUDIO}1'"],
+            stdout=subprocess.PIPE, bufsize=0, **session_options(account),
         )
-    except (OSError, subprocess.TimeoutExpired):
-        props = {}
-    mode = "speaker" if props.get("Speakerphone", {}).get("data") is True else "earpiece"
-    muted = props.get("InputMuted", {}).get("data") is not False
-    return mode, muted
+    except OSError:
+        return None
+    events.register(monitor.stdout, selectors.EVENT_READ)
+    return monitor
+
+
+def close_watch(monitor, events):
+    if monitor is not None:
+        events.unregister(monitor.stdout)
+        monitor.terminate()
+        monitor.wait()
+        monitor.stdout.close()
 
 
 def mixer(cmd, name, *args):
@@ -96,13 +138,30 @@ def suspend_media(account, suspend):
             print(f"Media suspend={suspend} {kind}: {error}", flush=True)
 
 
-def prepare_mic(saved):
-    for name, value in MIC_CONTROLS.items():
+def mic_controls(mode):
+    # Kalama MTP's speaker-dmic-endfire reverses the handset microphone
+    # order. This board exposes the two physical inputs as VA DMIC0/1.
+    controls = MIC_CONTROLS.copy()
+    if mode == "speaker":
+        controls["VA DMIC MUX0"], controls["VA DMIC MUX1"] = "2", "1"
+    return controls
+
+
+def prepare_mic(saved, mode):
+    for name, value in mic_controls(mode).items():
         status = mixer("cget", name)
         original = next(line.partition("values=")[2] for line in status.splitlines()
                         if line.lstrip().startswith(": values="))
         saved[name] = original
         mixer("cset", name, value)
+
+
+def switch_mic(mode):
+    # voice_route starts the new graph muted. Preserve the original media
+    # controls in saved until hangup, even over multiple route changes.
+    controls = mic_controls(mode)
+    for name in ("VA DMIC MUX0", "VA DMIC MUX1"):
+        mixer("cset", name, controls[name])
 
 
 def restore_mic(saved):
@@ -116,7 +175,8 @@ def restore_mic(saved):
 
 def stop_call(sysfs, saved):
     try:
-        sysfs.write_text("off\n")
+        if sysfs is not None:
+            sysfs.write_text("off\n")
     except OSError as error:
         if error.errno != errno.ENOENT:
             print(f"Stopping call audio: {error}", flush=True)
@@ -132,6 +192,9 @@ def main():
     current_mode = "off"
     current_mute = None
     last_error = None
+    audio_monitor = None
+    watch_attempted = False
+    unknown_since = None
     with subprocess.Popen(
         ["busctl", "--system", "monitor",
          f"--match=type='signal',sender='{MODEM_MANAGER}',"
@@ -146,21 +209,45 @@ def main():
         events.register(monitor.stdout, selectors.EVENT_READ)
         try:
             while True:
-                if call_active():
+                active = call_active()
+                if active is None:
+                    # A failed query is not a hangup. Briefly retain the
+                    # route, muted, then release it if the modem stays lost.
+                    if unknown_since is None:
+                        unknown_since = time.monotonic()
+                    active = current_mode != "off" and time.monotonic() - unknown_since < 2
+                else:
+                    unknown_since = None
+                if active:
+                    if not watch_attempted:
+                        watch_attempted = True
+                        audio_monitor = watch_audio(account, events)
+                    settings = None
                     if sysfs is None or not sysfs.exists():
+                        current_mode, current_mute = "off", None
                         sysfs = next(Path("/sys/bus/aprbus/devices").glob("*/voice_route"), None)
                     if sysfs is not None:
-                        wanted_mode, muted = audio_settings(account)
+                        settings = audio_settings(account) if unknown_since is None else None
+                        fallback = current_mode if current_mode != "off" else "earpiece"
+                        wanted_mode, muted = settings or (fallback, True)
                         try:
                             if wanted_mode != current_mode:
                                 if not media_suspended:
                                     media_suspended = True
                                     suspend_media(account, True)
-                                if not saved:
-                                    prepare_mic(saved)
+                                switching = bool(saved)
+                                if not switching:
+                                    prepare_mic(saved, wanted_mode)
                                 sysfs.write_text(wanted_mode + "\n")
+                                if switching:
+                                    switch_mic(wanted_mode)
                                 current_mode, current_mute = wanted_mode, None
                                 print(f"Call audio: {current_mode}", flush=True)
+                                # Graph setup starts muted and can take long enough
+                                # for a mute or hangup to arrive in the meantime.
+                                if not muted and (call_active() is not True
+                                                  or audio_settings(account) != settings):
+                                    settings, muted = None, True
                             if muted != current_mute:
                                 sysfs.with_name("voice_mute").write_text(f"{int(muted)}\n")
                                 current_mute = muted
@@ -171,20 +258,32 @@ def main():
                                 last_error = str(error)
                             stop_call(sysfs, saved)
                             current_mode, current_mute = "off", None
-                    timeout = 0.25 if current_mode == "off" else 0.5
+                    # Poll as a fallback if the session bus is unavailable.
+                    timeout = 0.5 if audio_monitor is None else 2
+                    if current_mode == "off" or settings is None:
+                        timeout = 0.25
                 else:
-                    if sysfs is not None and (current_mode != "off" or saved):
+                    watch_attempted = False
+                    close_watch(audio_monitor, events)
+                    audio_monitor = None
+                    if current_mode != "off" or saved:
                         stop_call(sysfs, saved)
                     if media_suspended:
                         suspend_media(account, False)
                         media_suspended = False
                     current_mode, current_mute, last_error = "off", None, None
-                    timeout = None
-                if events.select(timeout) and not monitor.stdout.read(65536):
-                    raise RuntimeError("ModemManager monitor exited")
+                    timeout = 1 if unknown_since is not None else None
+                for key, _ in events.select(timeout):
+                    if key.fileobj.read(65536):
+                        continue
+                    if key.fileobj is monitor.stdout:
+                        raise RuntimeError("ModemManager monitor exited")
+                    close_watch(audio_monitor, events)
+                    audio_monitor = None
         finally:
-            if sysfs is not None:
+            if current_mode != "off" or saved or media_suspended:
                 stop_call(sysfs, saved)
+            close_watch(audio_monitor, events)
             monitor.terminate()
             if media_suspended:
                 suspend_media(account, False)

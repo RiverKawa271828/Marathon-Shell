@@ -450,6 +450,8 @@ impl Modem {
         }
         if call != SIMULATED_CALL {
             self.command(Command::Call(call, CallAction::Hangup));
+            // Keep tracking the call until ModemManager confirms termination.
+            return;
         }
         self.set_call_state("idle");
     }

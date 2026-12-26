@@ -133,6 +133,7 @@ TestCase {
         compare(Telephony.log, ["dial:5551234567", "mute:true", "speaker:true", "dtmf:5"]);
         findChild(page, "endCallButton").clicked(null);
         compare(Telephony.log[4], "hangup");
+        Telephony.setState("terminated");
         tryVerify(() => app.pageStack.depth === 1 && !app.pageStack.busy);
     }
 
@@ -211,14 +212,14 @@ TestCase {
         tryVerify(() => app.callPage === null && app.pageStack.depth === 1 && !app.pageStack.busy, 4000);
     }
 
-    function test_ownHangupClosesAtOnce() {
+    function test_ownHangupWaitsForTermination() {
         const app = makeApp();
         app.call("5551234567");
         Telephony.setState("active");
         tryVerify(() => app.callPage !== null);
         waitIdle(app);
         findChild(app.callPage, "endCallButton").clicked(null);
-        verify(app.callPage === null);
+        verify(app.callPage !== null);
         Telephony.setState("idle");
         tryVerify(() => app.pageStack.depth === 1 && !app.pageStack.busy);
     }

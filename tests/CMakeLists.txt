@@ -39,6 +39,7 @@ add_test(NAME Script_UpdateSplash COMMAND sh ${CMAKE_SOURCE_DIR}/tests/packaging
 add_test(NAME Script_DataKey COMMAND sh ${CMAKE_SOURCE_DIR}/tests/packaging/test-data-key.sh ${CMAKE_SOURCE_DIR}/tools/marathon-data-key/marathon-data-key)
 # The fingerprint helper against fake fprintd tools
 add_test(NAME Script_Fingerprint COMMAND sh ${CMAKE_SOURCE_DIR}/tests/packaging/test-fingerprint.sh ${CMAKE_SOURCE_DIR}/tools/marathon-fingerprint/marathon-fingerprint)
+add_test(NAME Script_MeizuAudioRoute COMMAND sh ${CMAKE_SOURCE_DIR}/tests/packaging/test-meizu-audio-route.sh)
 # The device CLI (scripts/marathon) against stub ssh, scp and sshpass
 add_test(NAME Script_MarathonCli COMMAND sh ${CMAKE_SOURCE_DIR}/tests/packaging/test-marathon-cli.sh ${CMAKE_SOURCE_DIR}/scripts/marathon)
 
@@ -104,6 +105,8 @@ add_test(NAME Lint_IconMap COMMAND sh ${CMAKE_SOURCE_DIR}/tests/lint/check-icon-
 # Sailfish RPM installer (needs rpmbuild to build its fixture; skips without)
 find_package(Python3 COMPONENTS Interpreter)
 if(Python3_FOUND)
+    add_test(NAME Script_MeizuCallAudio COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/packaging/test_meizu_call_audio.py)
+    add_test(NAME Script_MeizuVoiceGraph COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/packaging/test_meizu_voice_graph.py)
     add_test(NAME Sailfish_Install COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/sailfish-install/test_install.py)
     # Every test source is registered here, and every registered path exists
     add_test(NAME Lint_TestReachability COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/lint/check-test-reachability.py ${CMAKE_SOURCE_DIR})
