@@ -1,5 +1,10 @@
 # Boot chains: standard UEFI, Android boot.img, and this phone
 
+> **Historical reference.** For current firmware requirements and flashing,
+> follow the [Meizu 20 install guide](../../../docs/install/MEIZU20.md#how-the-phone-boots).
+> The main entry requires Mu with the VolumeHandle fix and loads the DTB
+> from the ESP. Rescue uses Mu's internal DTB without an initramfs.
+
 This note answers one question: what "the standard boot chain" means, what
 the Meizu 22 port actually did, and which of those routes the Meizu 20
 (m2381) can take without breaking the chain that already works.

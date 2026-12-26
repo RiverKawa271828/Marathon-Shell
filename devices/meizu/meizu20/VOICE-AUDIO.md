@@ -1,5 +1,23 @@
 # 魅族 20 VoLTE 通话音频候选
 
+## 2026-12-27 · 设备包 r34 工作区候选
+
+设备包 r30 真机已确认免提出声，对端仍听不到本机。挂断后 Mic1 能测到
+9 次节奏脉冲，两声道电平接近，尚未分别确认两颗物理麦。TX3 离线测试中，
+听筒和免提的麦克风入口均随静音清零。编码器前没有数据更新，无法判断
+通话时该处的电平。详见[测量记录与复测条件](voice-meter/README.md)。
+
+r34 将两路通话 VA_DEC 音量从 90（+6 dB）调至 102（+18 dB）试测。
+服务通过 `pactl list short sources` 查找当前可见的 Mic1、Mic2，通话时
+挂起对应媒体输入，结束后恢复。枚举失败时逐个尝试两路。通话中静音状态
+变化后，服务日志会记录路由和 `voice_mute` 值。
+
+复测时先分别选择 Mic1、Mic2，记录物理麦位置和电平。双机接通后按
+听筒 → 免提 → 静音 → 解除静音 → 听筒切换，逐段对照服务日志与对端听感。
+挂断后复查原媒体输入能否录音。r34 的上行效果仍待真机确认。
+
+## 初始版本与固件安装
+
 内核 r186 新增 AudioReach 通话图及板级时钟、功放和 VA 双麦控制。设备包 r16
 包含 `81voltd 1.2.0` 和 `meizu-call-audio.service`。通话服务跟随
 ModemManager 的外呼、回铃和接通状态，从 Marathon 音频服务读取免提和静音。
@@ -19,7 +37,8 @@ APM 建图时 DSP 拒绝整图 OPEN）及其 6 条标定记录，并把该组容
 启停干净（`rc=0`、无 `voice DSP rejected`），再进通话验证。
 
 ```sh
-sudo tar -xzf meizu20-call-firmware.tar.gz -C /lib/firmware
+# 仅在需要从旧备份恢复时执行下一行
+# sudo tar -xzf meizu20-call-firmware.tar.gz -C /lib/firmware
 sudo systemctl start 81voltd.service
 sudo systemctl start meizu-call-audio.service
 journalctl -f -u 81voltd.service -u meizu-call-audio.service

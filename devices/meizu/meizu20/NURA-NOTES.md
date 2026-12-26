@@ -1,5 +1,10 @@
 # nura → Marathon: Meizu 20 porting notes
 
+> **Historical reference.** For current firmware requirements and flashing,
+> follow the [Meizu 20 install guide](../../../docs/install/MEIZU20.md#how-the-phone-boots).
+> The main entry requires Mu with the VolumeHandle fix and loads the DTB
+> from the ESP. Rescue uses Mu's internal DTB without an initramfs.
+
 This file carries the device knowledge from the
 [nura-meizu-m2381](https://github.com/RiverKawa271828/nura-meizu-m2381)
 project that is easy to lose when the shell changes. It is written for

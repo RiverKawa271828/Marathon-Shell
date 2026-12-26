@@ -1,5 +1,10 @@
 # Next session: UniXNU boot manager on the ESP
 
+> **Historical reference.** For current firmware requirements and flashing,
+> follow the [Meizu 20 install guide](../../../docs/install/MEIZU20.md#how-the-phone-boots).
+> The main entry requires Mu with the VolumeHandle fix and loads the DTB
+> from the ESP. Rescue uses Mu's internal DTB without an initramfs.
+
 > ## ⚠ 2026-12-05 update — the experiment below is superseded, do not run it
 >
 > The nura run (2026-12-05) implemented the standard boot chain **inside the

@@ -1,6 +1,6 @@
 # Meizu 20 (m2381) — Marathon bring-up
 
-**Status: owner smoke test passed on image `26121302`.** The owner flashed
+**Earlier milestone: owner smoke test passed on image `26121302`.** The owner flashed
 the image with Shell `r603`, Deckard `r70`, and Meizu overlay `1.0.0-r12`,
 and reported no issues in use. The measured boot-time reference is 32 seconds
 on `26121102`. See the [handoff](HANDOFF.md) for the release and device records.
@@ -16,7 +16,12 @@ on `26121102`. See the [handoff](HANDOFF.md) for the release and device records.
    changed that round. Build through `scripts/build-meizu20-image.sh` or its
    CI device target and verify the release gate, build commit and checksums.
 3. Meizu uses the [Mu-Silicium ESP and root image pair](../../../docs/install/MEIZU20.md#how-the-phone-boots).
-   Use the matched images from the same build, with the existing Mu firmware.
+   Verify Mu has the VolumeHandle fix before updating the ESP. Use the ESP
+   and ext4 root from the same build. The main entry loads
+   `\nura\sm8550-meizu-20.dtb` from the ESP with the initramfs and
+   `root=UUID=…`. Rescue uses Mu’s pinned DTB and the kernel command line
+   without an initramfs. Keep `boot_b` intact. Optional offline layers are
+   described in the [install guide](../../../docs/install/MEIZU20.md#optional-offline-layer-build).
 4. Use the [upstream smoke tests](../../../docs/RELEASING.md#5-device-test-over-the-air-from-a-local-feed)
    where the hardware supports them. On Meizu, also verify fresh setup across
    the automatic screen timeout, manual power-key blank and wake, the cold
@@ -104,7 +109,7 @@ What is missing for Marathon is mostly userspace: the Qt 6.12 shell stack,
 PipeWire/WirePlumber policy, Marathon's base configuration, and an image
 layout that respects Mu's boot contract.
 
-## Boot chain
+## Original nura boot chain (historical)
 
 ```
 XBL -> ABL -> boot_b: Mu-Silicium (m2381Pkg, our DTB baked in)
@@ -322,7 +327,7 @@ BFQ, ext4 and fbdev emulation.
 For the UniXNU Linux entry, the boot side needs **no kernel change**:
 `CONFIG_EFI_STUB`/`EFI_ZBOOT`, `EFI_DTB_TABLE`, the stub's `LoadFile2`
 initrd path and ext4 are already in, and `CONFIG_CMDLINE_FORCE` is off.
-The entry supplies the command line; Mu supplies the DT. See
+The main entry supplies the command line and DTB path. Mu supplies the rescue DTB. See
 [NEXT-SESSION-UEFI.md](NEXT-SESSION-UEFI.md#kernel-side).
 
 Gaps to consider before calling the port complete:

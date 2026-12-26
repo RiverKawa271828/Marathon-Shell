@@ -127,17 +127,17 @@ images are untested.
 
 ### Meizu 20 (m2381) — bring-up
 
-Manifest, overlay, kernel and firmware packages exist and the root-only
-image pipeline is wired (`scripts/build-meizu20-image.sh`, CI device
-choice); **no Marathon image has booted on the phone yet** — bring-up is
-in progress, not a supported device. The phone runs a mainline 7.3
-kernel (nura's fork, byte-identical config here) through Mu-Silicium
-UEFI: msm/BOE panel, Goodix touch, freedreno, CS35L45 audio,
-ModemManager cellular (AFW-patched fork for GNSS), WCN7850
-Wi-Fi/Bluetooth, SSC sensors. Since nura's 2026-12-05 boot-chain upgrade
-Mu itself reads `\nura\boot.conf` from the ESP and passes the command
-line and initramfs, so Marathon flashes as a whole-device image: ESP to
-`recovery_a`, root to `/dev/sda22`, `boot_b` (Mu) never touched. See
+Marathon has booted on hardware and passed an owner smoke test on image
+`26121302`. The port remains in bring-up. On device package r30, the owner
+could hear the remote caller over the speaker, but the remote caller could
+not hear the owner. See the [call audio test plan](../devices/meizu/meizu20/VOICE-AUDIO.md)
+and [device log](../devices/meizu/meizu20/HANDOFF.md).
+
+Build with `scripts/build-meizu20-image.sh` or select `meizu-meizu20` in
+the Image workflow. Flash the matched ESP to `recovery_a` and ext4 root to
+`userdata`. Verify Mu's VolumeHandle fix first. The main entry loads its
+DTB from the ESP and rescue uses Mu's internal tree. Optional EROFS layers
+are for offline verification. See
 [`docs/install/MEIZU20.md`](install/MEIZU20.md) for the build/flash flow
 and [`devices/meizu/meizu20/BRINGUP.md`](../devices/meizu/meizu20/BRINGUP.md),
 [`NURA-NOTES.md`](../devices/meizu/meizu20/NURA-NOTES.md) and

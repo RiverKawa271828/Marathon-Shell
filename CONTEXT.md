@@ -6,6 +6,11 @@ file disagrees with the tree, the tree wins — fix this file.
 
 ---
 
+For Meizu 20, start with the [installation guide](docs/install/MEIZU20.md)
+and [device handoff](devices/meizu/meizu20/HANDOFF.md). The image builder
+produces a matched ESP and ext4 root. Optional verified EROFS layers are
+offline artifacts. Check Mu compatibility before flashing the ESP.
+
 ## 1. What this is
 
 Marathon Shell is a Qt 6 / QML mobile shell and Wayland compositor in **one
