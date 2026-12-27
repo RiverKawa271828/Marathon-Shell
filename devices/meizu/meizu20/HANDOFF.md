@@ -1,5 +1,9 @@
 # Meizu 20 (m2381) Marathon port — handoff (2026-12-07)
 
+## 2026-12-28 · Nura 四摄实拍回执，5E9 GBRG 通过
+
+Nura 实机 libcamera 与 libcamera-ipa 从 r23 升到 r25，现场更新配置，普通用户加载 5E9 独立 YAML。按硬件路径选镜，每路取第 20 帧，间隔超过 10 秒。5E9 日志 Input 2592x1944-GBRG-10-CSI2P stride 3248。同场 GN5 和 5E9 上蓝下红一致，白纸近中性，景深偏紫消失，饱和度低于主摄。3P9 红蓝正常，GD2 前摄室内成像正常。Marathon 可沿用 GBRG 配方，彼端整包待验。下方待拍描述为历史。
+
 > **2026-12-28 · [Nura 红外和 NFC 交接](NURA-IR-NFC-20261228.md)**。SOS 已确认出光。终版前待 Marathon 修复 5E9 景深。
 
 > **2026-12-27 · 灯效**：[七项灯效交接](NURA-RINGLIGHT-20261227.md) 可随 GNSS 合并升级工具箱。呼吸灯组内已同步，峰值和台阶感仍待改善。
