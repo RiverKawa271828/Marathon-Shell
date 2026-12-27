@@ -1,6 +1,6 @@
 diff --git a/gui/SelfCheckText.js b/gui/SelfCheckText.js
 new file mode 100644
-index 0000000..97602a9
+index 0000000..cbab217
 --- /dev/null
 +++ b/gui/SelfCheckText.js
 @@ -0,0 +1,37 @@
@@ -13,18 +13,18 @@ index 0000000..97602a9
 +    "内核代际":"Kernel build", "启动参数":"Boot arguments", "失败单元数":"Failed units",
 +    "安装数据库不可读或格式异常":"Cannot read the package database", "已安装":"Installed",
 +    "当前用户无法核实进程文件":"Permission required to compare files",
-+    "扬声器与听筒配置件数":"Speaker and receiver profiles", "无有效基线":"No valid baseline",
++    "扬声器与听筒配置件数":"Speaker and receiver profiles",
 +    "高通 GNSS 初始化服务 (modem-gnss)":"Qualcomm GNSS setup (modem-gnss)", "Wi-Fi 驱动与接口":"Wi-Fi driver and interface", "未找到":"Not found",
 +    "未见记录或日志受限，不代表音频实测结果":"No accessible protection record. Audio still needs testing.",
 +    "本次启动音频保护记录":"Audio protection this boot", "查看系统失败单元":"Review failed units",
-+    "核对 libqmi 版本":"Check the libqmi version", "核对 modem-gnss 配置":"Check modem-gnss settings",
++    "核对 modem-gnss 配置":"Check modem-gnss settings",
 +    "核对传感器子包":"Check sensor packages", "核对启动镜像与内核包":"Check the boot image and kernel package",
 +    "核对启动项":"Check the boot entry", "核对固件目录":"Check the firmware directory",
 +    "核对本地安装包":"Check the installed package", "核对音频配置":"Check audio profiles",
 +    "检查传感器服务":"Check the sensor service", "检查内核包和模块索引":"Check kernel modules and their index",
 +    "检查升级后进程":"Check the running service after upgrade", "检查定位接口依赖":"Check location API dependencies",
 +    "禁用或不存在":"Disabled or absent", "稍后复查服务状态":"Check service status again later",
-+    "缺包":"Missing", "缺少版本基线":"Missing baseline", "距离传感器":"Proximity sensor",
++    "缺包":"Missing", "距离传感器":"Proximity sensor",
 +    "运行内核模块目录":"Kernel module directory", "已识别":"Detected",
 +    "未发现节点或访问受限":"Device not visible or access restricted", "DSI 屏幕与背光":"DSI display and backlight",
 +    "Adreno 图形处理器":"Adreno GPU", "UFS 存储":"UFS storage", "USB-C 控制器":"USB-C controller",
@@ -43,10 +43,10 @@ index 0000000..97602a9
 +}
 diff --git a/gui/SelfCheckView.qml b/gui/SelfCheckView.qml
 new file mode 100644
-index 0000000..edb0a51
+index 0000000..4d56935
 --- /dev/null
 +++ b/gui/SelfCheckView.qml
-@@ -0,0 +1,184 @@
+@@ -0,0 +1,164 @@
 +// SPDX-License-Identifier: GPL-3.0-or-later
 +pragma ComponentBehavior: Bound
 +import QtQuick
@@ -59,15 +59,12 @@ index 0000000..edb0a51
 +    property bool zh: Qt.locale().name.startsWith("zh")
 +    property bool copied: false
 +    readonly property string pageTitle: tr2("整机自检", "Device self-check")
-+    readonly property bool ready: selfCheck && typeof selfCheck.selectMode === "function"
++    readonly property bool ready: selfCheck && typeof selfCheck.needsAuth === "boolean"
 +    readonly property bool busy: ready && selfCheck.busy
-+    readonly property bool strict: ready && selfCheck.strict
 +    readonly property var result: ready ? selfCheck.report : ({})
 +    readonly property var rows: result.rows || []
 +    readonly property var labels: zh ? ({"pass":"通过","fail":"失败","unknown":"无法判定","skip":"不适用"})
 +                                     : ({"pass":"Pass","fail":"Fail","unknown":"Unknown","skip":"N/A"})
-+    readonly property string mode: strict ? tr2("装机验收", "Installation verification") : tr2("日常自检", "Daily check")
-+    readonly property string current: strict ? word(result.build) || "" : mode
 +    readonly property bool marathon: page.StackView.view !== null
 +    readonly property color ink: marathon ? "#f2f4f8" : palette.text
 +    readonly property color faint: Qt.alpha(ink, 0.72)
@@ -81,13 +78,12 @@ index 0000000..edb0a51
 +    function word(value) { return Words.translate(value, zh) }
 +    function count(status) { return rows.filter(row => row.status === status).length }
 +    function summary() {
-+        let lines = [mode + (strict ? " · " + current : "") + " · " + result.date]
++        let lines = [pageTitle + " · " + result.date]
 +        for (let row of rows)
 +            lines.push(labels[row.status] + " · " + word(row.name) + " · " + word(row.actual)
 +                       + " / " + word(row.expected))
 +        return lines.join("\n")
 +    }
-+    Component.onCompleted: if (ready && !busy) selfCheck.selectMode(false)
 +
 +    component Line: Label {
 +        Layout.fillWidth: true
@@ -124,7 +120,7 @@ index 0000000..edb0a51
 +        width: page.width - 32
 +        spacing: 10
 +        RowLayout {
-+            Line { text: page.mode; font.bold: true; font.pixelSize: 19 }
++            Line { text: page.tr2("离线检查", "Offline check"); font.bold: true; font.pixelSize: 19 }
 +            ActionButton {
 +                Layout.fillWidth: false
 +                Layout.preferredWidth: 88
@@ -135,28 +131,20 @@ index 0000000..edb0a51
 +        Line {
 +            color: page.faint
 +            text: !page.ready ? page.tr2("请重新打开工具箱以加载新版。", "Reopen the toolbox to load the update.")
-+                : page.strict && selfCheck.canVerify ? page.tr2("开始时统一授权，核对装机清单和受限文件。", "Authorize once at the start to check the installation baseline and protected files.")
-+                : page.strict ? page.tr2("严格比对随包提供的装机清单。", "Compare exact package versions against the installation baseline.")
-+                : page.tr2("检查当前系统、依赖和硬件，不限定软件包版本。", "Check compatibility, services and hardware without pinning package versions.")
-+        }
-+        ActionButton {
-+            enabled: page.ready && !page.busy
-+            text: page.strict ? page.tr2("切换到日常自检", "Switch to daily check")
-+                              : page.tr2("切换到装机验收", "Switch to installation verification")
-+            onClicked: { page.copied = false; selfCheck.selectMode(!page.strict) }
++                : selfCheck.needsAuth ? page.tr2("开始时授权一次，检查系统兼容性、服务和硬件。不会修改设置。", "Authorize once to check system compatibility, services and hardware. Settings stay unchanged.")
++                : page.tr2("检查系统兼容性、服务和硬件，权限不足的项目单独标明。", "Check compatibility, services and hardware. Restricted checks are marked separately.")
 +        }
 +        ActionButton {
 +            enabled: page.ready && !page.busy
 +            highlighted: true
 +            text: page.busy ? (selfCheck.authorizing ? page.tr2("等待授权…", "Waiting for authorization…")
 +                : page.tr2("检查中 · ", "Checking · ") + page.rows.length)
-+                : page.strict && page.ready && selfCheck.canVerify ? page.tr2("授权并验收", "Authorize and verify")
 +                : page.rows.length ? page.tr2("重新检查", "Run again") : page.tr2("开始自检", "Start check")
 +            onClicked: { page.copied = false; selfCheck.start() }
 +        }
 +        Line {
-+            visible: page.strict && page.ready && selfCheck.authorizationFailed && !page.busy
-+            text: page.tr2("验收未完成。授权已取消或检查失败，请重试。", "Verification incomplete. Authorization was cancelled or the check failed. Try again.")
++            visible: page.ready && selfCheck.authorizationFailed && !page.busy
++            text: page.tr2("自检未完成。授权已取消或检查失败，请重试。", "Check incomplete. Authorization was cancelled or the check failed. Try again.")
 +        }
 +        Line {
 +            visible: !page.busy && (page.rows.length > 0 || page.result.state === "error")
@@ -168,7 +156,7 @@ index 0000000..edb0a51
 +        }
 +        Line {
 +            visible: page.rows.length > 0
-+            text: page.current + " · " + (page.result.date || "") + "\n"
++            text: (page.result.date || "") + "\n"
 +                + ["pass","fail","unknown","skip"].map(k => page.labels[k] + " " + page.count(k)).join("  ·  ")
 +        }
 +        ActionButton {
@@ -199,8 +187,6 @@ index 0000000..edb0a51
 +                        id: entry
 +                        required property var modelData
 +                        property bool expanded: false
-+                        readonly property bool restricted: modelData.id === "exe" && modelData.status === "unknown"
-+                        readonly property bool canVerify: restricted && !page.strict && page.ready && selfCheck.canVerify
 +                        Layout.fillWidth: true
 +                        enabled: !page.busy
 +                        text: page.labels[modelData.status] + " · " + page.word(modelData.name)
@@ -213,18 +199,12 @@ index 0000000..edb0a51
 +                            Line {
 +                                color: page.faint
 +                                visible: text.length > 0
-+                                text: entry.canVerify ? (selfCheck.authorizationFailed
-+                                    ? page.tr2("未完成授权核验，点按重试", "Verification incomplete. Tap to retry.")
-+                                    : page.tr2("点按授权，仅核对 IIO 程序文件", "Tap to authorize an IIO file comparison only"))
-+                                    : entry.expanded ? page.tr2("期望 ", "Expected: ") + page.word(entry.modelData.expected)
++                                text: entry.expanded ? page.tr2("期望 ", "Expected: ") + page.word(entry.modelData.expected)
 +                                        + "\n" + page.tr2("实测 ", "Actual: ") + page.word(entry.modelData.actual)
 +                                    : page.word(entry.modelData.reason)
 +                            }
 +                        }
-+                        onClicked: {
-+                            if (canVerify) { page.copied = false; selfCheck.verifyIio() }
-+                            else expanded = !expanded
-+                        }
++                        onClicked: expanded = !expanded
 +                    }
 +                }
 +            }
@@ -232,7 +212,7 @@ index 0000000..edb0a51
 +    }
 +}
 diff --git a/gui/main.cpp b/gui/main.cpp
-index bfd63c4..2723a2d 100644
+index bfd63c4..e679ed2 100644
 --- a/gui/main.cpp
 +++ b/gui/main.cpp
 @@ -61,6 +61,8 @@ extern "C" {
@@ -424,7 +404,7 @@ index bfd63c4..2723a2d 100644
  };
  
  #include "morse.h"
-@@ -1218,23 +1271,209 @@ private:
+@@ -1218,23 +1271,156 @@ private:
  	bool m_failed = false;
  };
  
@@ -439,8 +419,7 @@ index bfd63c4..2723a2d 100644
 +	Q_OBJECT
 +	Q_PROPERTY(bool busy READ busy NOTIFY changed)
 +	Q_PROPERTY(QVariantMap report READ report NOTIFY changed)
-+	Q_PROPERTY(bool strict READ strict NOTIFY changed)
-+	Q_PROPERTY(bool canVerify READ canVerify CONSTANT)
++	Q_PROPERTY(bool needsAuth READ needsAuth CONSTANT)
 +	Q_PROPERTY(bool authorizing MEMBER verifying NOTIFY changed)
 +	Q_PROPERTY(bool authorizationFailed MEMBER authFailed NOTIFY changed)
 +public:
@@ -459,7 +438,7 @@ index bfd63c4..2723a2d 100644
 +		connect(&process, &QProcess::finished, this, [this](int code, QProcess::ExitStatus status) {
 +			// CLI exit 1/2 mean a valid failed/incomplete report.
 +			finish(status == QProcess::NormalExit &&
-+			       (code == 0 || (installAuth && (code == 1 || code == 2))));
++			       (code == 0 || (needsAuth() && (code == 1 || code == 2))));
 +		});
 +		connect(&process, &QProcess::errorOccurred, this, [this](QProcess::ProcessError error) {
 +			if (error == QProcess::FailedToStart)
@@ -470,15 +449,12 @@ index bfd63c4..2723a2d 100644
 +	}
 +	bool busy() const { return running; }
 +	QVariantMap report() const { return m_report; }
-+	bool strict() const { return installation; }
-+	bool canVerify() const { return false; }
-+	Q_INVOKABLE void selectMode(bool value) {
-+		if (running || installation == value) return;
-+		installation = value;
-+		authFailed = false;
-+		m_report = readReport();
-+		if (m_report.value("state") == "running") m_report.clear();
-+		emit changed();
++	bool needsAuth() const {
++#ifdef MARATHON_TOOLBOX
++		return false;
++#else
++		return true;
++#endif
 +	}
 +	Q_INVOKABLE void start() {
 +		if (running) return;
@@ -486,35 +462,18 @@ index bfd63c4..2723a2d 100644
 +		previous = readReport().value("run").toString();
 +		m_report.clear();
 +		running = true;
-+#ifndef MARATHON_TOOLBOX
-+		installAuth = installation;
-+#endif
-+		if (installAuth) {
++		if (needsAuth()) {
 +			verifying = true;
 +			QFile::remove(reportPath());
 +			emit changed();
 +			deadline.start(120000);
-+			process.start("/usr/bin/pkexec", {"/usr/libexec/meizu20-verify-install"});
++			process.start("/usr/bin/pkexec", {"/usr/libexec/meizu20-run-check"});
 +			return;
 +		}
 +		emit changed();
 +		poll.start(300);
 +		deadline.start(40000);
-+		process.start("systemctl", {"--user", "start", installation ? "meizu20-install-check.service" : "meizu20-self-check.service"});
-+	}
-+	Q_INVOKABLE void verifyIio() {
-+		if (running || !canVerify()) return;
-+		for (const auto &item : m_report.value("rows").toList()) {
-+			const auto row = item.toMap();
-+			if (row.value("id") != "exe" || row.value("status") != "unknown") continue;
-+			process.readAllStandardOutput();
-+			verifying = running = true;
-+			authFailed = false;
-+			emit changed();
-+			deadline.start(90000);
-+			process.start("/usr/bin/pkexec", {"/usr/libexec/meizu20-check-iio"});
-+			return;
-+		}
++		process.start("systemctl", {"--user", "start", "meizu20-self-check.service"});
 +	}
 +	Q_INVOKABLE void copySummary(const QString &summary) {
 +		if (!running && !m_report.value("rows").toList().isEmpty())
@@ -525,7 +484,7 @@ index bfd63c4..2723a2d 100644
 +private:
 +	QString reportPath() const {
 +		return QStandardPaths::writableLocation(QStandardPaths::RuntimeLocation)
-+			+ (installation ? "/meizu20-install-check.json" : "/meizu20-self-check.json");
++			+ "/meizu20-self-check.json";
 +	}
 +	QVariantMap readReport() const {
 +		QFile file(reportPath());
@@ -536,40 +495,10 @@ index bfd63c4..2723a2d 100644
 +		QFile boot("/proc/sys/kernel/random/boot_id");
 +		if (!boot.open(QIODevice::ReadOnly)) return {};
 +		auto data = QJsonDocument::fromJson(bytes).object();
-+		if (data.value("schema").toInt() != 3
-+		    || data.value("mode").toString() != (installation ? "install" : "daily")
++		if (data.value("schema").toInt() != 4
 +		    || data.value("run").toString().isEmpty()
 +		    || data.value("boot").toString() != QString::fromLatin1(boot.readAll().trimmed())) return {};
 +		return data.toVariantMap();
-+	}
-+	void finishVerification(bool ok) {
-+		deadline.stop();
-+		const auto answer = process.readAllStandardOutput().trimmed();
-+		auto current = readReport();
-+		verifying = running = false;
-+		if (!ok || (answer != "match" && answer != "mismatch")
-+		    || current.value("run") != m_report.value("run")) {
-+			authFailed = true;
-+			emit changed();
-+			return;
-+		}
-+		auto rows = current.value("rows").toList();
-+		bool failed = false, unknown = false;
-+		for (auto &item : rows) {
-+			auto row = item.toMap();
-+			if (row.value("id") == "exe") {
-+				const bool same = answer == "match";
-+				row["status"] = same ? "pass" : "fail";
-+				row["actual"] = same ? "同一文件" : "不同文件";
-+				row["reason"] = same ? "" : "检查升级后进程";
-+				item = row;
-+			}
-+			failed |= row.value("status") == "fail";
-+			unknown |= row.value("status") == "unknown";
-+		}
-+		current["rows"] = rows;
-+		current["state"] = failed ? "fail" : unknown ? "unknown" : "pass";
-+		storeReport(current);
 +	}
 +	void storeReport(const QVariantMap &current) {
 +		QSaveFile file(reportPath());
@@ -582,9 +511,9 @@ index bfd63c4..2723a2d 100644
 +		emit changed();
 +	}
 +	void finish(bool ok) {
-+		if (installAuth) {
++		if (needsAuth()) {
 +			deadline.stop();
-+			running = verifying = installAuth = false;
++			running = verifying = false;
 +			const auto result = parseReport(process.readAllStandardOutput());
 +			if (ok && result.value("run").toString() != previous
 +			    && !result.value("rows").toList().isEmpty()
@@ -596,7 +525,6 @@ index bfd63c4..2723a2d 100644
 +			}
 +			return;
 +		}
-+		if (verifying) return finishVerification(ok);
 +		poll.stop();
 +		deadline.stop();
 +		running = false;
@@ -612,8 +540,7 @@ index bfd63c4..2723a2d 100644
 +	QString previous;
 +	QVariantMap m_report;
 +	bool running = false;
-+	bool installation = false;
-+	bool verifying = false, authFailed = false, installAuth = false;
++	bool verifying = false, authFailed = false;
 +};
 +
  int main(int argc, char **argv) {
@@ -646,7 +573,7 @@ index bfd63c4..2723a2d 100644
  		const QVariantList l = n.property("interfaces").toList();
  		fprintf(stderr, "NetCtl dump: %d interfaces\n", (int)l.size());
  		for (const QVariant &v : l) {
-@@ -1294,10 +1533,12 @@ int main(int argc, char **argv) {
+@@ -1294,10 +1480,12 @@ int main(int argc, char **argv) {
  
  	NfcCtl nfc;
  	InfraredCtl infrared;
@@ -660,7 +587,7 @@ index bfd63c4..2723a2d 100644
  	ctl.refresh();
  	gnss.load_pref();
  	engine.rootContext()->setContextProperty(QStringLiteral("ringctl"), &ctl);
-@@ -1305,6 +1546,7 @@ int main(int argc, char **argv) {
+@@ -1305,6 +1493,7 @@ int main(int argc, char **argv) {
  	engine.rootContext()->setContextProperty(QStringLiteral("netctl"), &net);
  	engine.rootContext()->setContextProperty(QStringLiteral("nfcctl"), &nfc);
  	engine.rootContext()->setContextProperty(QStringLiteral("infrared"), &infrared);
@@ -669,7 +596,7 @@ index bfd63c4..2723a2d 100644
  	if (engine.rootObjects().isEmpty())
  		return 1;
 diff --git a/gui/marathon/Main.qml b/gui/marathon/Main.qml
-index 43b3dc7..28d88d4 100644
+index 43b3dc7..0db1bf1 100644
 --- a/gui/marathon/Main.qml
 +++ b/gui/marathon/Main.qml
 @@ -98,9 +98,15 @@ ApplicationWindow {
@@ -678,7 +605,7 @@ index 43b3dc7..28d88d4 100644
  			readonly property var entries: [
 +				{
 +					title: Qt.locale().name.startsWith("zh") ? "整机自检" : "Device self-check",
-+					desc: Qt.locale().name.startsWith("zh") ? "日常自检与装机验收" : "Daily checks and installation verification",
++					desc: Qt.locale().name.startsWith("zh") ? "一键检查系统与硬件" : "Check system and hardware offline",
 +					badge: "CHK",
 +					page: "SelfCheckView.qml"
 +				},
@@ -704,27 +631,12 @@ index 0e91e69..7a4bd5c 100644
  
  	readonly property string pageTitle: qsTr("Network")
  	contentWidth: width
-diff --git a/meizu20-install-check.service b/meizu20-install-check.service
-new file mode 100644
-index 0000000..a76cb3f
---- /dev/null
-+++ b/meizu20-install-check.service
-@@ -0,0 +1,9 @@
-+[Unit]
-+Description=Meizu 20 installation acceptance
-+
-+[Service]
-+Type=oneshot
-+ExecStart=/usr/bin/meizu20-self-check --service --install
-+TimeoutStartSec=35s
-+UMask=0077
-+NoNewPrivileges=yes
 diff --git a/meizu20-self-check b/meizu20-self-check
 new file mode 100755
-index 0000000..ad32910
+index 0000000..a48aa88
 --- /dev/null
 +++ b/meizu20-self-check
-@@ -0,0 +1,295 @@
+@@ -0,0 +1,264 @@
 +#!/usr/bin/python3
 +# SPDX-License-Identifier: GPL-3.0-or-later
 +"""Offline, unprivileged Plasma acceptance checks. No raw command output in reports."""
@@ -749,7 +661,7 @@ index 0000000..ad32910
 +OPTIONAL = {"neardevil": "plasma-mobile", "gst-iris-meizu20": "gst-plugins-good"}
 +UNITS = ["ModemManager", "iio-sensor-proxy", "meizu-audio-route", "ringlight-sensor", "meizu-wowlan"]
 +VERSION = r"[0-9][A-Za-z0-9._+~-]{0,79}-r[0-9]+"
-+BASE = "/usr/share/ringlight/self-check.json"
++
 +
 +
 +def read(path):
@@ -757,21 +669,6 @@ index 0000000..ad32910
 +        return Path(path).read_text().strip()
 +    except (OSError, UnicodeError):
 +        return None
-+
-+
-+def baseline(data, marathon=False):
-+    target = "meizu-meizu20/marathon" if marathon else "meizu-meizu20/nura"
-+    try:
-+        obj = json.loads(data)
-+        versions = obj["packages"]
-+        if (obj["schema"] == 1 and obj["target"] == target
-+                and re.fullmatch(r"[a-zA-Z0-9_.-]{1,60}", obj["build"])
-+                and isinstance(versions, dict)
-+                and all(re.fullmatch(VERSION, versions[p]) for p in (MARATHON_PACKAGES if marathon else PACKAGES))):
-+            return obj["build"], versions
-+    except (ValueError, KeyError, TypeError):
-+        pass
-+    return "无有效基线", {}
 +
 +
 +def installed(data):
@@ -864,16 +761,15 @@ index 0000000..ad32910
 +        return None
 +
 +
-+def check(root=Path("/"), run=command, progress=lambda _: None, *, strict=False):
++def check(root=Path("/"), run=command, progress=lambda _: None):
 +    def path(name):
 +        return root / name.lstrip("/")
 +
 +    marathon = path("/usr/share/ringlight/self-check-marathon").exists()
 +    packages = MARATHON_PACKAGES if marathon else PACKAGES
-+    build, versions = baseline(read(path(BASE)), marathon) if strict else ("Daily", {})
 +    rows = []
 +    group = 0
-+    report = dict(schema=3, mode="install" if strict else "daily", build=build, rows=rows, run=str(uuid.uuid4()),
++    report = dict(schema=4, rows=rows, run=str(uuid.uuid4()),
 +                  boot=read(path("/proc/sys/kernel/random/boot_id")), state="running",
 +                  date=time.strftime("%Y-%m-%d %H:%M:%S"))
 +
@@ -891,27 +787,26 @@ index 0000000..ad32910
 +    kernel = re.search(r"#(\d+)\b", read(path("/proc/sys/kernel/version")) or "")
 +    raw = read(path("/lib/apk/db/installed"))
 +    db = installed(raw)
-+    package = (versions if strict else db or {}).get(PACKAGES[0], "")
++    package = (db or {}).get(PACKAGES[0], "")
 +    revision = re.fullmatch(VERSION, package)
 +    want = "#" + str(int(package.split("-r")[-1]) + 1) if revision else None
 +    add("kernel", "内核代际", want, kernel[0] if kernel else None,
-+        "缺少版本基线" if strict and not versions else "核对启动镜像与内核包")
-+    if not strict:
-+        release = read(path("/proc/sys/kernel/osrelease"))
-+        match = None
-+        if db and re.fullmatch(r"[0-9][a-zA-Z0-9._+-]*", release or ""):
-+            directory = "usr/lib/modules/" + release
-+            owner = next((block for block in raw.split("\n\n")
-+                          if "\nP:" + PACKAGES[0] + "\n" in "\n" + block), "")
-+            try:
-+                index = path(directory + "/modules.dep")
-+                match = "F:" + directory in owner.splitlines() and index.stat().st_size > 0
-+            except FileNotFoundError:
-+                match = False
-+            except OSError:
-+                pass
-+        add("modules", "运行内核模块目录", "匹配", None if match is None else
-+            "匹配" if match else "不匹配", "检查内核包和模块索引")
++        "核对启动镜像与内核包")
++    release = read(path("/proc/sys/kernel/osrelease"))
++    match = None
++    if db and re.fullmatch(r"[0-9][a-zA-Z0-9._+-]*", release or ""):
++        directory = "usr/lib/modules/" + release
++        owner = next((block for block in raw.split("\n\n")
++                      if "\nP:" + PACKAGES[0] + "\n" in "\n" + block), "")
++        try:
++            index = path(directory + "/modules.dep")
++            match = "F:" + directory in owner.splitlines() and index.stat().st_size > 0
++        except FileNotFoundError:
++            match = False
++        except OSError:
++            pass
++    add("modules", "运行内核模块目录", "匹配", None if match is None else
++        "匹配" if match else "不匹配", "检查内核包和模块索引")
 +    for p in packages:
 +        if db and not marathon and p in OPTIONAL and OPTIONAL[p] not in db:
 +            add(p, p, None, "未安装 " + OPTIONAL[p], status="skip")
@@ -919,27 +814,14 @@ index 0000000..ad32910
 +        got = db.get(p, "缺包") if db else None
 +        if got != "缺包" and not re.fullmatch(VERSION, got or ""):
 +            got = None
-+        if not strict:
-+            add(p, p, "已安装", got, "安装数据库不可读或格式异常" if not got else "核对本地安装包",
-+                "unknown" if not got else "fail" if got == "缺包" else "pass")
-+            continue
-+        add(p, p, versions.get(p), got, "安装数据库不可读或格式异常" if not got else
-+            "缺少版本基线" if not versions else "核对本地安装包")
++        add(p, p, "已安装", got, "安装数据库不可读或格式异常" if not got else "核对本地安装包",
++            "unknown" if not got else "fail" if got == "缺包" else "pass")
 +    proxy = "iio-sensor-proxy-meizu20" if marathon else "iio-sensor-proxy"
 +    for p in (proxy + "-systemd", proxy + "-udev"):
 +        add(p, p, "已安装", ("已安装" if p in db else "缺包") if db else None, "核对传感器子包")
-+    if strict:
-+        floor = "1.38.0_git20261115-r0"
-+        ver = db.get("libqmi") if db else None
-+        valid = re.fullmatch(VERSION, ver or "")
-+        cmp = run("apk", "version", "-t", ver, floor) if valid else None
-+        add("libqmi", "libqmi", "≥ " + floor, ver if valid else "缺包" if db and not ver else None,
-+            "核对 libqmi 版本", "pass" if cmp in ("=", ">") else
-+            "fail" if cmp == "<" or (db and not ver) else "unknown")
-+    else:
-+        compatible = qmi_compatible(path("/usr/lib")) if db and "libqmi" in db else False if db else None
-+        add("libqmi", "libqmi 定位接口", "可用", None if compatible is None else
-+            "可用" if compatible else "不可用", "检查定位接口依赖")
++    compatible = qmi_compatible(path("/usr/lib")) if db and "libqmi" in db else False if db else None
++    add("libqmi", "libqmi 定位接口", "可用", None if compatible is None else
++        "可用" if compatible else "不可用", "检查定位接口依赖")
 +    progress(report)
 +    group = 1
 +    for unit in UNITS:
@@ -1008,16 +890,15 @@ index 0000000..ad32910
 +if __name__ == "__main__":
 +    parser = argparse.ArgumentParser()
 +    parser.add_argument("--service", action="store_true")
-+    parser.add_argument("--install", action="store_true", help="check the packaged installation baseline")
 +    args = parser.parse_args()
 +    if args.service:
 +        directory = Path(os.environ["XDG_RUNTIME_DIR"])
 +        with (directory / "meizu20-self-check.lock").open("w") as lock:
 +            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-+            file = directory / ("meizu20-install-check.json" if args.install else "meizu20-self-check.json")
-+            save(file, check(progress=lambda obj: save(file, obj), strict=args.install))
++            file = directory / "meizu20-self-check.json"
++            save(file, check(progress=lambda obj: save(file, obj)))
 +    else:
-+        result = check(strict=args.install)
++        result = check()
 +        print(json.dumps(result, ensure_ascii=False, indent=2))
 +        raise SystemExit({"pass": 0, "fail": 1, "unknown": 2}[result["state"]])
 diff --git a/meizu20-self-check.service b/meizu20-self-check.service
