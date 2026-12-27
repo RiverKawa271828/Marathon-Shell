@@ -1,14 +1,14 @@
 {
   "schema": 1,
   "target": "meizu-meizu20/marathon",
-  "build": "Marathon-r203-tools-r58",
+  "build": "Marathon-r203-tools-r59",
   "packages": {
     "linux-meizu-meizu20": "7.4-r203",
     "device-meizu-meizu20": "1-r1",
     "firmware-meizu-meizu20": "1-r5",
     "device-meizu-meizu20-marathon": "1.0.0-r37",
     "marathon-shell": "1.0.0-r612",
-    "meizu20-tools": "0.2.0-r58",
+    "meizu20-tools": "0.2.0-r59",
     "iio-sensor-proxy-meizu20": "3.9-r10",
     "libcamera": "999990.8.0_git20261118-r26",
     "libcamera-ipa": "999990.8.0_git20261118-r26",

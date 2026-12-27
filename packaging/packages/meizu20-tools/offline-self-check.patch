@@ -232,7 +232,7 @@ index 0000000..edb0a51
 +    }
 +}
 diff --git a/gui/main.cpp b/gui/main.cpp
-index bfd63c4..d780f16 100644
+index bfd63c4..2723a2d 100644
 --- a/gui/main.cpp
 +++ b/gui/main.cpp
 @@ -61,6 +61,8 @@ extern "C" {
@@ -244,7 +244,7 @@ index bfd63c4..d780f16 100644
  #include <QNetworkInterface>
  #include <QAbstractSocket>
  #include <QJsonArray>
-@@ -768,12 +770,9 @@ private:
+@@ -768,12 +770,20 @@ private:
  	QString m_constellations;
  };
  
@@ -257,12 +257,26 @@ index bfd63c4..d780f16 100644
 +/* Poll only while a network view is visible. During Wi-Fi resume even an
 + * ip link query may block on RTNL. Bound the entire asynchronous snapshot
 + * and never queue a second child while the first is still exiting. */
++static void stopChildOnExit(QProcess &child, QObject *owner)
++{
++	// QProcess may emit finished() from its destructor after the owner's
++	// result buffers are gone. Disconnect before destroying any members.
++	QObject::disconnect(&child, nullptr, owner, nullptr);
++	if (child.state() != QProcess::NotRunning) {
++		child.kill();
++		child.waitForFinished(1000);
++	}
++}
++
  class NetCtl : public QObject {
  	Q_OBJECT
  	Q_PROPERTY(QVariantList interfaces MEMBER m_interfaces NOTIFY changed)
-@@ -782,28 +781,74 @@ class NetCtl : public QObject {
+@@ -781,29 +791,77 @@ class NetCtl : public QObject {
+ 	Q_PROPERTY(QString dns MEMBER m_dns NOTIFY changed)
  	Q_PROPERTY(QString updated MEMBER m_updated NOTIFY changed)
  public:
++	~NetCtl() override { stopChildOnExit(query, this); }
++
  	explicit NetCtl(QObject *parent = nullptr) : QObject(parent) {
 -		m_timer = new QTimer(this);
 -		connect(m_timer, &QTimer::timeout, this, &NetCtl::refresh);
@@ -353,7 +367,7 @@ index bfd63c4..d780f16 100644
  		QMap<QString, QVariantMap> byName;
  		QStringList order;
  		auto ensure = [&](const QString &name) {
-@@ -875,15 +920,6 @@ public:
+@@ -875,15 +933,6 @@ public:
  		QVariantList list;
  		for (const QString &name : order) {
  			QVariantMap e = byName.value(name);
@@ -369,7 +383,7 @@ index bfd63c4..d780f16 100644
  			if (e.value(QStringLiteral("ipv4")).toString().isEmpty()
  			    && e.value(QStringLiteral("ipv6")).toString().isEmpty())
  				continue;
-@@ -905,12 +941,7 @@ public:
+@@ -905,12 +954,7 @@ public:
  				  return ar != br ? ar < br : an < bn;
  			  });
  
@@ -383,7 +397,7 @@ index bfd63c4..d780f16 100644
  
  		QStringList dns;
  		QFile rr(QStringLiteral("/etc/resolv.conf"));
-@@ -926,7 +957,7 @@ public:
+@@ -926,7 +970,7 @@ public:
  			}
  		}
  		m_dns = dns.join(QStringLiteral(", "));
@@ -392,7 +406,7 @@ index bfd63c4..d780f16 100644
  		m_interfaces = list;
  		emit changed();
  	}
-@@ -939,7 +970,16 @@ private:
+@@ -939,7 +983,16 @@ private:
  	QString m_defaultRoute;
  	QString m_dns;
  	QString m_updated;
@@ -410,7 +424,7 @@ index bfd63c4..d780f16 100644
  };
  
  #include "morse.h"
-@@ -1218,23 +1258,208 @@ private:
+@@ -1218,23 +1271,209 @@ private:
  	bool m_failed = false;
  };
  
@@ -430,6 +444,7 @@ index bfd63c4..d780f16 100644
 +	Q_PROPERTY(bool authorizing MEMBER verifying NOTIFY changed)
 +	Q_PROPERTY(bool authorizationFailed MEMBER authFailed NOTIFY changed)
 +public:
++	~SelfCheck() override { stopChildOnExit(process, this); }
 +	SelfCheck() {
 +		m_report = readReport();
 +		if (m_report.value("state") == "running")
@@ -631,15 +646,21 @@ index bfd63c4..d780f16 100644
  		const QVariantList l = n.property("interfaces").toList();
  		fprintf(stderr, "NetCtl dump: %d interfaces\n", (int)l.size());
  		for (const QVariant &v : l) {
-@@ -1294,6 +1519,7 @@ int main(int argc, char **argv) {
+@@ -1294,10 +1533,12 @@ int main(int argc, char **argv) {
  
  	NfcCtl nfc;
  	InfraredCtl infrared;
+-	QQmlApplicationEngine engine;
 +	SelfCheck selfCheck;
- 	QQmlApplicationEngine engine;
  	RingCtl ctl;
  	GnssCtl gnss;
-@@ -1305,6 +1531,7 @@ int main(int argc, char **argv) {
+ 	NetCtl net;
++	// Destroy pages before their context objects, including inactive stack entries.
++	QQmlApplicationEngine engine;
+ 	ctl.refresh();
+ 	gnss.load_pref();
+ 	engine.rootContext()->setContextProperty(QStringLiteral("ringctl"), &ctl);
+@@ -1305,6 +1546,7 @@ int main(int argc, char **argv) {
  	engine.rootContext()->setContextProperty(QStringLiteral("netctl"), &net);
  	engine.rootContext()->setContextProperty(QStringLiteral("nfcctl"), &nfc);
  	engine.rootContext()->setContextProperty(QStringLiteral("infrared"), &infrared);
