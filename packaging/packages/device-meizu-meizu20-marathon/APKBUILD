@@ -32,7 +32,7 @@
 # modprobe config to allow both the PAS remoteprocs and IPA to probe.
 pkgname=device-meizu-meizu20-marathon
 pkgver=1.0.0
-pkgrel=30
+pkgrel=35
 pkgdesc="Meizu 20 Marathon session, UI profile and hardware services"
 url="https://github.com/RiverKawa271828/Marathon-Shell"
 arch="aarch64"
@@ -89,6 +89,7 @@ source="device-profile.conf meizu20-shell-session meizu20-eglfs-kms.json
  meizu-sndcard-bind.sh meizu-sndcard-bind.service meizu-audio-route.sh meizu-audio-route.service
  meizu-call-audio meizu-call-audio.service
  voice-earpiece.mzv voice-speaker.mzv
+	voice-tx.cal
  dconf-profile-user meizu20-camera.dconf libcamera-configuration.yaml
  73-meizu20-dma-heap.rules meizu20-dma-heap.conf 60-meizu20-uinput.rules meizu20-uinput.conf
  meizu20-remoteproc.conf
@@ -320,6 +321,7 @@ package() {
 		"$pkgdir/lib/firmware/qcom/sm8550/meizu/voice-earpiece.mzv"
 	install -Dm644 "$srcdir/voice-speaker.mzv" \
 		"$pkgdir/lib/firmware/qcom/sm8550/meizu/voice-speaker.mzv"
+	install -Dm644 "$srcdir/voice-tx.cal" "$pkgdir/lib/firmware/qcom/sm8550/meizu/voice-tx.cal"
 
 	# Boot services (fresh-install enablement via the preset).
 	install -Dm644 "$srcdir/50-device-meizu-meizu20-marathon.preset" \
@@ -342,9 +344,10 @@ package() {
 }
 
 sha512sums="
-9e2249b90250479deebfc023138469ff43a3bdc9a776c1c08fe3eef72167b6d04b09e9ea7e390edcd0b0a0b82fcc372bf526f1e23ea4945c27c428d09918fe5e  voice-earpiece.mzv
-8a4a122ca27dc07196674c6d22c90888916accc0703597500e5a990dfc3d77aa19ebb68ea6a740c08f3b98e8ebc66a59320006acd7a3cbdca468739c3db54760  voice-speaker.mzv
-ed2249ae9949c1d922373539540afb97943113f56030e080329e820f6130a1eea12dc6c0de3372263017d386a74b6ff98524bd111330e1c73792469856939f1a  meizu-call-audio
+e6d96e677a1544fb9396af78e1447e2dfae42ff1ac40842e5ab449985484f6b3020bbcf15efeb49d15c100d92872ac2d635684239a26690e90f3cd76852176bc  voice-earpiece.mzv
+7938840750628e6b0781a6d0aeb3a5b5524ee4aeee15ae84c3822a318dfef8577c1e64f379e49af77d2e4b1c9220e2afc4466d97ebb48367893a236f247e5115  voice-speaker.mzv
+2fa194f6ac4a4e27f16607a948ef7d1e1de8122fc7c64a6d5123733b8b7a922d3ae68a2a3ec75e239dd7d731e6c15a3b395929ccafa49ce3eb8ed16ba4b7ad16  voice-tx.cal
+ce2d99d20364c42f5ee78fb779932e07aa48fc3802bff55cbf61b4d0e45280b282c55e2ebb341ade3d6b6489edcdf08f666ec5347cfc0f05dde8b4e434f7df78  meizu-call-audio
 098b4fb4a5fffc838ccc935cd572945da09af8c3cc68fbdbb6554001773642831eec95b3d84d32a4220a929f68069ff6a8f81a58427a12ad2a9e912b66a1b280  meizu-call-audio.service
 41a76822df4fb4d1868f8b3c2e2318f6769793e034fe9c2c0dc232876d10dfe8e730891ea7759091bc4817853fc81956b684388cb6bc5fd8fc5c4c44063a90bb  dconf-profile-user
 bdf5b236c0f69e2c12cdb9ee5e5a7554a4f4d4b540b89751f8c2baa045681fcd66f5605e8a4a4a6cb573f45f669bb48489725ec9aab415d0a13ad141a522af0b  meizu20-camera.dconf
@@ -386,7 +389,7 @@ b147413c4f0b25436494748e7c0d9cacac9d9bd546c81f9cfe3bfdc10d3b1bdb049d6d95b4511ef5
 df31b2575dad8c2e69656e2eefdc0b2e9ee3c44286b32f23dc38073ed85c44ac229324408044917d3f649761d38530602fa213447d5106aa59809daacaa1b848  meizu-bind-nfc-haptics.service
 1cfbc57174ea14cc0771dba916343bc41a703d046e3be38bad893eb71539ecf58c18108fba2bdf7fcea461d0d934b38dcb4161816984bce5fbb84e4eeaf281ca  70-meizu20-vibra.rules
 23425b29f58ff9dec964d38621ba9151d428e1d6ed581505e46a5049e938eda8efc465d49db7eb60017ace7de4f8a48ef5e662acd672f77bbc77d17b11056922  MEIZU20.conf
-d8a42ef3fa870063adbeb70673f876a9188677a2cf217e07ef6487e2ceac6bfbe9ef4803a0d02fbf175b7603ac591573a1738e96ec9822bc7ece760ad8864b97  HiFi.conf
+a5320e209b5be9c9ba104370ffbf6d0b5b40c9c45dd78423420a80bc79dd7e12716de34f345dd58626d1c3e7c17fdd322ff3e07dc4fad32a906a5e5409243a39  HiFi.conf
 fef61344781e2847dc390a180683ea2cfaa22ed6668ded78f2db5f5878903f26e892fd30e8c2d6ccb469f6a7fe1ac4f318ab19be284f93d2a30956fc0fac763b  MEIZU20-tplg.bin
 8d77a222411259b81b86c554b5030a7b2e5765d71343448bcdd3d500ed3a0c3c90b6382afaa5bbd88baebcb582175d781aab30e9d0e43f6e71d483f87f1909d3  meizu-sndcard-bind.sh
 67ba2f6c508ed21af1bde159875ff835899766991e551f8752e31b64da0ee1c0a77ff19477a4d3d39a7da2f3f0755c71421ea8411b4d13224b179015dfb04949  meizu-sndcard-bind.service

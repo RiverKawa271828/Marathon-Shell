@@ -1,0 +1,188 @@
+--- a/sound/soc/qcom/sc8280xp.c
++++ b/sound/soc/qcom/sc8280xp.c
+@@ -587,6 +587,8 @@
+ 	}
+ 	snd_soc_dapm_sync(dapm);
+ 	snd_soc_dai_set_tdm_slot(amp, 0, 0, 0, 0);
++	/* Return PLL selection to hw_params for 16-bit media streams. */
++	snd_soc_dai_set_sysclk(amp, 0, 0, SND_SOC_CLOCK_IN);
+ 	snd_soc_dai_set_sysclk(cpu, LPAIF_MI2S_BCLK, 0, SND_SOC_CLOCK_OUT);
+ 	snd_soc_dai_set_sysclk(cpu, LPAIF_MI2S_MCLK, 0, SND_SOC_CLOCK_OUT);
+ 	pm_runtime_put_autosuspend(mic->dev);
+--- a/sound/soc/qcom/qdsp6/q6apm-meizu-voice.c
++++ b/sound/soc/qcom/qdsp6/q6apm-meizu-voice.c
+@@ -16,7 +16,12 @@
+ #define MEIZU_VOICE_VSID		0x11c05000
+ #define MEIZU_VOICE_MAGIC	0x31565a4d /* MZV1 */
+ #define MEIZU_VOICE_MAX_SUBGRAPHS	16
+-#define MEIZU_VOICE_DMA_SIZE	SZ_16K
++#define MEIZU_VOICE_CMD_SIZE	SZ_16K
++#define MEIZU_VOICE_DMA_SIZE	SZ_64K
++#define APM_CMD_REGISTER_CFG	0x01001008
++#define APM_CMD_DEREGISTER_CFG	0x01001009
++#define VCPM_CAL_TABLE		0x08001163
++#define MEIZU_TX_TABLES		2
+ #define MEIZU_VOICE_RATE		48000
+ #define MEIZU_VOICE_RX_EARPIECE	0x4615
+ #define MEIZU_VOICE_RX_SPEAKER	0x43b1
+@@ -49,6 +54,12 @@
+ 	u32 expected;
+ 	u32 reply_opcode;
+ 	int status;
++	/* Registered tables must stay mapped and immutable until deregistration. */
++	struct {
++		u32 offset;
++		u32 size;
++	} cal[MEIZU_TX_TABLES];
++	unsigned int registered;
+ 	bool mapping_uncertain;
+ 	bool start_sent;
+ 	bool board_on;
+@@ -179,7 +190,7 @@
+ 
+ 	header = (void *)pkt->payload;
+ 	if (mapped) {
+-		if (!voice->map || size > MEIZU_VOICE_DMA_SIZE)
++		if (!voice->map || size > MEIZU_VOICE_CMD_SIZE)
+ 			return -EINVAL;
+ 		memcpy(voice->dma_buf, data, size);
+ 		dma_wmb();
+@@ -205,6 +216,23 @@
+ 	return voice_command(voice, opcode, APM_MODULE_INSTANCE_ID, payload, size, false);
+ }
+ 
++static int voice_cal_command(struct q6apm_meizu_voice *voice, unsigned int index, u32 opcode)
++{
++	struct gpr_pkt *pkt __free(kfree) = audioreach_alloc_cmd_pkt(0, opcode, 0,
++						voice->port->id, APM_MODULE_INSTANCE_ID);
++	struct apm_cmd_header *header;
++	u64 addr = voice->dsp_addr + voice->cal[index].offset;
++
++	if (IS_ERR(pkt))
++		return PTR_ERR(pkt);
++	header = (void *)pkt->payload;
++	header->payload_address_lsw = lower_32_bits(addr);
++	header->payload_address_msw = upper_32_bits(addr);
++	header->mem_map_handle = voice->map;
++	header->payload_size = voice->cal[index].size;
++	return voice_send(voice, pkt, 0);
++}
++
+ static int voice_close(struct q6apm_meizu_voice *voice)
+ {
+ 	int ret = 0;
+@@ -212,9 +240,19 @@
+ 	if (voice->graph.count) {
+ 		if (voice->start_sent)
+ 			voice_manage(voice, APM_CMD_GRAPH_STOP);
++		while (voice->registered) {
++			ret = voice_cal_command(voice, voice->registered - 1,
++						APM_CMD_DEREGISTER_CFG);
++			if (ret) {
++				dev_warn(voice->apm->dev, "TX calibration deregister: %d\n", ret);
++				break;
++			}
++			voice->registered--;
++		}
+ 		ret = voice_manage(voice, APM_CMD_GRAPH_CLOSE);
+ 		if (!ret) {
+ 			voice->start_sent = false;
++			voice->registered = 0;
+ 			voice->graph.count = 0;
+ 		}
+ 	}
+@@ -251,6 +289,74 @@
+ 		remaining -= size;
+ 	}
+ 	return !remaining;
++}
++
++/* ACDB persist output consists of (subgraph, byte count, APM record).
++ * Only the APM record goes to the DSP. Older firmware has no sidecar.
++ */
++static int voice_register_tx(struct q6apm_meizu_voice *voice)
++{
++	const struct firmware *fw;
++	const u8 *data;
++	size_t left, offset = MEIZU_VOICE_CMD_SIZE;
++	unsigned int i, j;
++	u32 previous = 0;
++	int ret;
++
++	ret = firmware_request_nowarn(&fw, "qcom/sm8550/meizu/voice-tx.cal", voice->apm->dev);
++	if (ret == -ENOENT)
++		return 0;
++	if (ret)
++		return ret;
++
++	data = fw->data;
++	left = fw->size;
++	ret = -EINVAL;
++	for (i = 0; i < MEIZU_TX_TABLES; i++) {
++		u32 sg, size;
++
++		if (left < 8)
++			goto out;
++		sg = get_unaligned_le32(data);
++		size = get_unaligned_le32(data + 4);
++		data += 8;
++		left -= 8;
++		if (sg == previous || size < 28 || size > left ||
++		    size > MEIZU_VOICE_DMA_SIZE - offset)
++			goto out;
++		for (j = 0; j < voice->graph.count; j++)
++			if (voice->graph.ids[j] == sg)
++				break;
++		if (j == voice->graph.count || !voice_params_valid(data, size) ||
++		    get_unaligned_le32(data) != VCPM_MODULE_INSTANCE_ID ||
++		    get_unaligned_le32(data + 4) != VCPM_CAL_TABLE ||
++		    ALIGN((size_t)get_unaligned_le32(data + 8) + 16, 8) != size ||
++		    get_unaligned_le32(data + 16) != 1 ||
++		    get_unaligned_le32(data + 20) != sg)
++			goto out;
++		voice->cal[i].offset = offset;
++		voice->cal[i].size = size;
++		memcpy(voice->dma_buf + offset, data, size);
++		offset += ALIGN(size, 64);
++		previous = sg;
++		data += size;
++		left -= size;
++	}
++	if (left)
++		goto out;
++
++	dma_wmb();
++	for (i = 0; i < MEIZU_TX_TABLES; i++) {
++		ret = voice_cal_command(voice, i, APM_CMD_REGISTER_CFG);
++		if (ret)
++			goto out;
++		voice->registered++;
++	}
++	dev_info_once(voice->apm->dev, "voice TX calibration registered (%u tables)\n",
++		      voice->registered);
++out:
++	release_firmware(fw);
++	return ret;
+ }
+ 
+ static int voice_set_endpoints(struct q6apm_meizu_voice *voice, unsigned int mode)
+@@ -339,8 +445,8 @@
+ 	config_size = le32_to_cpu(header->config_size);
+ 	if (le32_to_cpu(header->magic) != MEIZU_VOICE_MAGIC ||
+ 	    !num || num > MEIZU_VOICE_MAX_SUBGRAPHS ||
+-	    !open_size || open_size > MEIZU_VOICE_DMA_SIZE ||
+-	    !config_size || config_size > MEIZU_VOICE_DMA_SIZE ||
++	    !open_size || open_size > MEIZU_VOICE_CMD_SIZE ||
++	    !config_size || config_size > MEIZU_VOICE_CMD_SIZE ||
+ 	    firmware->size != sizeof(*header) + num * sizeof(u32) + open_size + config_size)
+ 		goto release;
+ 
+@@ -380,6 +486,8 @@
+ 		ret = voice_command(voice, APM_CMD_SET_CFG, VCPM_MODULE_INSTANCE_ID,
+ 				    vsid, sizeof(vsid), false);
+ 	}
++	if (!ret)
++		ret = voice_register_tx(voice);
+ 	if (!ret)
+ 		ret = voice_command(voice, APM_CMD_SET_CFG, APM_MODULE_INSTANCE_ID,
+ 				    config, config_size, true);

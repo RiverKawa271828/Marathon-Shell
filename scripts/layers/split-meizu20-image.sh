@@ -39,6 +39,7 @@ has_payload() {
 
 for path in /boot/vmlinuz-efi /boot/initramfs /boot/dtbs/qcom/sm8550-meizu-20.dtb \
     /usr/lib/firmware/qcom/sm8550/meizu/voice-{earpiece,speaker}.mzv \
+    /usr/lib/firmware/qcom/sm8550/meizu/voice-tx.cal \
     /usr/lib/firmware/qfs4008/fingerprint.elf /usr/lib/meizu20/meizu-call-audio \
     /etc/marathon/device-profile.conf /etc/modprobe.d/no-firmware.conf; do
     has_payload "$device" "$path" || { echo "missing device payload: $path" >&2; exit 1; }

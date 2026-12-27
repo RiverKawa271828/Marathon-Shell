@@ -171,6 +171,7 @@ class LayerCase(unittest.TestCase):
             "device-meizu-meizu20-marathon": ("1-r30", {
                 "usr/lib/firmware/qcom/sm8550/meizu/voice-earpiece.mzv": b"earpiece",
                 "usr/lib/firmware/qcom/sm8550/meizu/voice-speaker.mzv": b"speaker",
+                "usr/lib/firmware/qcom/sm8550/meizu/voice-tx.cal": b"calibration",
                 "usr/lib/firmware/qfs4008/fingerprint.elf": b"trusted app",
                 "usr/lib/meizu20/meizu-call-audio": b"audio",
                 "etc/marathon/device-profile.conf": b"profile"}, ()),

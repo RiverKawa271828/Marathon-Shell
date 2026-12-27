@@ -14,6 +14,18 @@ ACCOUNT = SimpleNamespace(pw_uid=1000, pw_gid=1000)
 
 
 class CallAudio(unittest.TestCase):
+    def test_both_media_mics_follow_call_lifecycle(self):
+        with patch.object(subprocess, "run") as run:
+            for mic in ("Mic1", "Mic2"):
+                node = f"alsa_input.platform-sound.HiFi__{mic}__source"
+                run.return_value.stdout = f"79\t{node}\tPipeWire\n80\tusb_mic\tPipeWire"
+                for suspend in (True, False):
+                    audio["suspend_media"](ACCOUNT, suspend)
+                    sources = [entry.args[0][2:] for entry in run.call_args_list
+                               if entry.args[0][1] == "suspend-source"]
+                    self.assertEqual(sources, [[node, str(int(suspend))]])
+                    run.reset_mock()
+
     def test_firmware_matches_rx_endpoints(self):
         # The kernel programs mono for the receiver and stereo for the speaker.
         for route, channels in (("earpiece", (3,)), ("speaker", (1, 2))):
@@ -38,6 +50,10 @@ class CallAudio(unittest.TestCase):
         saved = {}
         mixer = MagicMock(return_value="  : values=original")
         with patch.dict(audio, mixer=mixer):
+            for mode in ("earpiece", "speaker"):
+                controls = audio["mic_controls"](mode)
+                self.assertEqual(controls["VA_DEC0 Volume"], "90")
+                self.assertEqual(controls["VA_DEC1 Volume"], "90")
             audio["prepare_mic"](saved, "earpiece")
             mixer.assert_any_call("cset", "VA DMIC MUX0", "1")
             mixer.assert_any_call("cset", "VA DMIC MUX1", "2")

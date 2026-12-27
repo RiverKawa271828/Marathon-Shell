@@ -15,6 +15,8 @@ CALL = MODEM_MANAGER + ".Call"
 VOICE = MODEM_MANAGER + ".Modem.Voice"
 PROPERTIES = "org.freedesktop.DBus.Properties"
 AUDIO = "org.marathonos.Audio"
+# Use the calibrated +6 dB baseline on both call routes.
+# The VA mixer reports -84 dB + 1 dB per step. Keep media gain separate.
 MIC_CONTROLS = {
     "VA DEC0 MUX": "0",
     "VA DEC1 MUX": "0",
@@ -124,16 +126,26 @@ def suspend_media(account, suspend):
     # Ringback and the ringtone can leave the media graph open for several
     # seconds. Only release this board's endpoints, never Bluetooth or USB.
     runtime = f"/run/user/{account.pw_uid}"
-    for kind, node in (("sink", "alsa_output.platform-sound.HiFi__Speaker__sink"),
-                       ("source", "alsa_input.platform-sound.HiFi__Mic1__source")):
+    options = dict(user=account.pw_uid, group=account.pw_gid, extra_groups=[],
+                   env={**os.environ, "XDG_RUNTIME_DIR": runtime,
+                        "PULSE_SERVER": f"unix:{runtime}/pulse/native"},
+                   check=True, capture_output=True, text=True, timeout=2)
+    # UCM exposes only the selected input. Both profiles share the VA path.
+    nodes = [("sink", "alsa_output.platform-sound.HiFi__Speaker__sink")]
+    try:
+        listing = subprocess.run(["pactl", "list", "short", "sources"], **options)
+        available = {line.split()[1] for line in listing.stdout.splitlines()
+                     if len(line.split()) >= 2}
+    except (OSError, subprocess.SubprocessError) as error:
+        print(f"Listing media inputs: {error}", flush=True)
+        available = None
+    for mic in ("Mic1", "Mic2"):
+        node = f"alsa_input.platform-sound.HiFi__{mic}__source"
+        if available is None or node in available:
+            nodes.append(("source", node))
+    for kind, node in nodes:
         try:
-            subprocess.run(
-                ["pactl", "suspend-" + kind, node, str(int(suspend))],
-                user=account.pw_uid, group=account.pw_gid, extra_groups=[],
-                env={**os.environ, "XDG_RUNTIME_DIR": runtime,
-                     "PULSE_SERVER": f"unix:{runtime}/pulse/native"},
-                check=True, capture_output=True, timeout=2,
-            )
+            subprocess.run(["pactl", "suspend-" + kind, node, str(int(suspend))], **options)
         except (OSError, subprocess.SubprocessError) as error:
             print(f"Media suspend={suspend} {kind}: {error}", flush=True)
 
@@ -251,6 +263,7 @@ def main():
                             if muted != current_mute:
                                 sysfs.with_name("voice_mute").write_text(f"{int(muted)}\n")
                                 current_mute = muted
+                                print(f"Call audio: {current_mode} voice_mute={int(muted)}", flush=True)
                             last_error = None
                         except (OSError, ValueError, StopIteration, subprocess.SubprocessError) as error:
                             if str(error) != last_error:

@@ -85,7 +85,10 @@ class VoiceGraph(unittest.TestCase):
                     self.assertIn(iid, modules)
                 formats = {iid: struct.unpack("<IHHI", b) for iid, p, b in config if p == 0x08001017}
                 self.assertEqual(formats[rx], (48000, 24, channels, 1))
-                self.assertEqual(formats[0x43af][:2], (48000, 16))
+                # Match voice_set_endpoints from the very first SET_CFG.
+                tx = [struct.unpack("<IHHI", b) for iid, p, b in config
+                      if iid == 0x43af and p == 0x08001017]
+                self.assertEqual(tx, [(48000, 16, 2, 1)])
                 if mode == "speaker":
                     self.assertNotIn(0x4044, modules)
                     bypass = (0x4023, 1, 0x418e, 2)
