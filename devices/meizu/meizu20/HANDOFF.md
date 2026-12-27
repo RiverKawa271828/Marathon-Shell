@@ -1,5 +1,7 @@
 # Meizu 20 (m2381) Marathon port — handoff (2026-12-07)
 
+> **2026-12-27 晚 · 通话同步请求**：Nura 同机实拨已确认上行有声，挂断后媒体恢复。请优先看[通话修复交接](NURA-VOICE-20261227.md)，同步 0015 和两张 TX 校准表。文末此前“上行待查”的记录是修复前基线。5E9 另行跟进。
+
 State after the repo-side pipeline round. Everything below is committed on
 branch `meizu20-port`, pushed to the fork
 `RiverKawa271828/Marathon-Shell` (`origin` = patrickjquinn upstream,
