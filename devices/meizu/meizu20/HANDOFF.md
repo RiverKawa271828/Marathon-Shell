@@ -1,5 +1,7 @@
 # Meizu 20 (m2381) Marathon port — handoff (2026-12-07)
 
+> **2026-12-28 · [Nura 工具箱更新](NURA-TOOLBOX-20261228.md)**。工具仓 9cc9008 已含 NFC、红外和 Plasma 指纹，Marathon 原生圆圈已同步，下一轮核对包源和原生指纹入口。
+
 ## 2026-12-28 · 5E9 调色收尾
 
 Nura 在 r25 上现场覆盖 5E9 YAML，保留九个白点和原厂单位矩阵，取 Flyme sm8550_lce_S5K5E9YX04_rear_main 的 gamma15_ipe_v2（0x47，无闪光、DRC 1、lux index 220–340、5350 K），三通道相同，257 点压到 18 点，归一化最大插值误差 0.00685 以内。实际 Flyme 场景选档未确认。Marathon 可参考 Nura 的 s5k5e9yx04.yaml，SHA256 前缀 6820743190bf。Nura r26 配方待构建，手机仍为 r25 加覆盖。
