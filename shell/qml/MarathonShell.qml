@@ -1507,6 +1507,16 @@ Item {
     // press while the screen is off wakes it on release; a short press locks
     // and blanks it; a long one opens the power menu.
     Connections {
+        function onPreparingForSuspend() {
+            fingerprintKey.suspended = true;
+            powerButtonTimer.stop();
+            shell.powerButtonPressed = false;
+        }
+
+        function onResumedFromSuspend(backgroundWake) {
+            fingerprintKey.suspended = false;
+        }
+
         function onPowerKeyPressed(device) {
             shell.powerButtonPressed = true;
             fingerprintKey.keyDown();
@@ -1515,7 +1525,7 @@ Item {
                 Logger.info("Shell", "Power + Volume Up combo - Taking Screenshot");
                 screenshotFlash.trigger();
                 ScreenshotService.captureScreen(shell);
-            } else if (Display.screenOn && !Display.nightshade && !Display.sleepScreen) {
+            } else if (!fingerprintKey.suspended && Display.screenOn && !Display.nightshade && !Display.sleepScreen) {
                 powerButtonTimer.start();
             }
         }

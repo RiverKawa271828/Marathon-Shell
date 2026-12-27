@@ -24,8 +24,8 @@
 #
 pkgname=meizu20-tools
 pkgver=0.2.0
-pkgrel=53
-_commit=c970c257d45ddc21b1935660deb7de6eaa15e305
+pkgrel=54
+_commit=9cc900800c04e0233f08075b0c1b0251897a09dc
 pkgdesc="Meizu 20 toolbox for Marathon: LED ring effects + shake trigger + boot animation + GNSS/compass GUI"
 url="https://github.com/RiverKawa271828/meizu20-tools"
 license="GPL-3.0-or-later"
@@ -33,8 +33,11 @@ arch="aarch64"
 triggers="meizu20-tools.trigger=/usr/bin"
 depends="libssc iproute2"
 options="!check"
-makedepends="qt6-qtbase-dev qt6-qtdeclarative-dev glib-dev libssc-dev"
+makedepends="qt6-qtbase-dev qt6-qtdeclarative-dev glib-dev libssc-dev linux-headers"
 source="$pkgname-$_commit.tar.gz::https://github.com/RiverKawa271828/meizu20-tools/archive/$_commit.tar.gz
+	marathon-toolbox.patch
+	InfraredPage.qml
+	NfcPage.qml
 	marathon-launcher-size.patch
 	meizu20-tools.trigger
 	"
@@ -50,10 +53,9 @@ build() {
 		"$builddir"/src/eff_random.c "$builddir"/src/eff_dice.c
 	# Qt GUI, standalone frontend auto-selected (XDG_CURRENT_DESKTOP=marathon
 	# -> gui/marathon/Main.qml); links libssc for the raw mag+accel compass,
-	# gui/svqmi.c = plain-C QRTR side-channel for BeiDou SV counts (no libqmi)
-	/usr/lib/qt6/libexec/moc "$builddir"/gui/main.cpp -o "$builddir"/main.moc
-	g++ -O2 $CXXFLAGS -I"$builddir" "$builddir"/gui/main.cpp \
-		"$builddir"/gui/svqmi.c \
+	# Location is owned by ModemManager. Keep the old QRTR probe standalone.
+	/usr/lib/qt6/libexec/moc -DMARATHON_TOOLBOX "$builddir"/gui/main.cpp -o "$builddir"/main.moc
+	g++ -DMARATHON_TOOLBOX -include type_traits -O2 $CXXFLAGS -I"$builddir" "$builddir"/gui/main.cpp \
 		-o "$builddir"/ringlight-gui \
 		$(pkg-config --cflags --libs Qt6Quick Qt6Qml Qt6DBus libssc)
 	# shake trigger (glib + libssc)
@@ -73,6 +75,8 @@ package() {
 		"$pkgdir"/usr/bin/ringlight-sensor
 	# standalone Marathon frontend (main.cpp picks marathon/Main.qml on
 	# XDG_CURRENT_DESKTOP=marathon, or via --ui marathon / --qml)
+	install -Dm644 -t "$pkgdir"/usr/share/ringlight/marathon \
+		"$srcdir"/InfraredPage.qml "$srcdir"/NfcPage.qml
 	install -Dm644 "$builddir"/gui/marathon/Main.qml \
 		"$pkgdir"/usr/share/ringlight/marathon/Main.qml
 	install -Dm644 "$builddir"/gui/marathon/LightShowPage.qml \
@@ -120,7 +124,10 @@ package() {
 }
 
 sha512sums="
-b042bfa0feb96978c2455138acde15418bc9ea5c06a290fa5113d01256837f7858e86cc7609118372d61c3ec69f6ce5e82d08a2e47c7fccfa2d9e7952c4fbd49  meizu20-tools-$_commit.tar.gz
+1a428ee070d1db6d7b413317a8115e1a0563081bd956f4d76fc7c0650508995702e60c903b1b7c2d24c0065ce6ae1e83f5be13107f165c26ab58d88b1dd88944  NfcPage.qml
+2171c23e8f8c17aca4daa2f3274129122a748e2a7d02d29779d48d07810e7e66abf564b5616c8702c56ae76ad12a082e5066dd01dc738099c6d1a7dfd89468c4  InfraredPage.qml
+fcdf809ac75ca32b77030b88f08f963ec832ddd8199766ea5a7665b0b36d71a474115bbf1dcbd1fde38cf9958a2ea5d3a646523d179c246960430bdb3c73a1cf  marathon-toolbox.patch
+f719ade40085e9b5cb696d5218fd132eb98fe97ae3deb4fd6f0198de0c221849c85f3cb2580cbf3f8cb15cb668899c119c7ad8a99817d4dd7c8e615fd00c989e  meizu20-tools-$_commit.tar.gz
 a49fc8006ae56d0634ac1175e0b8df5325555c3611942ce4150e4104d995dad3ce9bd924e6dfeec20f7c4c2a1aec2481f91d993656ae9238d70f6ab91b776238  marathon-launcher-size.patch
 9eb6b8e6ad9f2697a5996248d446861f9d574e56c755c1f0523d29416a425293696d03dcb6ad76e6a7e59c9961acc779339e71313c625018ed093f8834cd4e66  meizu20-tools.trigger
 "

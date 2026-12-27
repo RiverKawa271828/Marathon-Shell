@@ -32,7 +32,7 @@ _pkgver=0.8.0
 _commit=5efdc682e5b54f7b9f793b1fbf99884d522fd9f9
 _gitdate=20261118
 pkgver=99999${_pkgver}_git$_gitdate
-pkgrel=24
+pkgrel=26
 pkgdesc="Linux camera framework"
 url="https://libcamera.org/"
 arch="aarch64 x86_64"
@@ -151,6 +151,7 @@ source="libcamera-$_commit.tar.gz::https://gitlab.freedesktop.org/camera/libcame
 	s5kgn5sp.yaml
 	s5k3p9sx.yaml
 	s5kgd2sp03.yaml
+	s5k5e9yx04.yaml
 	"
 builddir="$srcdir/$pkgname-$_commit"
 # gstreamer tests fail
@@ -193,7 +194,8 @@ package() {
 	install -Dm644 -t "$pkgdir"/usr/share/libcamera/ipa/softisp \
 		"$srcdir"/s5kjn1.yaml "$srcdir"/imx111.yaml \
 		"$srcdir"/imx766.yaml "$srcdir"/imx616.yaml "$srcdir"/imx214.yaml \
-		"$srcdir"/s5kgn5sp.yaml "$srcdir"/s5k3p9sx.yaml "$srcdir"/s5kgd2sp03.yaml
+		"$srcdir"/s5kgn5sp.yaml "$srcdir"/s5k3p9sx.yaml "$srcdir"/s5kgd2sp03.yaml \
+		"$srcdir"/s5k5e9yx04.yaml
 
 	# manual strip first..
 	scanelf --recursive \
@@ -314,7 +316,7 @@ a100ca68a08a316181c089a1b623b208343ee52509486b192c95260223a4f07a9df9db79e288e4a6
 0d1ea34a10ec58ac3feab0f88d95b3811f120df707136a0c914b25035932c396721e5acebced0f9608f10e6c5e50ea4791c6dd29ea374b459d2b2cfbbb47390f  0069-pipeline-mtk-isp6s-Measure-the-focus-and-drive-the-l.patch
 ee273e58e1e047e06cd63c61149dceb0a059856377ac00b6c878ac084a2e3337ea2b58bd4beab3f2b7f7cafc825c7c9883b2c6ea6741be952d81f8be219d5b09  0070-ipa-mtk-isp6s-Add-an-Af-algorithm.patch
 0460ef29e60f35db33292c6cf000301234534b1edaa0d2344400076e34a48276c8d3a8a371292df3871d576cf77aeac06113c7c72925ff61ed03f38222780847  0071-software-isp-Fix-DMA-output-allocation.patch
-44b944c4133413d251d788ac532199d6bfde72403f875a9622315f7402dd64486d8873ee296493e1c5250d80089f30d0393a76637b9dd9ca3be64d7bdacaa094  0072-software-isp-Allow-correcting-the-GD2-binned-Bayer.patch
+56f20bd6f38595de495823cbfb7b00e486e7ad672083627fd08f6b1da20ae361fba92d66bcd9ba26d82d0cc9e5a2b39f0a14cb3411b9baf374d40357f8704086  0072-software-isp-Allow-correcting-the-GD2-binned-Bayer.patch
 c741570d38aacb12950aa8942d7e2e81e0f05c4e08f4886f472b5fd23f0bc4a28fd90db56bdc6ad8901d8429175c3888b60774f6d0f7e0cd9a7a2b80142b6cb7  0073-libipa-camera_sensor_helper-Add-S5KGN5SP-helper.patch
 6aadd74488c58f1edd17ea6df7f937a16dda04578a79d4f388875a5bbbade6985290d41e7f9738ee1ca545518b2893da8aac154a2a1af09d1fda2bbe19415e02  0074-libipa-camera_sensor_helper-Add-S5K3P9SX-and-S5KGD2SP03.patch
 b57d900dda0c08ec36e79a77f4af6005c740952592c64dc22156cf1cb9cd086a8d2d1b5d69586a21426b00cfe2cf036b3d4cfa632c3d0f16bfaaa30a060a0e6e  0075-ipa-libipa-af-Confirm-existing-single-shot-focus.patch
@@ -332,4 +334,5 @@ ba0879adeff0052576d8839f3d07c7c5d085dc3f934bfb3b582cc037aa1b2f26712317a9dcce5f60
 33627f14e36795db05f5d67817c16f9f21aabb9a12b977b11496c5c9299feb9e909e04ae0075a372d1de4e546081d0495c85dd6042cf0427bae64982890a9f57  s5kgn5sp.yaml
 3ee5216e22a277bc3639c0016dd53fdc77db47c18973d8347d55d28521a0ec083ca60b246fa379b1c462bee0b8a4242b597b59afb2f2c09baa0fb3b0bee014de  s5k3p9sx.yaml
 eb210bdcd2a1a61769a7ac3e2fa191a362235f9a91bb42b49cdd3b8a3e81e15481152ed1deb56e70b75507b60f92c827be6b697b7d4363359a3a7a6fe1697bd0  s5kgd2sp03.yaml
+978f9f47f3cd7dd17803673692c85f7a5d747331458b5bbc44344df6ad4cd27c5f32592da4ec3514af19767eea73a6c12eb3786af94a43cf6400a1f5d2733188  s5k5e9yx04.yaml
 "

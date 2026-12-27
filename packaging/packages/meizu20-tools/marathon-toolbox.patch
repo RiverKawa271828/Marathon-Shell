@@ -1,0 +1,56 @@
+--- a/gui/main.cpp
++++ b/gui/main.cpp
+@@ -949,6 +949,7 @@
+ #include <fcntl.h>
+ #include <unistd.h>
+ 
++#ifndef MARATHON_TOOLBOX
+ class FingerprintCtl : public QObject {
+ 	Q_OBJECT
+ public:
+@@ -1040,6 +1041,8 @@
+ 	bool completed = false;
+ 	QStringList fingers;
+ };
++
++#endif
+ 
+ class InfraredCtl : public QObject {
+ 	Q_OBJECT
+@@ -1291,7 +1294,6 @@
+ 
+ 	NfcCtl nfc;
+ 	InfraredCtl infrared;
+-	FingerprintCtl fingerprint;
+ 	QQmlApplicationEngine engine;
+ 	RingCtl ctl;
+ 	GnssCtl gnss;
+@@ -1303,7 +1305,6 @@
+ 	engine.rootContext()->setContextProperty(QStringLiteral("netctl"), &net);
+ 	engine.rootContext()->setContextProperty(QStringLiteral("nfcctl"), &nfc);
+ 	engine.rootContext()->setContextProperty(QStringLiteral("infrared"), &infrared);
+-	engine.rootContext()->setContextProperty(QStringLiteral("fingerprint"), &fingerprint);
+ 	engine.load(QUrl::fromLocalFile(qmlPath));
+ 	if (engine.rootObjects().isEmpty())
+ 		return 1;
+--- a/gui/marathon/Main.qml
++++ b/gui/marathon/Main.qml
+@@ -111,6 +111,18 @@
+ 					desc: qsTr("Position, GPS switch, compass"),
+ 					badge: "GPS",
+ 					page: "GnssPage.qml"
++				},
++				{
++					title: qsTr("Infrared"),
++					desc: qsTr("Send text or Morse code at 38 kHz"),
++					badge: "IR",
++					page: "InfraredPage.qml"
++				},
++				{
++					title: qsTr("NFC reader"),
++					desc: qsTr("Card type, UID and NDEF records"),
++					badge: "NFC",
++					page: "NfcPage.qml"
+ 				},
+ 				{
+ 					title: qsTr("Network"),

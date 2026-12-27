@@ -143,13 +143,15 @@ for aport in "$@"; do
 
         for entry in '/etc/dconf/profile/user dconf-profile-user' \
             '/etc/dconf/db/meizu20.d/50-camera meizu20-camera.dconf' \
+            '/usr/lib/udev/rules.d/60-meizu20-ir.rules 60-meizu20-ir.rules' \
+            '/usr/lib/udev/rules.d/73-meizu20-dma-heap.rules 73-meizu20-dma-heap.rules' \
             '/etc/libcamera/configuration.yaml libcamera-configuration.yaml'; do
             read -r path source <<< "$entry"
             cmp -s <(cat_img "$path") "$APORTS/$aport/$source" ||
                 bad "meizu20: $path is missing or differs from the device package"
         done
         exists /etc/dconf/db/meizu20 || bad "meizu20: compiled camera defaults are missing"
-        for sensor in s5kgn5sp s5k3p9sx s5kgd2sp03; do
+        for sensor in s5kgn5sp s5k3p9sx s5kgd2sp03 s5k5e9yx04; do
             cmp -s <(cat_img "/usr/share/libcamera/ipa/softisp/$sensor.yaml") \
                 "$APORTS/libcamera/$sensor.yaml" ||
                 bad "meizu20: $sensor tuning is missing or differs from libcamera"
@@ -163,7 +165,9 @@ for aport in "$@"; do
         if ! cat_img /usr/share/libcamera/ipa/softisp/s5kgn5sp.yaml | grep -Fxq '  - Af:'; then
             bad "meizu20: GN5 autofocus tuning is missing"
         fi
-        for path in /usr/bin/ringlight-gui /usr/share/ringlight/marathon/Main.qml; do
+        grep -Fxq 'P:gst-iris-meizu20' <<< "$db" || bad "meizu20: Iris first-frame fix is missing"
+        exists /usr/lib/gstreamer-1.0/libgstvideo4linux2.so || bad "meizu20: V4L2 plugin is missing"
+        for path in /usr/bin/ringlight-gui /usr/share/ringlight/marathon/{Main,GnssPage,LightShowPage,InfraredPage,NfcPage}.qml; do
             exists "$path" || bad "meizu20: toolbox is missing $path"
         done
         if ! cat_img /usr/share/applications/meizu20-tools.desktop | grep -Fxq 'Exec=/usr/bin/ringlight-gui'; then

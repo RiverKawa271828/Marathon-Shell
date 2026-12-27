@@ -9,7 +9,7 @@
 | 位置 | 下一版操作 |
 | --- | --- |
 | `packaging/packages/linux-meizu-meizu20/` | 现有 r199 的 `0003-meizu20-audioreach-voice.patch` 与 Nura 逐字节相同。在现有补丁之后加 `0015-meizu20-voice-calibration-and-clock.patch`，更新 APKBUILD 的 source、校验和与 pkgrel。重建该内核配套的 `snd-q6apm` 和 `snd-soc-sc8280xp`。 |
-| `packaging/packages/device-meizu-meizu20-marathon/` | 将本地 `voice-tx.cal` 纳入私有构建输入，随两份 MZV 安装到 `/lib/firmware/qcom/sm8550/meizu/`。更新包修订号、校验和及构建输入清单。原厂表只留私有构建环境，禁止提交到公开仓。 |
+| `packaging/packages/device-meizu-meizu20-marathon/` | 将已核验的机型级 `voice-tx.cal` 纳入设备包源码，随两份 MZV 安装到 `/lib/firmware/qcom/sm8550/meizu/`。更新包修订号、校验和及构建输入清单。2026-12-28 已获准将这份 32264 字节的 TX 表入仓。 |
 | 同目录的 `voice-earpiece.mzv`、`voice-speaker.mzv` | 本次核对的工作区文件已与成功版同哈希。保留这两处工作区改动。重新生成时检查首次 SET_CFG 的 TX 端点 `0x43af`，格式参数 `0x08001017` 应为 48000 Hz、16 bit、2 声道、定点。 |
 | `meizu-call-audio` 和 `tests/packaging/test_meizu_call_audio.py` | 两路 VA_DEC 用 90（+6 dB）建立同条件基线，测试第 55、56 行的 102 也改为 90。保留 r34 的媒体输入挂起、恢复和静音日志。保留 Marathon 会话账户与音频总线。 |
 

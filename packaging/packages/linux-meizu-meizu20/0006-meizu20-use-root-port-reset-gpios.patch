@@ -1,12 +1,16 @@
-Subject: arm64: dts: qcom: meizu20: use reset-gpios on the PCIe root port
+Subject: arm64: dts: qcom: meizu20: fix reset and WAKE# on the PCIe root port
 
 The Qualcomm PCIe driver only reads perst-gpios on the legacy host
 bridge node. Use reset-gpios on the root port to drive PERST# for
 the WCN7850 and retain the existing polarity and pin.
+Drive the dedicated wake IRQ from active-low WAKE#. GPIO96 idles high
+with a pull-up, so a high-level IRQ wakes s2idle immediately.
 
 diff --git a/arch/arm64/boot/dts/qcom/sm8550-meizu-20.dts b/arch/arm64/boot/dts/qcom/sm8550-meizu-20.dts
 --- a/arch/arm64/boot/dts/qcom/sm8550-meizu-20.dts
 +++ b/arch/arm64/boot/dts/qcom/sm8550-meizu-20.dts
-@@ -1452 +1452 @@ &pcie0_port0 {
+@@ -1451,2 +1451,2 @@ &pcie0_port0 {
+-	wake-gpios = <&tlmm 96 GPIO_ACTIVE_HIGH>;
++	wake-gpios = <&tlmm 96 GPIO_ACTIVE_LOW>;
 -	perst-gpios = <&tlmm 94 GPIO_ACTIVE_LOW>;
 +	reset-gpios = <&tlmm 94 GPIO_ACTIVE_LOW>;

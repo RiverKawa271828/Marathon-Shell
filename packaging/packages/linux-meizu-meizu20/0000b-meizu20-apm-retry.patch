@@ -1,0 +1,131 @@
+Subject: ASoC: qcom: q6apm: complete rejected SPF queries and retry at startup
+Upstream-commit: 515d2a7d9feb5dd9a7fe54c2360e58fb1ebcb301
+
+
+diff --git a/sound/soc/qcom/qdsp6/audioreach.c b/sound/soc/qcom/qdsp6/audioreach.c
+index da48063f5024..f943f4ed32c6 100644
+--- a/sound/soc/qcom/qdsp6/audioreach.c
++++ b/sound/soc/qcom/qdsp6/audioreach.c
+@@ -10,6 +10,7 @@
+ #include <sound/pcm_params.h>
+ #include <dt-bindings/soc/qcom,gpr.h>
+ #include "q6apm.h"
++#include "q6dsp-errno.h"
+ #include "audioreach.h"
+ 
+ /* SubGraph Config */
+@@ -590,6 +591,15 @@ void *audioreach_alloc_graph_pkt(struct q6apm *apm,
+ }
+ EXPORT_SYMBOL_GPL(audioreach_alloc_graph_pkt);
+ 
++static bool audioreach_response_ready(struct gpr_ibasic_rsp_result_t *result,
++				      u32 cmd, u32 rsp)
++{
++	/* Pair with the SPF callback publishing the state or error. */
++	u32 opcode = smp_load_acquire(&result->opcode);
++
++	return opcode == cmd || opcode == rsp;
++}
++
+ int audioreach_send_cmd_sync(struct device *dev, gpr_device_t *gdev,
+ 			     struct gpr_ibasic_rsp_result_t *result, struct mutex *cmd_lock,
+ 			     gpr_port_t *port, wait_queue_head_t *cmd_wait,
+@@ -619,14 +629,19 @@ int audioreach_send_cmd_sync(struct device *dev, gpr_device_t *gdev,
+ 	}
+ 
+ 	if (rsp_opcode)
+-		rc = wait_event_timeout(*cmd_wait, (result->opcode == hdr->opcode) ||
+-					(result->opcode == rsp_opcode),	5 * HZ);
++		rc = wait_event_timeout(*cmd_wait,
++					audioreach_response_ready(result, hdr->opcode, rsp_opcode),
++					5 * HZ);
+ 	else
+ 		rc = wait_event_timeout(*cmd_wait, (result->opcode == hdr->opcode), 5 * HZ);
+ 
+ 	if (!rc) {
+ 		dev_err(dev, "CMD timeout for [%x] opcode\n", hdr->opcode);
+ 		rc = -ETIMEDOUT;
++	} else if (hdr->opcode == APM_CMD_GET_SPF_STATE &&
++		   (result->status == ADSP_EFAILED || result->status == ADSP_ENOTREADY)) {
++		dev_dbg(dev, "SPF query rejected: status=%u\n", result->status);
++		rc = -EREMOTEIO;
+ 	} else if (result->status > 0) {
+ 		dev_err(dev, "DSP returned error[%x] %x\n", hdr->opcode, result->status);
+ 		rc = -EINVAL;
+diff --git a/sound/soc/qcom/qdsp6/q6apm.c b/sound/soc/qcom/qdsp6/q6apm.c
+index 3b6f06a18b19..28e535024523 100644
+--- a/sound/soc/qcom/qdsp6/q6apm.c
++++ b/sound/soc/qcom/qdsp6/q6apm.c
+@@ -142,16 +142,34 @@ static void q6apm_put_audioreach_graph(struct kref *ref)
+ }
+ 
+ 
++#define APM_SPF_RETRIES 3
++#define APM_SPF_RETRY_MS 100
++
+ static int q6apm_get_apm_state(struct q6apm *apm)
+ {
+ 	struct gpr_pkt *pkt __free(kfree) = audioreach_alloc_apm_cmd_pkt(0,
+ 								APM_CMD_GET_SPF_STATE, 0);
+-	int ret;
++	int ret, retries = 0;
+ 
+ 	if (IS_ERR(pkt))
+ 		return PTR_ERR(pkt);
+ 
+-	ret = q6apm_send_cmd_sync(apm, pkt, APM_CMD_RSP_GET_SPF_STATE);
++	/* The service can appear before SPF accepts state queries. */
++	for (;;) {
++		ret = q6apm_send_cmd_sync(apm, pkt, APM_CMD_RSP_GET_SPF_STATE);
++		if (ret != -EREMOTEIO)
++			break;
++		if (retries == APM_SPF_RETRIES) {
++			dev_err(apm->dev, "SPF query failed after %d retries\n", retries);
++			return ret;
++		}
++		retries++;
++		msleep(APM_SPF_RETRY_MS);
++	}
++
++	if (retries && !ret)
++		dev_info(apm->dev, "SPF query completed after %d retries\n", retries);
++
+ 	/* apm->state persists across queries: falling through on failure would
+ 	 * report a stale state (r39 also stops a negative PTR_ERR leaking into
+ 	 * bool callers via q6apm_is_adsp_ready()). */
+@@ -970,14 +988,23 @@ static int apm_callback(const struct gpr_resp_pkt *data, void *priv, int op)
+ 	case APM_CMD_RSP_GET_SPF_STATE:
+ 		dev_info(dev, "SPF state response arrived: state=%u\n",
+ 			 result->opcode);
+-		apm->result.opcode = hdr->opcode;
+-		apm->result.status = 0;
+-		/* First word of result it state */
+ 		apm->state = result->opcode;
++		apm->result.status = 0;
++		/* Publish state and status before completing the wait. */
++		smp_store_release(&apm->result.opcode, hdr->opcode);
+ 		wake_up(&apm->wait);
+ 		break;
+ 	case GPR_BASIC_RSP_RESULT:
+ 		switch (result->opcode) {
++		case APM_CMD_GET_SPF_STATE:
++			/* A successful ACK carries no state. Wait for the payload. */
++			if (!result->status)
++				break;
++			apm->result.status = result->status;
++			/* Publish the failure before completing the wait. */
++			smp_store_release(&apm->result.opcode, result->opcode);
++			wake_up(&apm->wait);
++			break;
+ 		case APM_CMD_SHARED_MEM_MAP_REGIONS:
+ 		case APM_CMD_GRAPH_START:
+ 		case APM_CMD_GRAPH_OPEN:
+@@ -1014,8 +1041,6 @@ static int apm_callback(const struct gpr_resp_pkt *data, void *priv, int op)
+ 			wake_up(&apm->wait);
+ 			break;
+ 		default:
+-			/* Responses for unlisted commands (a GET_SPF_STATE
+-			 * EFAILED among them) do NOT wake the waiter here. */
+ 			dev_err(dev, "unhandled basic rsp: cmd=0x%08x status=%u\n",
+ 				result->opcode, result->status);
+ 			break;

@@ -1,0 +1,223 @@
+--- a/drivers/clk/qcom/gcc-sm8550.c
++++ b/drivers/clk/qcom/gcc-sm8550.c
+@@ -405,12 +405,22 @@
+ 	},
+ };
+ 
++/* GP2 drives the IR LED from the 19.2 MHz crystal. */
++static const struct freq_tbl ftbl_gcc_gp2_clk_src[] = {
++	F(36000, P_BI_TCXO, 1, 3, 1600),
++	F(38000, P_BI_TCXO, 1, 19, 9600),
++	F(50000000, P_GCC_GPLL0_OUT_EVEN, 6, 0, 0),
++	F(100000000, P_GCC_GPLL0_OUT_MAIN, 6, 0, 0),
++	F(200000000, P_GCC_GPLL0_OUT_MAIN, 3, 0, 0),
++	{ }
++};
++
+ static struct clk_rcg2 gcc_gp2_clk_src = {
+ 	.cmd_rcgr = 0x65004,
+ 	.mnd_width = 16,
+ 	.hid_width = 5,
+ 	.parent_map = gcc_parent_map_1,
+-	.freq_tbl = ftbl_gcc_gp1_clk_src,
++	.freq_tbl = ftbl_gcc_gp2_clk_src,
+ 	.clkr.hw.init = &(struct clk_init_data){
+ 		.name = "gcc_gp2_clk_src",
+ 		.parent_data = gcc_parent_data_1,
+--- a/arch/arm64/boot/dts/qcom/sm8550-meizu-20.dts
++++ b/arch/arm64/boot/dts/qcom/sm8550-meizu-20.dts
+@@ -53,6 +53,14 @@
+ 
+ 	model = "Meizu 20 (m2381)";
+ 	compatible = "meizu,meizu-20", "qcom,sm8550";
++
++	ir-transmitter {
++		compatible = "meizu,m2381-ir-tx";
++		clocks = <&gcc GCC_GP2_CLK>;
++		pinctrl-names = "default", "active";
++		pinctrl-0 = <&ir_idle>;
++		pinctrl-1 = <&ir_mark>;
++	};
+ 
+ 	aliases {
+ 		/* 【A：RT aliases serial0 = geni-debug-uart@a9c000（=主线 uart7，
+--- a/arch/arm64/boot/dts/qcom/sm8550-meizu-20.dts
++++ b/arch/arm64/boot/dts/qcom/sm8550-meizu-20.dts
+@@ -1792,6 +1792,21 @@
+  * 半率 795.43MHz（bin 内嵌 fps 15/30/60 双精度浮点逐模吻合 ≤0.3% 定谳）。】
+  */
+ &tlmm {
++	ir_idle: ir-idle-state {
++		pins = "gpio87";
++		function = "gpio";
++		drive-strength = <2>;
++		bias-pull-down;
++		input-enable;
++	};
++
++	ir_mark: ir-mark-state {
++		pins = "gpio87";
++		function = "gcc_gp2";
++		drive-strength = <2>;
++		bias-disable;
++	};
++
+ 	cci1_1_default: cci1-1-default-state {
+ 		mux-pins {
+ 			pins = "gpio208", "gpio209";
+--- a/drivers/media/rc/Kconfig
++++ b/drivers/media/rc/Kconfig
+@@ -315,6 +315,10 @@
+ 
+ 	   To compile this driver as a module, choose M here: the
+ 	   module will be called nuvoton-cir.
++
++config IR_MEIZU_TX
++	tristate "Meizu 20 clock-driven IR transmitter"
++	depends on LIRC && OF && COMMON_CLK && PINCTRL
+ 
+ config IR_PWM_TX
+ 	tristate "PWM IR transmitter"
+--- a/drivers/media/rc/Makefile
++++ b/drivers/media/rc/Makefile
+@@ -41,6 +41,7 @@
+ obj-$(CONFIG_IR_MESON_TX) += meson-ir-tx.o
+ obj-$(CONFIG_IR_MTK) += mtk-cir.o
+ obj-$(CONFIG_IR_NUVOTON) += nuvoton-cir.o
++obj-$(CONFIG_IR_MEIZU_TX) += meizu-ir.o
+ obj-$(CONFIG_IR_PWM_TX) += pwm-ir-tx.o
+ obj-$(CONFIG_IR_REDRAT3) += redrat3.o
+ obj-$(CONFIG_IR_SERIAL) += serial_ir.o
+--- /dev/null
++++ b/drivers/media/rc/meizu-ir.c
+@@ -0,0 +1,130 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/* Meizu 20: GP2 supplies the carrier, TLMM gates it at each edge.
++ * The rc-core device mutex serializes LIRC writes and carrier changes.
++ */
++#include <linux/clk.h>
++#include <linux/delay.h>
++#include <linux/module.h>
++#include <linux/of.h>
++#include <linux/pinctrl/consumer.h>
++#include <linux/platform_device.h>
++#include <media/rc-core.h>
++
++struct meizu_ir {
++	struct clk *clk;
++	struct pinctrl *pins;
++	struct pinctrl_state *mark, *idle;
++	u32 carrier;
++};
++
++static int meizu_ir_carrier(struct rc_dev *rc, u32 hz)
++{
++	struct meizu_ir *ir = rc->priv;
++
++	if (hz != 36000 && hz != 38000)
++		return -EINVAL;
++	ir->carrier = hz;
++	return 0;
++}
++
++static int meizu_ir_tx(struct rc_dev *rc, unsigned int *buf, unsigned int count)
++{
++	struct meizu_ir *ir = rc->priv;
++	ktime_t end;
++	unsigned int i;
++	int ret, stop;
++
++	/* Keep individual marks within the vendor NEC leader length. */
++	for (i = 0; i < count; i += 2)
++		if (buf[i] > 9000)
++			return -EINVAL;
++
++	ret = clk_set_rate(ir->clk, ir->carrier);
++	if (ret)
++		return ret;
++	ret = clk_prepare_enable(ir->clk);
++	if (ret)
++		return ret;
++	if (clk_get_rate(ir->clk) != ir->carrier) {
++		ret = -ERANGE;
++		goto out;
++	}
++
++	end = ktime_get();
++	for (i = 0; i < count; i++) {
++		s64 left;
++
++		ret = pinctrl_select_state(ir->pins, i & 1 ? ir->idle : ir->mark);
++		if (ret)
++			break;
++		end = ktime_add_us(end, buf[i]);
++		left = ktime_us_delta(end, ktime_get());
++		if (left <= 0) {
++			ret = -ETIME;
++			break;
++		}
++		if (left > 200)
++			usleep_range(left, left + 20);
++		else
++			udelay(left);
++	}
++out:
++	stop = pinctrl_select_state(ir->pins, ir->idle);
++	clk_disable_unprepare(ir->clk);
++	if (ret || stop)
++		return ret ?: stop;
++	return count;
++}
++
++static int meizu_ir_probe(struct platform_device *pdev)
++{
++	struct device *dev = &pdev->dev;
++	struct meizu_ir *ir;
++	struct rc_dev *rc;
++	int ret;
++
++	ir = devm_kzalloc(dev, sizeof(*ir), GFP_KERNEL);
++	if (!ir)
++		return -ENOMEM;
++	ir->clk = devm_clk_get(dev, NULL);
++	if (IS_ERR(ir->clk))
++		return dev_err_probe(dev, PTR_ERR(ir->clk), "missing GP2\n");
++	ir->pins = devm_pinctrl_get(dev);
++	if (IS_ERR(ir->pins))
++		return PTR_ERR(ir->pins);
++	ir->idle = pinctrl_lookup_state(ir->pins, "default");
++	if (IS_ERR(ir->idle))
++		return PTR_ERR(ir->idle);
++	ir->mark = pinctrl_lookup_state(ir->pins, "active");
++	if (IS_ERR(ir->mark))
++		return PTR_ERR(ir->mark);
++	ret = pinctrl_select_state(ir->pins, ir->idle);
++	if (ret)
++		return ret;
++	ir->carrier = 38000;
++	rc = devm_rc_allocate_device(dev, RC_DRIVER_IR_RAW_TX);
++	if (!rc)
++		return -ENOMEM;
++	rc->device_name = "Meizu 20 infrared transmitter";
++	rc->driver_name = "meizu-ir";
++	rc->priv = ir;
++	rc->tx_ir = meizu_ir_tx;
++	rc->s_tx_carrier = meizu_ir_carrier;
++	return devm_rc_register_device(dev, rc);
++}
++
++static const struct of_device_id meizu_ir_match[] = {
++	{ .compatible = "meizu,m2381-ir-tx" },
++	{}
++};
++MODULE_DEVICE_TABLE(of, meizu_ir_match);
++
++static struct platform_driver meizu_ir_driver = {
++	.probe = meizu_ir_probe,
++	.driver = {
++		.name = "meizu-ir",
++		.of_match_table = meizu_ir_match,
++	},
++};
++module_platform_driver(meizu_ir_driver);
++MODULE_LICENSE("GPL");

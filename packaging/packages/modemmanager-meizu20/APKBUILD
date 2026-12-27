@@ -17,7 +17,7 @@
 # or dies with QMI(46).
 pkgname=modemmanager-meizu20
 pkgver=1.25.95_git20261130
-pkgrel=1
+pkgrel=6
 pkgdesc="ModemManager with AFW-gated NMEA-less Snapdragon GNSS (Meizu 20)"
 url="https://www.freedesktop.org/wiki/Software/ModemManager"
 arch="aarch64"
@@ -50,6 +50,7 @@ source="https://deb.debian.org/debian/pool/main/m/modemmanager/modemmanager_1.25
 	modemmanager.rules
 	modemmanager.initd
 	0002-shared-qmi-mmsupport-afw-gated-nmea-less-gnss.patch
+	0003-publish-gnss-fix-together.patch
 	"
 builddir="$srcdir"/modemmanager-1.25.95
 
@@ -89,8 +90,9 @@ package() {
 }
 
 sha512sums="
+a9b35683190de090c34eb1f5f1918498daf56d32ee231719fe794c6ab99246b4568625dd2ba9d1b6923e1f9e6a9a6e24beaea68f6431894d41cbbc966ba6aa3e  0003-publish-gnss-fix-together.patch
 85e9127ed8485b176740513bc0811c4ed0c0a84966b3ef711ef002b582f733af038e57980fccd1c597d86e7b29debea1b43b200fa94209777600bc530b07aee3  modemmanager_1.25.95.orig.tar.xz
 6fab86c27502b29be0c6610d835a3249a4a81993eb986cff2c3ea9393fadd3f693ba4bb0532ae0e50a83d359559511859dd05f7ea2f0cb52839f535a7e49f8a0  modemmanager.rules
 6e234cebcdec6d1afbca164ee5c13c96f7132ef31231d5c043cc5750ebe99e362a384d0463874b3c1c30799b433e0d3286add03af13c97fa406b4b5d2b78880c  modemmanager.initd
-d77da7db9523165ba0e8e3faf2895904f7af1c40d7da72034dcd3800baa2dfd587933ef92bf4d66882b6ea5e6e49111244cca4f63257bbefc2366ca840e480e7  0002-shared-qmi-mmsupport-afw-gated-nmea-less-gnss.patch
+7614eb0adaeec222536d21b1ced1558f7daf38fc92899f81f7e2161afb0e42d92745f343a37f6aafdd6bb92a014be5fde52ae2a9c7aaf598a7923cbc9aa29b41  0002-shared-qmi-mmsupport-afw-gated-nmea-less-gnss.patch
 "

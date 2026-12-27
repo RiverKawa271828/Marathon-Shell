@@ -136,6 +136,10 @@ impl Values {
         }
     }
 
+    pub fn device_id(&self) -> String {
+        self.text("MARATHON_DEVICE_ID", "DEVICE_ID", "generic")
+    }
+
     pub fn render_node(&self) -> String {
         self.text("MARATHON_RENDER_NODE", "RENDER_NODE", "/dev/dri/renderD128")
     }
@@ -254,7 +258,7 @@ fn profile() -> Profile {
     let (runner_width, runner_height) = v.runner_size();
     let [cutout_x, cutout_y, cutout_width, cutout_height] = v.display_cutout();
     Profile {
-        device_id: q(v.text("MARATHON_DEVICE_ID", "DEVICE_ID", "generic")),
+        device_id: q(v.device_id()),
         gpu_stack: q(v.gpu_stack()),
         gles_major,
         gles_minor,

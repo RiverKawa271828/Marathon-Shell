@@ -1,0 +1,1 @@
+SUBSYSTEM=="lirc", KERNEL=="lirc[0-9]*", DRIVERS=="meizu-ir", TAG+="uaccess", SYMLINK+="meizu-ir"

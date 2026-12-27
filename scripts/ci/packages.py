@@ -94,7 +94,7 @@ GROUPS = {
     "linux-meizu-meizu20": (["linux-meizu-meizu20"], [], [], True),
     "meizu-forks": ([
         "modemmanager-meizu20", "iio-sensor-proxy-meizu20", "hexagonrpcd-meizu20",
-        "tqftpserv-meizu20", "firmware-meizu-meizu20",
+        "tqftpserv-meizu20", "firmware-meizu-meizu20", "gst-iris-meizu20",
     ], [], [], True),
     "meizu-small": (["device-meizu-meizu20", "meizu20-tools", "81voltd", "device-meizu-meizu20-marathon"],
                     device_inputs("meizu/meizu20", "sm8550"), [], False),

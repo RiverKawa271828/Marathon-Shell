@@ -52,6 +52,29 @@ TestCase {
         stopSpy.clear();
     }
 
+    function test_suspendDropsTheClaimAndRearmsWithoutADisplayEdge() {
+        lockedAndOn();
+        guard.suspended = true;
+        compare(stopSpy.count, 1);
+        wait(0);
+        compare(listenSpy.count, 0);
+        guard.suspended = false;
+        tryCompare(listenSpy, "count", 1);
+    }
+
+    function test_backgroundResumeDoesNotOpenTheReader() {
+        lockedAndOn();
+        guard.screenOn = false;
+        guard.suspended = true;
+        wait(0);
+        verify(!guard.lingering);
+        guard.suspended = false;
+        wait(0);
+        compare(listenSpy.count, 0);
+        guard.screenOn = true;
+        compare(listenSpy.count, 1);
+    }
+
     function test_aShortPressLocksWhenNoFingerCanUnlock() {
         verify(guard.shortPressLocks());
     }

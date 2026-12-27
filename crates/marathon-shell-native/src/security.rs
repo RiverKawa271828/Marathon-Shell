@@ -861,7 +861,10 @@ impl Security {
         io::spawn(async move {
             let result = listen_for_fingerprint(&qt, reader, &user, &stop, stopped).await;
             qt.queue(move |mut obj| {
-                let_go(&mut obj.as_mut().rust_mut().stop_fingerprint, &stop);
+                // Ignore a late match or error from a cancelled pre-sleep run.
+                if !let_go(&mut obj.as_mut().rust_mut().stop_fingerprint, &stop) {
+                    return;
+                }
                 match result {
                     Ok(true) => obj.finish(true, Secret::Fingerprint),
                     Ok(false) => {}
@@ -922,10 +925,12 @@ impl Security {
 /// Clears `slot` when the run `mine` stops has ended, unless a newer run
 /// holds it: dropping that one's sender would close its channel, which
 /// reads as a stop.
-fn let_go(slot: &mut Option<Sender<()>>, mine: &Sender<()>) {
-    if slot.as_ref().is_some_and(|s| s.same_channel(mine)) {
-        *slot = None;
+fn let_go(slot: &mut Option<Sender<()>>, mine: &Sender<()>) -> bool {
+    if !slot.as_ref().is_some_and(|s| s.same_channel(mine)) {
+        return false;
     }
+    *slot = None;
+    true
 }
 
 fn state(security: &Security) -> State {
@@ -1897,6 +1902,19 @@ async fn refresh_fingerprints(qt: cxx_qt::CxxQtThread<Security>, user: String) {
 // last one to release it.
 static FPRINT_CLAIM: Mutex<()> = Mutex::new(());
 
+/// The listener holds the mutex through VerifyStop and Release. A stuck
+/// fprintd must never consume the entire logind delay window.
+pub(crate) async fn wait_for_fingerprint_release() {
+    future::or(async { drop(FPRINT_CLAIM.lock().await) }, async {
+        Timer::after(Duration::from_millis(750)).await;
+        log::warn(
+            "security",
+            format_args!("fingerprint release still pending at suspend"),
+        );
+    })
+    .await;
+}
+
 /// Listens until an enrolled finger matches (`Ok(true)`) or `stop`
 /// (`Ok(false)`); each miss goes to `fingerprint_missed`.
 async fn listen_for_fingerprint(
@@ -2228,12 +2246,13 @@ mod tests {
         let (old, _old_rx) = async_channel::bounded::<()>(1);
         let (new, new_rx) = async_channel::bounded::<()>(1);
         let mut slot = Some(new.clone());
-        let_go(&mut slot, &old);
+        assert!(!let_go(&mut slot, &old));
         assert!(slot.as_ref().is_some_and(|s| s.same_channel(&new)));
         drop(new);
         assert!(!new_rx.is_closed(), "the newer run is not told to stop");
         let current = slot.clone().unwrap();
-        let_go(&mut slot, &current);
+        assert!(let_go(&mut slot, &current));
+        assert!(!let_go(&mut slot, &current));
         assert!(slot.is_none());
     }
 

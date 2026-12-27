@@ -1,5 +1,13 @@
 # Meizu 20 (m2381) Marathon port — handoff (2026-12-07)
 
+## 2026-12-28 · Marathon 对齐 Nura r203，待云构建产物验收
+
+手机仍在 Nura，未切机。下一会话先查 fork 的 Image 工作流和产物哈希。按 [Nura 验收清单](NURA-ACCEPTANCE-20261228.md) 逐项记录 Marathon 结果。Nura 的通过记录不代表 Marathon 已通过，刷写另等用户安排。
+
+- Marathon 内核包 r203 保留既有源码归档，先补共用树 0de406b26aa6 和 515d2a7d9feb，再用 0006 修正 GPIO96 低有效并加入 0016 红外。两边补丁涉及文件和最终配置已在宿主对拍。换机前核验实际 DTB、EFI、模块、根 UUID 和 Mu，勿混装 Nura 产物。
+- 设备包 r37、Shell r612、工具箱 r54（9cc9008）、ModemManager r6、libcamera/IPA r26 和 gst-iris-meizu20。优先测开机色块、CSPL、双向通话和挂断恢复。机型级 voice-tx.cal 已随设备包入仓，CI 校验 SHA-256。再验 5E9 白纸和红蓝、GN5 对焦、Iris VP9/AV1 首帧、NFC 重贴、红外停止、灯效和 GNSS 同帧计数。
+- 工具箱只接入红外和只读 NFC，不启动 Plasma 指纹客户端。首启、设置和锁屏继续共用原生指纹圈。保持 USB 连接，在锁定后分开验 RTC、Wi-Fi 和电源键唤醒。确认后台唤醒不误亮，正常闹钟仍亮，短按一次可亮屏，超时及挂睡后能重建指纹验证，PIN 可回退。若 IRQ 不可读，记录权限与原有后台标记判断。不要在挂睡时拔线。
+
 > **2026-12-28 · [Nura 验收清单与实测结果](NURA-ACCEPTANCE-20261228.md)**。含 GPIO96、单按亮屏和指纹恢复，Marathon 待独立复验。
 
 > **2026-12-28 · [Nura 工具箱更新](NURA-TOOLBOX-20261228.md)**。工具仓 9cc9008 已含 NFC、红外和 Plasma 指纹，Marathon 原生圆圈已同步，下一轮核对包源和原生指纹入口。

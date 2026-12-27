@@ -1,0 +1,42 @@
+--- a/src/mm-iface-modem-location.h
++++ b/src/mm-iface-modem-location.h
+@@ -142,6 +142,11 @@
+                                                       gulong cell_id);
+ 
+ /* Update GPS location */
++void mm_iface_modem_location_gps_update_fix (MMIfaceModemLocation *self,
++                                        const gchar *gga,
++                                        const gchar *rmc,
++                                        const gchar *sv);
++
+ void mm_iface_modem_location_gps_update (MMIfaceModemLocation *self,
+                                          const gchar *nmea_trace);
+ 
+--- a/src/mm-iface-modem-location.c
++++ b/src/mm-iface-modem-location.c
+@@ -295,6 +295,25 @@
+                                     update_raw ? ctx->location_gps_raw : NULL);
+ 
+     g_object_unref (skeleton);
++}
++
++/* Prime the caches before GGA triggers the rate-limited D-Bus notification. */
++void
++mm_iface_modem_location_gps_update_fix (MMIfaceModemLocation *self,
++                                        const gchar *gga,
++                                        const gchar *rmc,
++                                        const gchar *sv)
++{
++    LocationContext *ctx = get_location_context (self);
++
++    if (ctx->location_gps_nmea) {
++        mm_location_gps_nmea_add_trace (ctx->location_gps_nmea, rmc);
++        if (sv)
++            mm_location_gps_nmea_add_trace (ctx->location_gps_nmea, sv);
++    }
++    if (ctx->location_gps_raw)
++        mm_location_gps_raw_add_trace (ctx->location_gps_raw, rmc);
++    location_gps_update_nmea (self, gga);
+ }
+ 
+ void

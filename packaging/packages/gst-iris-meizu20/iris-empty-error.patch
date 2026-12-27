@@ -1,0 +1,93 @@
+--- a/sys/v4l2/gstv4l2bufferpool.c
++++ b/sys/v4l2/gstv4l2bufferpool.c
+@@ -1321,7 +1321,9 @@
+   const GstVideoInfo *info = &obj->info.vinfo;
+   gint i;
+   gint old_buffer_state;
+-
++  gboolean iris_empty;
++
++retry:
+   if ((res = gst_v4l2_buffer_pool_poll (pool, wait)) < GST_FLOW_OK)
+     goto poll_failed;
+ 
+@@ -1344,7 +1346,18 @@
+   if (res != GST_FLOW_OK)
+     goto dqbuf_failed;
+ 
+-  if (group->buffer.flags & V4L2_BUF_FLAG_ERROR) {
++  /* Iris zeroes the timestamp and payload of failed capture buffers,
++   * including non-display pictures. No frame ID can be inferred here. */
++  iris_empty = obj->type == V4L2_BUF_TYPE_VIDEO_CAPTURE_MPLANE &&
++      (group->buffer.flags & V4L2_BUF_FLAG_ERROR) &&
++      !(group->buffer.flags & V4L2_BUF_FLAG_LAST) &&
++      group->planes[0].bytesused == 0 &&
++      group->buffer.timestamp.tv_sec == 0 &&
++      group->buffer.timestamp.tv_usec == 0 &&
++      !strcmp ((const char *) obj->vcap.driver, "iris_driver") &&
++      !strcmp ((const char *) obj->vcap.card, "Iris Decoder");
++
++  if (!iris_empty && (group->buffer.flags & V4L2_BUF_FLAG_ERROR)) {
+     if (V4L2_TYPE_IS_OUTPUT (obj->type))
+       g_signal_emit (pool, gst_v4l2_buffer_pool_signals[OUTPUT_ERROR_DEQUEUED],
+           0, (guint) group->buffer.timestamp.tv_sec);
+@@ -1383,6 +1396,16 @@
+     gst_v4l2_buffer_pool_complete_release_buffer (bpool, outbuf, FALSE);
+     *buffer = NULL;
+     goto eos;
++  }
++
++  /* Recycle before raw memory is resized to a full picture. Otherwise
++   * stale pixels could be delivered as frame zero. Poll again so flush,
++   * source change and EOS continue through their normal paths. */
++  if (iris_empty) {
++    GST_DEBUG_OBJECT (pool, "Recycling empty Iris capture buffer");
++    gst_v4l2_buffer_pool_complete_release_buffer (bpool, outbuf, FALSE);
++    outbuf = NULL;
++    goto retry;
+   }
+ 
+   timestamp = GST_TIMEVAL_TO_TIME (group->buffer.timestamp);
+--- a/sys/v4l2/gstv4l2videodec.c
++++ b/sys/v4l2/gstv4l2videodec.c
+@@ -950,6 +950,30 @@
+   gst_pad_pause_task (decoder->srcpad);
+ }
+ 
++/* av1C is a container configuration record, not an OBU. Iris reports
++ * DATA_CORRUPT if it is queued as a frame. Only omit it when the first
++ * temporal unit already carries the complete configOBUs byte for byte. */
++static gboolean
++iris_has_inband_av1_config (GstV4l2VideoDec * self, GstBuffer * config,
++    GstBuffer * input)
++{
++  GstMapInfo map;
++  gboolean inband;
++  GstStructure *caps = gst_caps_get_structure (self->input_state->caps, 0);
++
++  if (strcmp ((const char *) self->v4l2output->vcap.driver, "iris_driver") ||
++      !gst_structure_has_name (caps, "video/x-av1") ||
++      g_strcmp0 (gst_structure_get_string (caps, "stream-format"), "obu-stream")
++      || !gst_buffer_map (config, &map, GST_MAP_READ))
++    return FALSE;
++
++  inband = map.size > 4 && map.data[0] == 0x81 &&
++      map.size - 4 <= gst_buffer_get_size (input) &&
++      gst_buffer_memcmp (input, 0, map.data + 4, map.size - 4) == 0;
++  gst_buffer_unmap (config, &map);
++  return inband;
++}
++
+ static GstFlowReturn
+ gst_v4l2_video_dec_handle_frame (GstVideoDecoder * decoder,
+     GstVideoCodecFrame * frame)
+@@ -991,7 +1015,8 @@
+      * we need to send something, otherwise the decoder will refuse to
+      * initialize.
+      */
+-    if (!codec_data) {
++    if (!codec_data || iris_has_inband_av1_config (self, codec_data,
++            frame->input_buffer)) {
+       codec_data = frame->input_buffer;
+       processed = TRUE;
+     }

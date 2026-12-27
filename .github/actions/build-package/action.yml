@@ -74,10 +74,16 @@ runs:
         done
         case " $LABELS " in
           *" firmware-meizu-meizu20 "*)
-            if [ ! -f packaging/packages/firmware-meizu-meizu20/firmware-meizu-meizu20.tar.gz ]; then
-              gh release download ci-packages -p "firmware-meizu-meizu20.tar.gz" \
-                -D packaging/packages/firmware-meizu-meizu20 --clobber
+            dir=packaging/packages/firmware-meizu-meizu20
+            if [ ! -f "$dir/firmware-meizu-meizu20.tar.gz" ]; then
+              gh release download r184 -R RiverKawa271828/nura-meizu-m2381 \
+                -p firmware-meizu-meizu20.tar.gz -D "$dir"
             fi
+            echo "97d7b489f0a43d87dee5c4900936ce1a1f8a97bc18619a533607bb802eaca4ae  $dir/firmware-meizu-meizu20.tar.gz" | sha256sum -c -
+            ;;
+          *" device-meizu-meizu20-marathon "*)
+            dir=packaging/packages/device-meizu-meizu20-marathon
+            echo "868001e5b0c5f0e949eaae797e988b9daf3108bd876b87efb149ae1d21cc82dc  $dir/voice-tx.cal" | sha256sum -c -
             ;;
         esac
         ls -la "$RUNNER_TEMP/apks"

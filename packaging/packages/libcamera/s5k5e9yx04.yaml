@@ -1,0 +1,59 @@
+# SPDX-License-Identifier: CC0-1.0
+%YAML 1.1
+---
+# Meizu 20 rear depth sensor. Inverse Flyme lce_s5k5e9yx04_rear_main
+# refPtV1 ratios. The IFE colour matrix is identity.
+version: 1
+algorithms:
+  - BlackLevel:
+      blackLevel: 4096
+  - Awb:
+      algorithm: bayes
+      AwbMode:
+        Auto: { lo: 2500, hi: 10000 }
+      # SoftISP passes a fixed lux value, so use a flat prior.
+      priors:
+        - lux: 0
+          ct: [ 2500, 10000 ]
+          probability: [ 1.0, 1.0 ]
+      colourGains:
+        - ct: 2300
+          gains: [ 0.866551, 3.222688 ]
+        - ct: 2850
+          gains: [ 1.118693, 2.619172 ]
+        - ct: 3800
+          gains: [ 1.364256, 2.040816 ]
+        - ct: 4000
+          gains: [ 1.474926, 2.034588 ]
+        - ct: 4100
+          gains: [ 1.605136, 2.028398 ]
+        - ct: 5000
+          gains: [ 1.730104, 1.517451 ]
+        - ct: 6500
+          gains: [ 1.988467, 1.293661 ]
+        - ct: 7500
+          gains: [ 2.192497, 1.121076 ]
+        - ct: 12000
+          gains: [ 2.857143, 0.925926 ]
+  - Adjust:
+      # Flyme LCE rear gamma15 IPE, unity DRC, no flash, lux index 220-340.
+      toneCurve: [ 0.000000, 0.000000,
+                   0.003906, 0.011730,
+                   0.007812, 0.023460,
+                   0.015625, 0.046921,
+                   0.023438, 0.070381,
+                   0.031250, 0.094819,
+                   0.050781, 0.155425,
+                   0.078125, 0.248289,
+                   0.101562, 0.318671,
+                   0.140625, 0.401760,
+                   0.179688, 0.465298,
+                   0.250000, 0.561095,
+                   0.351562, 0.659824,
+                   0.500000, 0.771261,
+                   0.625000, 0.849462,
+                   0.750000, 0.922776,
+                   0.875000, 0.974585,
+                   1.000000, 1.000000 ]
+  - Agc:
+...

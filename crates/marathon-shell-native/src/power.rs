@@ -118,7 +118,11 @@ pub mod qobject {
         #[qsignal]
         #[cxx_name = "powerError"]
         fn power_error(self: Pin<&mut Self>, message: &QString);
-        /// The system woke; `background_wake` when marathon-background armed it.
+        /// Quiesce the in-display reader before releasing the sleep inhibitor.
+        #[qsignal]
+        #[cxx_name = "preparingForSuspend"]
+        fn preparing_for_suspend(self: Pin<&mut Self>);
+        /// A background wake keeps the display off unless an alarm is ringing.
         #[qsignal]
         #[cxx_name = "resumedFromSuspend"]
         fn resumed_from_suspend(self: Pin<&mut Self>, background_wake: bool);
@@ -946,6 +950,17 @@ impl Battery {
     }
 }
 
+// The IRQ number changes across boots. Read its action, not a cached number.
+fn meizu_power_key_wake(sys: &Path) -> Option<bool> {
+    let irq = io::read::<u32>(sys.join("power/pm_wakeup_irq"))?;
+    let actions = io::read::<String>(sys.join(format!("kernel/irq/{irq}/actions")))?;
+    Some(
+        actions
+            .split(',')
+            .any(|action| action.trim() == "pmic_pwrkey"),
+    )
+}
+
 /// Whether a resume at `now` is the wake-up marathon-background armed (its
 /// time is in `marker`), not one for the alarm due at `alarm` or one the
 /// person caused.
@@ -1189,7 +1204,13 @@ impl Actor {
     }
 
     async fn on_sleep(&mut self, qt: &Qt, before: bool) {
+        let meizu = crate::device::VALUES.device_id() == "meizu-meizu20";
         if before {
+            if meizu {
+                // Let the GUI cancel the claim before logind freezes the session.
+                let _ = ipc::on_gui(qt, |obj| obj.preparing_for_suspend()).await;
+                crate::security::wait_for_fingerprint_release().await;
+            }
             // Delay locks only delay sleep; let it go now.
             self.lifelong = None;
             for fd in self.wakelocks.values_mut() {
@@ -1200,7 +1221,12 @@ impl Actor {
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX));
-        let background = is_background_wake(BACKGROUND_WAKE_MARKER, self.alarm, now);
+        let background = if meizu {
+            meizu_power_key_wake(Path::new("/sys")).map(|key| !key)
+        } else {
+            None
+        }
+        .unwrap_or_else(|| is_background_wake(BACKGROUND_WAKE_MARKER, self.alarm, now));
         qt.queue(move |obj| obj.resumed_from_suspend(background))
             .ok();
         let names: Vec<String> = self.wakelocks.keys().cloned().collect();
@@ -1447,6 +1473,29 @@ fn write(path: &str, value: &str) -> bool {
 mod tests {
     use super::{battery_warning, has_shell_keys, is_background_wake, measurement, Battery, Value};
     use evdev::{AttributeSet, KeyCode, SwitchCode};
+
+    #[test]
+    fn meizu_wake_follows_the_current_irq_action() {
+        let dir = tempfile::tempdir().unwrap();
+        let sys = dir.path();
+        std::fs::create_dir_all(sys.join("power")).unwrap();
+        std::fs::create_dir_all(sys.join("kernel/irq/47")).unwrap();
+        let irq = sys.join("power/pm_wakeup_irq");
+        let actions = sys.join("kernel/irq/47/actions");
+        assert_eq!(super::meizu_power_key_wake(sys), None);
+        std::fs::write(&irq, "47\n").unwrap();
+        for (name, key) in [
+            ("pmic_pwrkey\n", true),
+            ("rtc", false),
+            ("pcie", false),
+            ("other_pmic_pwrkey", false),
+        ] {
+            std::fs::write(&actions, name).unwrap();
+            assert_eq!(super::meizu_power_key_wake(sys), Some(key));
+        }
+        std::fs::write(&irq, "99").unwrap();
+        assert_eq!(super::meizu_power_key_wake(sys), None);
+    }
 
     #[test]
     fn each_battery_threshold_warns_once_on_the_way_down() {

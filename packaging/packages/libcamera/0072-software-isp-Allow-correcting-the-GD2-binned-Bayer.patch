@@ -1,48 +1,56 @@
-Subject: [PATCH] software_isp: Allow correcting the GD2 binned Bayer order
+Subject: [PATCH] software_isp: Correct GD2 and 5E9 Bayer order on Meizu 20
 
 The Meizu 20 front camera driver reports RGGB for the packed 10-bit
 binned mode. Paired RAW samples show that the two diagonal samples are
 green. Decoding the same scene as GRBG removes the purple cast on the
 processed output. Let the Meizu configuration opt in while the driver
-still advertises RGGB.
+still advertises RGGB. The rear 5E9 has a separate opt-in for its
+full-resolution GBRG mode. Both statistics and demosaicing use this order.
 
 diff --git a/include/libcamera/internal/software_isp/software_isp.h b/include/libcamera/internal/software_isp/software_isp.h
 --- a/include/libcamera/internal/software_isp/software_isp.h
 +++ b/include/libcamera/internal/software_isp/software_isp.h
-@@ -102,6 +102,7 @@
+@@ -102,6 +102,8 @@
  	Rectangle scalerCrop_;
  	Thread ispWorkerThread_;
  	bool running_ = false;
-+	bool gd2BinnedGrbg_ = false;
++	bool useGrbg_ = false;
++	bool useGbrg_ = false;
  	SharedMemObject<DebayerParams> sharedParams_;
  	DebayerParams debayerParams_;
  	DmaBufAllocator dmaHeap_;
 diff --git a/src/libcamera/software_isp/software_isp.cpp b/src/libcamera/software_isp/software_isp.cpp
 --- a/src/libcamera/software_isp/software_isp.cpp
 +++ b/src/libcamera/software_isp/software_isp.cpp
-@@ -101,6 +101,8 @@
+@@ -101,6 +101,11 @@
  	}
  
  	const CameraManager &cm = *pipe->cameraManager();
-+	gd2BinnedGrbg_ = cm._d()->configuration()
-+		.option<bool>({ "software_isp", "s5kgd2sp03_binned_grbg" }).value_or(false);
++	const auto &config = cm._d()->configuration();
++	if (sensor_->model() == "s5kgd2sp03")
++		useGrbg_ = config.option<bool>({ "software_isp", "s5kgd2sp03_binned_grbg" }).value_or(false);
++	else if (sensor_->model() == "s5k5e9yx04")
++		useGbrg_ = config.option<bool>({ "software_isp", "s5k5e9yx04_gbrg" }).value_or(false);
  
  	auto stats = std::make_unique<SwStatsCpu>(cm);
  	if (!stats->isValid()) {
-@@ -312,7 +314,11 @@
+@@ -312,7 +317,14 @@
  {
  	ASSERT(ipa_ && debayer_);
  
 -	int ret = debayer_->configure(inputCfg, outputCfgs, ccmEnabled_, lscEnabled_);
 +	StreamConfiguration debayerInput = inputCfg;
-+	if (gd2BinnedGrbg_ && sensor_->model() == "s5kgd2sp03" &&
-+	    debayerInput.pixelFormat == formats::SRGGB10_CSI2P)
-+		debayerInput.pixelFormat = formats::SGRBG10_CSI2P;
++	if (debayerInput.pixelFormat == formats::SRGGB10_CSI2P) {
++		if (useGrbg_)
++			debayerInput.pixelFormat = formats::SGRBG10_CSI2P;
++		else if (useGbrg_)
++			debayerInput.pixelFormat = formats::SGBRG10_CSI2P;
++	}
 +	int ret = debayer_->configure(debayerInput, outputCfgs, ccmEnabled_, lscEnabled_);
  	if (ret < 0)
  		return ret;
  
-@@ -333,7 +339,7 @@
+@@ -333,7 +345,7 @@
  
  	LOG(SoftwareIsp, Info)
  		<< "Input " << inputCfg.size

@@ -77,7 +77,8 @@ Page {
                     readonly property bool current: !page.automatic && Modem.customApn === modelData.apn
 
                     contentHeight: Theme.itemSizeMedium
-                    onClicked: page.use(modelData.apn, modelData.user, modelData.password)
+                    onClicked: if (!carrierApn.current)
+                        page.use(modelData.apn, modelData.user, modelData.password)
 
                     Column {
                         x: Theme.horizontalPageMargin

@@ -36,7 +36,7 @@
          g_clear_object (&priv->loc_client);
      }
  
-@@ -5242,6 +5250,105 @@
+@@ -5242,6 +5250,153 @@
      mm_iface_modem_location_gps_update (MM_IFACE_MODEM_LOCATION (self), nmea);
  }
  
@@ -65,6 +65,11 @@
 +    QmiLocSessionStatus  session_status = QMI_LOC_SESSION_STATUS_GENERAL_FAILURE;
 +    gdouble              latitude = 0.0;
 +    gdouble              longitude = 0.0;
++    g_autofree gchar    *sv_sentence = NULL;
++    GArray              *used = NULL;
++    gfloat               hdop = 0;
++    gchar                sats_buf[4] = { 0 };
++    gchar                hdop_buf[G_ASCII_DTOSTR_BUF_SIZE] = { 0 };
 +    gfloat               altitude = 0.0;
 +    gfloat               speed = 0.0;
 +    gfloat               heading = 0.0;
@@ -117,9 +122,53 @@
 +    g_snprintf (latbuf, sizeof (latbuf), "%02u%09.6f", latdeg, latmin);
 +    g_snprintf (lonbuf, sizeof (lonbuf), "%03u%09.6f", londeg, lonmin);
 +
-+    body = g_strdup_printf ("GPGGA,%02u%02u%02u.%02u,%s,%c,%s,%c,1,06,1.0,%.1f,M,,M,,",
++    /* Leave unavailable GGA fields empty. The array belongs to output. */
++    if (qmi_indication_loc_position_report_output_get_satellites_used (output, &used, NULL) &&
++        used) {
++        /* Multi-band fixes may report the same SV ID more than once. */
++        g_autoptr(GHashTable) unique = g_hash_table_new (g_direct_hash, g_direct_equal);
++        guint gps = 0, glo = 0, bds = 0, gal = 0, qzss = 0, sbas = 0, navic = 0, other = 0;
++        guint i;
++
++        for (i = 0; i < used->len; i++) {
++            guint16 id = g_array_index (used, guint16, i);
++
++            if (!id || !g_hash_table_add (unique, GUINT_TO_POINTER (id)))
++                continue;
++            /* Qualcomm LocationDataTypes.h: global SV identifiers. */
++            if (id <= 32)
++                gps++;
++            else if (id >= 65 && id <= 96)
++                glo++;
++            else if (id >= 201 && id <= 263)
++                bds++;
++            else if (id >= 301 && id <= 336)
++                gal++;
++            else if (id >= 193 && id <= 197)
++                qzss++;
++            else if ((id >= 120 && id <= 158) || (id >= 183 && id <= 191))
++                sbas++;
++            else if (id >= 401 && id <= 414)
++                navic++;
++            else
++                other++;
++        }
++        if (g_hash_table_size (unique) <= 99) {
++            /* Private NMEA extension, paired with GGA by fix time. */
++            body = g_strdup_printf ("PNURA,%02u%02u%02u.%02u,%u,%u,%u,%u,%u,%u,%u,%u",
++                                    hh, mm, ss, msec / 10, gps, glo, bds, gal, qzss, sbas, navic, other);
++            sv_sentence = nmea_sentence_new (body);
++            g_free (body);
++            g_snprintf (sats_buf, sizeof (sats_buf), "%02u", g_hash_table_size (unique));
++        }
++    }
++    if (qmi_indication_loc_position_report_output_get_dop (output, NULL, &hdop, NULL, NULL) &&
++        hdop > 0 && hdop < 100)
++        g_ascii_formatd (hdop_buf, sizeof (hdop_buf), "%.2f", hdop);
++
++    body = g_strdup_printf ("GPGGA,%02u%02u%02u.%02u,%s,%c,%s,%c,1,%s,%s,%.1f,M,,M,,",
 +                            hh, mm, ss, msec / 10, latbuf, ns, lonbuf, ew,
-+                            have_alt ? (gdouble) altitude : 0.0);
++                            sats_buf, hdop_buf, have_alt ? (gdouble) altitude : 0.0);
 +    gga = nmea_sentence_new (body);
 +    g_free (body);
 +
@@ -132,8 +181,7 @@
 +    g_free (body);
 +
 +    mm_obj_dbg (self, "[position-report] %.6f %.6f (status %u)", latitude, longitude, session_status);
-+    mm_iface_modem_location_gps_update (MM_IFACE_MODEM_LOCATION (self), gga);
-+    mm_iface_modem_location_gps_update (MM_IFACE_MODEM_LOCATION (self), rmc);
++    mm_iface_modem_location_gps_update_fix (MM_IFACE_MODEM_LOCATION (self), gga, rmc, sv_sentence);
 +
 +    g_free (gga);
 +    g_free (rmc);
@@ -142,7 +190,7 @@
  /*****************************************************************************/
  /* Location: internal helper: setup minimum required NMEA traces */
  
-@@ -5619,26 +5726,51 @@
+@@ -5619,26 +5774,51 @@
      qmi_message_pds_set_auto_tracking_state_input_unref (input);
  }
  
@@ -202,7 +250,7 @@
          g_task_return_error (task, error);
          g_object_unref (task);
          qmi_message_loc_register_events_output_unref (output);
-@@ -5650,17 +5782,58 @@
+@@ -5650,17 +5830,58 @@
      self = g_task_get_source_object (task);
      priv = get_private (self);
  
@@ -271,7 +319,7 @@
  }
  
  static void
-@@ -5668,9 +5841,8 @@
+@@ -5668,9 +5889,8 @@
                   GAsyncResult *res,
                   GTask        *task)
  {
@@ -283,7 +331,7 @@
  
      output = qmi_client_loc_start_finish (client, res, &error);
      if (!output) {
-@@ -5690,16 +5862,8 @@
+@@ -5690,16 +5910,8 @@
  
      qmi_message_loc_start_output_unref (output);
  
@@ -302,7 +350,7 @@
  }
  
  
-@@ -5740,20 +5904,30 @@
+@@ -5740,20 +5952,30 @@
                                          MM_PORT_QMI_FLAG_DEFAULT,
                                          NULL);
      if (client) {
@@ -346,7 +394,7 @@
          return;
      }
  
-@@ -6510,6 +6684,18 @@
+@@ -6510,6 +6732,18 @@
      return (MMModemLocationSource)value;
  }
  
@@ -365,7 +413,7 @@
  static void
  parent_load_capabilities_ready (MMIfaceModemLocation *self,
                                  GAsyncResult         *res,
-@@ -6537,6 +6723,17 @@
+@@ -6537,6 +6771,17 @@
                      MM_MODEM_LOCATION_SOURCE_GPS_RAW |
                      MM_MODEM_LOCATION_SOURCE_AGPS_MSA |
                      MM_MODEM_LOCATION_SOURCE_AGPS_MSB);

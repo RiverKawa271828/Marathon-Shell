@@ -13,6 +13,13 @@ Item {
     id: root
 
     property bool locked: false
+    property bool suspended: false
+    onSuspendedChanged: {
+        if (suspended) {
+            letGo.stop();
+            stop();
+        }
+    }
     property bool screenOn: true
     // A finger is enrolled and may unlock now.
     property bool available: false
@@ -24,7 +31,7 @@ Item {
     // After a match, how long a lone press is still taken as its touch.
     property int afterMatch: 600
     property int grace: 1000
-    readonly property bool listening: locked && screenOn && available && !unlocking
+    readonly property bool listening: !suspended && locked && screenOn && available && !unlocking
     readonly property bool lingering: letGo.running
     // A blank the user asked for, just now: a match doesn't undo it.
     // Until the next wake, at most grace + doubleTap.
@@ -80,6 +87,8 @@ Item {
     }
 
     function settle() {
+        if (suspended)
+            return;
         if (listening) {
             open();
         } else if (locked && !screenOn && !asked && !unlocking) {
@@ -96,7 +105,7 @@ Item {
     }
     // A wake opens the sensor in the same turn.
     onScreenOnChanged: {
-        if (!screenOn)
+        if (!screenOn || suspended)
             return;
         heldShut.stop();
         if (!locked)

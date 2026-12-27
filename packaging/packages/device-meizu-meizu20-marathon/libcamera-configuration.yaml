@@ -5,3 +5,5 @@ configuration:
     use_system_heap: true
     # The binned front sensor is Gr-first on this board.
     s5kgd2sp03_binned_grbg: true
+    # The rear depth sensor sends Gb-first packed RAW10.
+    s5k5e9yx04_gbrg: true

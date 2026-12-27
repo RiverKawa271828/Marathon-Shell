@@ -38,7 +38,7 @@ DIST=/home/ri/work/pmos_linux/pmos/.pmbootstrap/cache_distfiles
 stage_fork_as_stock() {
 	local fork=$1 stock=$2 spkg=$3 srel=$4
 	local dst=$WT/$stock
-	if grep -q "^# staged-by-queue" "$dst/APKBUILD" 2>/dev/null; then
+	if grep -Fqx "# staged-by-queue: fork $fork as stock $spkg (pkgrel=$srel)" "$dst/APKBUILD" 2>/dev/null; then
 		return 0
 	fi
 	rm -rf "$dst"
@@ -50,7 +50,7 @@ stage_fork_as_stock() {
 	sed -i "1i # staged-by-queue: fork $fork as stock $spkg (pkgrel=$srel)\n" "$dst/APKBUILD"
 	echo "staged $fork as $stock (pkgrel=$srel)"
 }
-stage_fork_as_stock modemmanager-meizu20 temp/modemmanager modemmanager 3
+stage_fork_as_stock modemmanager-meizu20 temp/modemmanager modemmanager 6
 stage_fork_as_stock iio-sensor-proxy-meizu20 temp/iio-sensor-proxy iio-sensor-proxy 9
 
 # Seed our tree under EVERY name a tree-sourced aport distfile expects

@@ -1,0 +1,30 @@
+pkgname=gst-iris-meizu20
+pkgver=1.28.10
+pkgrel=0
+pkgdesc="GStreamer Video4Linux2 plugin with Iris decoder frame tracking for Meizu 20"
+url="https://gstreamer.freedesktop.org/"
+arch="aarch64"
+license="LGPL-2.0-or-later"
+depends="gst-plugins-good~1.28"
+replaces="gst-plugins-good"
+makedepends="meson linux-headers gst-plugins-base-dev gstreamer-dev libgudev-dev"
+options="!check" # Requires an Iris decoder on the device.
+source="https://gstreamer.freedesktop.org/src/gst-plugins-good/gst-plugins-good-$pkgver.tar.xz
+	iris-empty-error.patch
+	"
+builddir="$srcdir/gst-plugins-good-$pkgver"
+
+build() {
+	abuild-meson --auto-features=disabled -Dv4l2=enabled -Dv4l2-gudev=enabled \
+		-Dv4l2-probe=true . output
+	meson compile -C output gstvideo4linux2
+}
+
+package() {
+	install -Dm755 output/sys/v4l2/libgstvideo4linux2.so \
+		"$pkgdir/usr/lib/gstreamer-1.0/libgstvideo4linux2.so"
+}
+sha512sums="
+ef83022affea46c2dc28707c7123f1673d17908a3db760b6705944fd4a89b03f8135d74462d9623940968cc7c461b1ca8ef6981eab7139c3284d061b24790fab  gst-plugins-good-1.28.10.tar.xz
+b172d5354bb33d91f848dbbff8c141579821264dfd8a8b4f4e2b7322836a7411a6c2304b2779572b4e86036d5ad5cbd2bc15cabe7cf4cc0f50b492b2f18e04ba  iris-empty-error.patch
+"
