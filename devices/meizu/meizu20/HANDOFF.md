@@ -1,5 +1,7 @@
 # Meizu 20 (m2381) Marathon port — handoff (2026-12-07)
 
+> **2026-12-28 · [Nura 验收清单与实测结果](NURA-ACCEPTANCE-20261228.md)**。含 GPIO96、单按亮屏和指纹恢复，Marathon 待独立复验。
+
 > **2026-12-28 · [Nura 工具箱更新](NURA-TOOLBOX-20261228.md)**。工具仓 9cc9008 已含 NFC、红外和 Plasma 指纹，Marathon 原生圆圈已同步，下一轮核对包源和原生指纹入口。
 
 ## 2026-12-28 · 5E9 调色收尾
