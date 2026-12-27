@@ -24,14 +24,14 @@
 #
 pkgname=meizu20-tools
 pkgver=0.2.0
-pkgrel=54
+pkgrel=56
 _commit=9cc900800c04e0233f08075b0c1b0251897a09dc
 pkgdesc="Meizu 20 toolbox for Marathon: LED ring effects + shake trigger + boot animation + GNSS/compass GUI"
 url="https://github.com/RiverKawa271828/meizu20-tools"
 license="GPL-3.0-or-later"
 arch="aarch64"
 triggers="meizu20-tools.trigger=/usr/bin"
-depends="libssc iproute2"
+depends="libssc iproute2 python3"
 options="!check"
 makedepends="qt6-qtbase-dev qt6-qtdeclarative-dev glib-dev libssc-dev linux-headers"
 source="$pkgname-$_commit.tar.gz::https://github.com/RiverKawa271828/meizu20-tools/archive/$_commit.tar.gz
@@ -40,6 +40,8 @@ source="$pkgname-$_commit.tar.gz::https://github.com/RiverKawa271828/meizu20-too
 	NfcPage.qml
 	marathon-launcher-size.patch
 	meizu20-tools.trigger
+	offline-self-check.patch
+	self-check.json
 	"
 builddir="$srcdir/$pkgname-$_commit"
 
@@ -67,6 +69,13 @@ build() {
 }
 
 package() {
+	install -Dm755 "$builddir"/meizu20-self-check "$pkgdir"/usr/bin/meizu20-self-check
+	install -Dm644 -t "$pkgdir"/usr/lib/systemd/user \
+		"$builddir"/meizu20-self-check.service "$builddir"/meizu20-install-check.service
+	install -Dm644 -t "$pkgdir"/usr/share/ringlight/marathon \
+		"$builddir"/gui/SelfCheckView.qml "$builddir"/gui/SelfCheckText.js
+	install -Dm644 "$srcdir"/self-check.json "$pkgdir"/usr/share/ringlight/self-check.json
+	touch "$pkgdir"/usr/share/ringlight/self-check-marathon
 	install -Dm755 "$builddir"/ringlight \
 		"$pkgdir"/usr/bin/ringlight
 	install -Dm755 "$builddir"/ringlight-gui \
@@ -130,4 +139,6 @@ fcdf809ac75ca32b77030b88f08f963ec832ddd8199766ea5a7665b0b36d71a474115bbf1dcbd1fd
 f719ade40085e9b5cb696d5218fd132eb98fe97ae3deb4fd6f0198de0c221849c85f3cb2580cbf3f8cb15cb668899c119c7ad8a99817d4dd7c8e615fd00c989e  meizu20-tools-$_commit.tar.gz
 a49fc8006ae56d0634ac1175e0b8df5325555c3611942ce4150e4104d995dad3ce9bd924e6dfeec20f7c4c2a1aec2481f91d993656ae9238d70f6ab91b776238  marathon-launcher-size.patch
 9eb6b8e6ad9f2697a5996248d446861f9d574e56c755c1f0523d29416a425293696d03dcb6ad76e6a7e59c9961acc779339e71313c625018ed093f8834cd4e66  meizu20-tools.trigger
+f76249b585b256c2fbc0ef3be9e30b58f64a1c8d29599ec169704640cebc05e965eceece47b2e706a7916b5ad36e33f582d7075099ff352e091257a38fd1dca5  offline-self-check.patch
+026f6dfd06fd01f45f96905ddf7d9fa85a0230c39864389edc032b6049b2b865707d769f421051b16b88699266e2d25b58d0d61fe755eab76316372831e734d2  self-check.json
 "
