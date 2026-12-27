@@ -39,7 +39,8 @@ makedepends="
 	libssc-dev
 	"
 subpackages="$pkgname-openrc $pkgname-systemd $pkgname-udev $pkgname-dbg"
-source="https://gitlab.freedesktop.org/hadess/iio-sensor-proxy/-/archive/$pkgver/iio-sensor-proxy-$pkgver.tar.gz
+# Alpine mirrors the exact upstream archive. GitLab can return an HTML page to CI.
+source="https://distfiles.alpinelinux.org/distfiles/v3.24/iio-sensor-proxy-$pkgver.tar.gz
 	iio-sensor-proxy.initd
 	0003-iio-sensor-proxy-start-preclaimed-coldplug-sensor.patch
 	0004-iio-sensor-proxy-serialize-ssc-accel-polling.patch
