@@ -43,28 +43,33 @@ index 0000000..cbab217
 +}
 diff --git a/gui/SelfCheckView.qml b/gui/SelfCheckView.qml
 new file mode 100644
-index 0000000..2c9f6b9
+index 0000000..46279cd
 --- /dev/null
 +++ b/gui/SelfCheckView.qml
-@@ -0,0 +1,207 @@
+@@ -0,0 +1,366 @@
 +// SPDX-License-Identifier: GPL-3.0-or-later
 +pragma ComponentBehavior: Bound
 +import QtQuick
 +import QtQuick.Controls.Basic
 +import QtQuick.Layouts
++import QtQuick.Dialogs as Dialogs
 +import "SelfCheckText.js" as Words
 +
 +Flickable {
 +    id: page
 +    property bool zh: Qt.locale().name.startsWith("zh")
 +    property bool copied: false
-+    readonly property string pageTitle: tr2("整机自检", "Device self-check")
-+    readonly property bool ready: selfCheck && typeof selfCheck.iioReport !== "undefined"
++    readonly property string pageTitle: tr2("系统升级与自检", "System update & checks")
++    readonly property bool ready: selfCheck && typeof localUpdate !== "undefined"
 +    readonly property bool busy: ready && selfCheck.busy
 +    readonly property var result: ready ? selfCheck.report : ({})
 +    readonly property var rows: result.rows || []
-+    readonly property var labels: zh ? ({"pass":"通过","fail":"失败","unknown":"无法判定","skip":"不适用"})
++    readonly property var labels: zh ? ({"pass":"通过","fail":"不通过","unknown":"存疑","skip":"不适用"})
 +                                     : ({"pass":"Pass","fail":"Fail","unknown":"Unknown","skip":"N/A"})
++    function statusColor(status) {
++        return ({"pass":"#4ade80", "unknown":"#facc15", "fail":"#f87171",
++                 "error":"#f87171", "skip":"#a1a1aa"})[status] || "#a1a1aa"
++    }
 +    readonly property bool marathon: page.StackView.view !== null
 +    readonly property color ink: marathon ? "#f2f4f8" : palette.text
 +    readonly property color faint: Qt.alpha(ink, 0.72)
@@ -113,11 +118,44 @@ index 0000000..2c9f6b9
 +            color: page.ink
 +        }
 +    }
++    readonly property bool updating: ready && localUpdate.busy
++    readonly property string phase: ready ? localUpdate.state : ""
++    readonly property bool trial: phase.startsWith("trial-")
++    readonly property var info: ready && localUpdate.systemInfo ? localUpdate.systemInfo : ({})
++    property bool advanced: false
++    readonly property string nextAction: phase === "toolbox" ? "toolbox-update"
++                                         : phase === "resume" ? "resume"
++                                         : phase === "trial-checked" ? "trial-stage"
++                                         : phase === "trial-running" ? "trial-confirm"
++                                         : trial ? "trial-enable" : phase === "pending" ? "cancel" : phase === "installed" ? "rollback"
++                                         : phase === "checked" ? "upgrade" : "install"
++    function operationLabel(op) {
++        return ({"toolbox-update":tr2("信任此来源并更新工具箱", "Trust source and update toolbox"),
++                 "resume":tr2("继续检查原三件套", "Resume checking the same files"),
++                 "check":tr2("检查三件套兼容性", "Verify update files"), "status":tr2("查询升级状态", "Check update status"),
++                 "restart":tr2("保存工作后确认立即重启", "Save work and confirm restart"),
++                 "trial-check":tr2("检查试启动兼容性", "Check trial compatibility"),
++                 "trial-stage":tr2("准备试用系统（不改启动区）", "Stage trial without changing boot"),
++                 "trial-enable":tr2("写入启动区并启用试用菜单", "Write boot area and enable trial"),
++                 "trial-confirm":tr2("将试用系统设为默认", "Make trial the default"),
++                 "trial-revert":tr2("恢复原启动菜单", "Restore original boot menu"),
++                 "trial-discard":tr2("清理试用文件", "Discard staged files"),
++                 "upgrade":tr2("确认来源可信并安排升级", "Trust files and schedule update"),
++                 "install":tr2("安排下次启动升级", "Schedule update"),
++                 "rollback":tr2("安排下次启动回退", "Schedule rollback"),
++                 "cancel":tr2("取消下次启动任务", "Cancel scheduled action")})[op] || tr2("整机自检", "Device self-check")
++    }
++    Dialogs.FolderDialog {
++        id: picker
++        property string action: "check"
++        title: page.tr2("选择三个 ZIP 所在目录", "Select folder with three ZIPs")
++        onAccepted: auth.request(action)
++    }
 +    Dialog {
 +        id: auth
-+        property bool iioOnly: false
-+        function request(single) {
-+            iioOnly = single
++        property string operation: ""
++        function request(op) {
++            operation = op
 +            open()
 +        }
 +        parent: Overlay.overlay
@@ -125,7 +163,7 @@ index 0000000..2c9f6b9
 +        width: Math.min(360, parent.width - 32)
 +        x: (parent.width - width) / 2
 +        y: Math.max(12, (parent.height - height) / 4)
-+        title: iioOnly ? page.tr2("核对 IIO 进程文件", "Check IIO executable") : page.pageTitle
++        title: page.operationLabel(operation)
 +        standardButtons: Dialog.Ok | Dialog.Cancel
 +        contentItem: TextField {
 +            id: password
@@ -142,7 +180,8 @@ index 0000000..2c9f6b9
 +        }
 +        onAccepted: {
 +            page.copied = false
-+            selfCheck.start(iioOnly, password.text)
++            if (operation === "") selfCheck.start(password.text)
++            else localUpdate.start(operation, picker.selectedFolder, password.text)
 +            password.clear()
 +        }
 +        onClosed: password.clear()
@@ -154,7 +193,7 @@ index 0000000..2c9f6b9
 +        width: page.width - 32
 +        spacing: 10
 +        RowLayout {
-+            Line { text: page.tr2("离线检查", "Offline check"); font.bold: true; font.pixelSize: 19 }
++            Line { text: page.tr2("当前系统", "Current system"); font.bold: true; font.pixelSize: 19 }
 +            ActionButton {
 +                Layout.fillWidth: false
 +                Layout.preferredWidth: 88
@@ -162,45 +201,165 @@ index 0000000..2c9f6b9
 +                onClicked: { page.zh = !page.zh; page.copied = false }
 +            }
 +        }
++        Rectangle {
++            Layout.fillWidth: true
++            implicitHeight: details.implicitHeight + 28
++            radius: 14
++            color: Qt.alpha(page.accent, 0.09)
++            ColumnLayout {
++                id: details
++                x: 14; y: 14; width: parent.width - 28
++                spacing: 6
++                Line {
++                    text: [page.info.PRETTY_NAME || "Marathon OS", page.info.IMAGE_VERSION || "—"].join("  ")
++                    color: page.accent
++                    font.pixelSize: 20
++                    font.bold: true
++                }
++                Line {
++                    text: [page.info.model, page.info.arch, page.info.VERSION_ID].filter(Boolean).join("  ·  ")
++                    color: page.faint
++                    font.pixelSize: 14
++                }
++                Repeater {
++                    model: [[page.tr2("运行内核", "Kernel"), "kernel"],
++                            [page.tr2("内核包", "Kernel package"), "linux-meizu-meizu20"],
++                            [page.tr2("设备包", "Device package"), "device-meizu-meizu20-marathon"],
++                            ["Marathon Shell", "marathon-shell"],
++                            [page.tr2("工具箱", "Toolbox"), "meizu20-tools"]]
++                    RowLayout {
++                        required property var modelData
++                        Layout.fillWidth: true
++                        Line { text: parent.modelData[0]; color: page.faint; font.pixelSize: 14 }
++                        Line {
++                            text: page.info[parent.modelData[1]] || "—"
++                            horizontalAlignment: Text.AlignRight
++                            font.pixelSize: 14
++                        }
++                    }
++                }
++            }
++        }
++        Line { text: page.tr2("保数据升级", "Keep-data update"); font.bold: true; font.pixelSize: 19 }
++        Line {
++            color: page.faint
++            text: page.tr2("选择同一构建的 Mu、ESP、root 三个原版 ZIP 所在目录。仅使用可信来源，离线检查不能验证发布者。请先备份，接通电源并留出至少 6 GiB。镜像内工具箱更新时，先更新工具箱再检查系统。",
++                           "Select one matching Mu, ESP and root ZIP set. Use trusted originals only. Offline checks cannot verify the publisher. Back up, plug in and keep at least 6 GiB free. A newer bundled toolbox is offered first.")
++        }
++        ActionButton {
++            enabled: page.ready && !page.busy && !page.updating && page.phase !== "pending"
++            visible: !page.trial
++            highlighted: true
++            text: page.tr2("常规升级 · 选择目录并检查", "Standard update · Select folder")
++            onClicked: { picker.action = "check"; picker.open() }
++        }
++        ActionButton {
++            enabled: page.ready && !page.busy && !page.updating
++            text: page.tr2("查询升级状态", "Check update status")
++            onClicked: auth.request("status")
++        }
++        Line {
++            visible: text.length > 0
++            text: !page.ready ? "" : [localUpdate.folder, page.updating ? page.tr2("处理中，请勿关闭工具箱…", "Working. Keep the toolbox open…") :
++                ({"toolbox":page.tr2("先更新工具箱。将归档上次系统备份，原回退入口会失效。不会安排系统升级。", "Update toolbox first. The previous system backup will be archived and its rollback button retired. No system update is scheduled."),
++                  "resume":page.tr2("工具箱已更新。请授权继续检查原目录。", "Toolbox updated. Authorize the check to continue."),
++                  "idle":page.tr2("尚未准备", "No staged update"), "prepared":page.tr2("已准备，尚未安排", "Prepared"),
++                  "installed":page.tr2("已升级", "Installed"), "restored":page.tr2("已回退", "Restored"),
++                  "pending":page.tr2("请手动重启，重启前可以取消。", "Restart manually or cancel before restarting."),
++                  "trial-checked":page.tr2("试启动检查通过，尚未暂存。", "Compatible. No files staged."),
++                  "checked":page.tr2("检查通过，尚未安排升级。", "Checks passed. No update scheduled.")})[page.phase] || page.phase,
++                  localUpdate.message].filter(s => s).join("\n")
++        }
++        ActionButton {
++            highlighted: true
++            visible: ["resume", "toolbox", "checked", "prepared", "restored", "installed", "pending", "trial-checked", "trial-base", "trial-staged", "trial-running"].includes(page.phase)
++            enabled: !page.busy && !page.updating
++            text: page.operationLabel(page.nextAction)
++            onClicked: auth.request(page.nextAction)
++        }
++        ActionButton {
++            visible: ["trial-partial","trial-staged","trial-enabled","trial-running","trial-confirmed"].includes(page.phase)
++            enabled: !page.busy && !page.updating
++            text: page.operationLabel("trial-revert")
++            onClicked: auth.request("trial-revert")
++        }
++        ActionButton {
++            visible: page.phase === "trial-base"
++            enabled: !page.busy && !page.updating
++            text: page.operationLabel("trial-discard")
++            onClicked: auth.request("trial-discard")
++        }
++        ActionButton {
++            visible: ["pending","trial-enabled","trial-return","trial-confirmed"].includes(page.phase)
++            enabled: !page.busy && !page.updating
++            text: page.tr2("重启手机…", "Restart phone…")
++            onClicked: auth.request("restart")
++        }
++        ActionButton {
++            text: (page.advanced || page.trial ? "−  " : "+  ") + page.tr2("试启动 · 内核和设备树", "Trial boot · Kernel and device tree")
++            enabled: !page.trial && !page.updating && !page.busy
++            onClicked: page.advanced = !page.advanced
++        }
++        Line {
++            visible: page.advanced || page.trial
++            color: "#e7aa4c"
++            text: page.tr2("实验功能，需 12 GiB。准备阶段只暂存系统。启用菜单会写 recovery_a，断电可能导致无法启动。首次重启按住音量上，选择 Marathon trial。试用共用个人数据，回退不会撤销应用写入。",
++                            "Experimental, 12 GiB required. Staging leaves boot unchanged. Enabling writes recovery_a. Power loss may prevent boot. Hold Volume Up at restart and select Marathon trial. Rollback cannot undo changes to shared user data.")
++        }
++        ActionButton {
++            visible: (page.advanced && !page.trial) || page.phase === "trial-checked"
++            enabled: page.ready && !page.busy && !page.updating && page.phase !== "pending"
++            text: page.tr2("试启动 · 选择目录并检查", "Trial boot · Select folder")
++            onClicked: { picker.action = "trial-check"; picker.open() }
++        }
++        Rectangle { Layout.fillWidth: true; Layout.topMargin: 10; implicitHeight: 1; color: Qt.alpha(page.ink, 0.15) }
++        Line { text: page.tr2("整机自检", "Device self-check"); font.bold: true; font.pixelSize: 19 }
 +        Line {
 +            color: page.faint
 +            text: !page.ready ? page.tr2("请重新打开工具箱以加载新版。", "Reopen the toolbox to load the update.")
-+                : page.tr2("每次检查需输入系统用户密码，仅执行只读检查。", "Enter your user password for each read-only check.")
++                : page.tr2("检查系统服务和硬件，需要系统用户密码。", "Check services and hardware with your system password.")
 +        }
 +        ActionButton {
-+            enabled: page.ready && !page.busy
++            enabled: page.ready && !page.busy && !page.updating
 +            highlighted: true
 +            text: page.busy ? page.tr2("检查中…", "Checking…")
 +                : page.rows.length ? page.tr2("重新检查", "Run again") : page.tr2("开始自检", "Start check")
-+            onClicked: auth.request(false)
-+        }
-+        ActionButton {
-+            enabled: page.ready && !page.busy
-+            text: page.tr2("单独核对 IIO 进程文件", "Check IIO executable only")
-+            onClicked: auth.request(true)
++            onClicked: auth.request("")
 +        }
 +        Line {
 +            visible: page.ready && !page.busy && selfCheck.authorizationFailed
 +            text: page.tr2("授权或检查失败，请重试。原有结果未更新。", "Authorization or check failed. Previous results are unchanged.")
 +        }
 +        Line {
-+            readonly property var check: page.ready ? selfCheck.iioReport : ({})
-+            visible: !!check.state && !page.busy
-+            text: visible ? "IIO · " + check.date + " · " + page.labels[check.state]
-+                            + " · " + page.word(check.rows[0].actual) : ""
-+        }
-+        Line {
 +            visible: !page.busy && (page.rows.length > 0 || page.result.state === "error")
 +            font.bold: true
++            color: page.statusColor(page.result.state)
 +            text: ({"pass":page.tr2("自动项通过", "Automated checks passed"),
-+                    "fail":page.tr2("有项目失败", "Some checks failed"),
-+                    "unknown":page.tr2("检查不完整", "Checks incomplete"),
++                    "fail":page.tr2("有项目未通过", "Some checks failed"),
++                    "unknown":page.tr2("有项目存疑", "Checks incomplete"),
 +                    "error":page.tr2("自检未完成，请重试", "Check interrupted. Retry.")})[page.result.state] || ""
 +        }
 +        Line {
 +            visible: page.rows.length > 0
-+            text: (page.result.date || "") + "\n"
-+                + ["pass","fail","unknown","skip"].map(k => page.labels[k] + " " + page.count(k)).join("  ·  ")
++            text: page.result.date || ""
++            color: page.faint
++        }
++        Flow {
++            visible: page.rows.length > 0
++            Layout.fillWidth: true
++            spacing: 8
++            Repeater {
++                model: ["pass","unknown","fail","skip"]
++                Label {
++                    required property string modelData
++                    text: page.labels[modelData] + " " + page.count(modelData)
++                    color: page.statusColor(modelData)
++                    font.bold: true
++                    font.pixelSize: 14
++                    padding: 5
++                    background: Rectangle { radius: 6; color: Qt.alpha(parent.color, 0.1) }
++                }
++            }
 +        }
 +        ActionButton {
 +            visible: !page.busy && page.rows.length > 0
@@ -235,10 +394,10 @@ index 0000000..2c9f6b9
 +                        text: page.labels[modelData.status] + " · " + page.word(modelData.name)
 +                        background: Rectangle {
 +                            radius: 6
-+                            color: Qt.alpha(page.ink, entry.down ? 0.14 : 0.05)
++                            color: Qt.alpha(page.statusColor(entry.modelData.status), entry.down ? 0.18 : 0.07)
 +                        }
 +                        contentItem: ColumnLayout {
-+                            Line { text: entry.text; font.bold: entry.modelData.status === "fail" }
++                            Line { text: entry.text; color: page.statusColor(entry.modelData.status); font.bold: entry.modelData.status === "fail" }
 +                            Line {
 +                                color: page.faint
 +                                visible: text.length > 0
@@ -255,10 +414,18 @@ index 0000000..2c9f6b9
 +    }
 +}
 diff --git a/gui/main.cpp b/gui/main.cpp
-index bfd63c4..739b35e 100644
+index bfd63c4..a4b80d6 100644
 --- a/gui/main.cpp
 +++ b/gui/main.cpp
-@@ -61,6 +61,8 @@ extern "C" {
+@@ -41,7 +41,6 @@ extern "C" {
+ #include <QGuiApplication>
+ #include <QQmlApplicationEngine>
+ #include <QQmlContext>
+-#include <QCoreApplication>
+ #include <QDBusArgument>
+ #include <QDBusConnection>
+ #include <QDBusInterface>
+@@ -61,6 +60,8 @@ extern "C" {
  #include <QObject>
  #include <QTimer>
  #include <QElapsedTimer>
@@ -267,7 +434,7 @@ index bfd63c4..739b35e 100644
  #include <QNetworkInterface>
  #include <QAbstractSocket>
  #include <QJsonArray>
-@@ -768,12 +770,20 @@ private:
+@@ -768,12 +769,20 @@ private:
  	QString m_constellations;
  };
  
@@ -294,7 +461,7 @@ index bfd63c4..739b35e 100644
  class NetCtl : public QObject {
  	Q_OBJECT
  	Q_PROPERTY(QVariantList interfaces MEMBER m_interfaces NOTIFY changed)
-@@ -781,29 +791,77 @@ class NetCtl : public QObject {
+@@ -781,29 +790,77 @@ class NetCtl : public QObject {
  	Q_PROPERTY(QString dns MEMBER m_dns NOTIFY changed)
  	Q_PROPERTY(QString updated MEMBER m_updated NOTIFY changed)
  public:
@@ -390,7 +557,7 @@ index bfd63c4..739b35e 100644
  		QMap<QString, QVariantMap> byName;
  		QStringList order;
  		auto ensure = [&](const QString &name) {
-@@ -875,15 +933,6 @@ public:
+@@ -875,15 +932,6 @@ public:
  		QVariantList list;
  		for (const QString &name : order) {
  			QVariantMap e = byName.value(name);
@@ -406,7 +573,7 @@ index bfd63c4..739b35e 100644
  			if (e.value(QStringLiteral("ipv4")).toString().isEmpty()
  			    && e.value(QStringLiteral("ipv6")).toString().isEmpty())
  				continue;
-@@ -905,12 +954,7 @@ public:
+@@ -905,12 +953,7 @@ public:
  				  return ar != br ? ar < br : an < bn;
  			  });
  
@@ -420,7 +587,7 @@ index bfd63c4..739b35e 100644
  
  		QStringList dns;
  		QFile rr(QStringLiteral("/etc/resolv.conf"));
-@@ -926,7 +970,7 @@ public:
+@@ -926,7 +969,7 @@ public:
  			}
  		}
  		m_dns = dns.join(QStringLiteral(", "));
@@ -429,7 +596,7 @@ index bfd63c4..739b35e 100644
  		m_interfaces = list;
  		emit changed();
  	}
-@@ -939,7 +983,16 @@ private:
+@@ -939,7 +982,16 @@ private:
  	QString m_defaultRoute;
  	QString m_dns;
  	QString m_updated;
@@ -447,22 +614,178 @@ index bfd63c4..739b35e 100644
  };
  
  #include "morse.h"
-@@ -1218,23 +1271,134 @@ private:
+@@ -1218,23 +1270,283 @@ private:
  	bool m_failed = false;
  };
  
 +#include <QClipboard>
-+#include <QSaveFile>
++#include <QFileInfo>
 +#include <QJsonDocument>
 +#include <QJsonObject>
-+#include <QStandardPaths>
++#include <QProcess>
 +#include <QTimer>
++#include <QUrl>
++
++#include <sys/utsname.h>
++#include <unistd.h>
++
++class LocalUpdate : public QObject {
++	Q_OBJECT
++	Q_PROPERTY(bool busy READ busy NOTIFY changed)
++	Q_PROPERTY(QString state MEMBER state NOTIFY changed)
++	Q_PROPERTY(QString message MEMBER message NOTIFY changed)
++	Q_PROPERTY(QString folder MEMBER folder NOTIFY changed)
++	Q_PROPERTY(QVariantMap systemInfo READ systemInfo CONSTANT)
++public:
++	QVariantMap systemInfo() const {
++		QVariantMap info;
++		QFile release("/usr/lib/os-release");
++		if (release.open(QIODevice::ReadOnly)) {
++			for (auto line : release.readAll().split('\n')) {
++				const auto key = line.split('=').first();
++				if (key == "PRETTY_NAME" || key == "IMAGE_VERSION" || key == "VERSION_ID")
++					info[QString::fromUtf8(key)] = QString::fromUtf8(line.mid(key.size()+1)).remove('"');
++			}
++		}
++		QFile model("/proc/device-tree/model");
++		if (model.open(QIODevice::ReadOnly))
++			info["model"] = QString::fromUtf8(model.readAll().split('\0').first());
++		struct utsname u;
++		if (uname(&u) == 0) {
++			info["kernel"] = QString::fromLatin1(u.release) + " " + QString::fromLatin1(u.version).section(' ',0,0);
++			info["arch"] = QString::fromLatin1(u.machine);
++		}
++		QFile db("/usr/lib/apk/db/installed");
++		if (db.open(QIODevice::ReadOnly)) {
++			QString name;
++			while (!db.atEnd()) {
++				auto line = db.readLine().trimmed();
++				if (line.startsWith("P:")) name = QString::fromUtf8(line.mid(2));
++				if (line.startsWith("V:") && (name == "meizu20-tools" || name == "marathon-shell"
++				    || name == "linux-meizu-meizu20" || name == "device-meizu-meizu20-marathon"))
++					info[name] = QString::fromUtf8(line.mid(2));
++			}
++		}
++		return info;
++	}
++	LocalUpdate() {
++		const auto args = QCoreApplication::arguments();
++		if (args.size() == 5 && args[1] == "--resume-update"
++		    && (args[2] == "check" || args[2] == "trial-check")
++		    && QRegularExpression("^[0-9a-f]{64}$").match(args[3]).hasMatch() && QDir(args[4]).isAbsolute()) {
++			resumeAction = args[2];
++			checked = args[3];
++			folder = args[4];
++			state = "resume";
++		}
++		process.setWorkingDirectory("/");
++		connect(&process, &QProcess::readyReadStandardOutput, this, [this] {
++			output += process.readAllStandardOutput();
++			if (action != "status") {
++				message = QString::fromUtf8(output).trimmed();
++				emit changed();
++			}
++		});
++		connect(&process, &QProcess::errorOccurred, this, [this](QProcess::ProcessError e) {
++			if (e == QProcess::FailedToStart) finish(false);
++		});
++		connect(&process, &QProcess::finished, this, [this](int code, QProcess::ExitStatus status) {
++			finish(code == 0 && status == QProcess::NormalExit);
++		});
++	}
++	bool busy() const { return !action.isEmpty(); }
++	Q_INVOKABLE void start(const QString &op, const QUrl &url, const QString &password) {
++		if (busy() || password.isEmpty() || password.contains('\n') || password.contains('\r'))
++			return;
++		const bool preview = op == "check" || op == "trial-check";
++		const bool staging = op == "toolbox-update" || op == "upgrade" || op == "trial-stage";
++		const bool writeMenu = op == "trial-enable" || op == "trial-confirm" || op == "trial-revert";
++		const bool resume = op == "resume" && state == "resume";
++		if (op != "status" && !preview && !resume && !(op == "toolbox-update" && state == "toolbox") && !(op == "upgrade" && state == "checked")
++		    && !(op == "restart" && QStringList{"pending","trial-enabled","trial-return","trial-confirmed"}.contains(state))
++		    && !(op == "trial-stage" && state == "trial-checked")
++		    && !(op == "trial-enable" && (state == "trial-base" || state == "trial-staged"))
++		    && !(op == "trial-confirm" && state == "trial-running")
++		    && !(op == "trial-discard" && state == "trial-base")
++		    && !(op == "trial-revert" && QStringList{"trial-partial","trial-staged","trial-enabled","trial-running","trial-confirmed"}.contains(state))
++		    && !(op == "install" && (state == "prepared" || state == "restored"))
++		    && !(op == "rollback" && state == "installed") && !(op == "cancel" && state == "pending"))
++			return;
++		QStringList args{"-k", "-S", "-p", "", "--"};
++		if (writeMenu || op == "trial-stage" || op == "toolbox-update")
++			args << "/usr/bin/systemd-run" << "--quiet" << "--wait" << "--pipe" << "--collect"
++			     << "--property=PrivateMounts=yes" << "/usr/bin/systemd-inhibit"
++			     << "--what=shutdown:sleep" << "--mode=block" << "--why=Meizu 20 system update";
++		args << "/usr/bin/python3" << "-IB" << "/usr/libexec/meizu20-update.pyz" << "--gui";
++		if (preview) {
++			if (!url.isLocalFile() || !url.host().isEmpty() || !QFileInfo(url.toLocalFile()).isDir())
++				return;
++			folder = url.toLocalFile();
++			resumeAction = op;
++		}
++		if (staging || resume) args << "--checked" << checked;
++		action = resume ? resumeAction : op;
++		args << action;
++		if (preview || staging || resume) args << folder;
++		else folder.clear();
++		output.clear();
++		message.clear();
++		state.clear();
++		emit changed();
++		process.start("/usr/sbin/sudo", args);
++		QByteArray input = password.toUtf8() + '\n';
++		process.write(input);
++		process.closeWriteChannel();
++		input.fill(0);
++	}
++signals:
++	void changed();
++private:
++	void finish(bool ok) {
++		output += process.readAllStandardOutput();
++		message = QString::fromUtf8(output).trimmed();
++		if (!ok) {
++			message = QString::fromUtf8(process.readAllStandardError()).trimmed().right(1200);
++			if (message.isEmpty()) message = QStringLiteral("授权或升级操作失败，请查询状态。");
++		} else if (action == "toolbox-update") {
++			QProcess::execute("/usr/bin/systemctl", {"--user", "daemon-reload"});
++			execl("/usr/bin/ringlight-gui", "ringlight-gui", "--resume-update",
++			      qPrintable(resumeAction), qPrintable(checked), qPrintable(folder), (char *)nullptr);
++			message = QStringLiteral("工具箱已更新，请重新打开并再次检查原目录。");
++		} else if (action == "status" || (action.startsWith("trial-") && action != "trial-check")) {
++			const auto data = QJsonDocument::fromJson(output.trimmed().split('\n').last()).object();
++			state = data.value("state").toString();
++			const auto pending = data.value("pending").toString();
++			message = data.value("error").toString();
++			if (!pending.isEmpty()) {
++				state = "pending";
++				message = pending == "new" ? QStringLiteral("等待重启升级") : QStringLiteral("等待重启回退");
++			}
++		} else if (action == "check" || action == "trial-check") {
++			const auto match = QRegularExpression("\\n(CHECKED|TOOLBOX)=([0-9a-f]{64})$").match(message);
++			if (match.hasMatch()) {
++				checked = match.captured(2);
++				message.truncate(match.capturedStart());
++				state = match.captured(1) == "TOOLBOX" ? "toolbox" : action == "check" ? "checked" : "trial-checked";
++			} else message = QStringLiteral("无法确认预检结果，请更新工具箱。");
++		}
++		else if (action == "cancel") state.clear();
++		else state = "pending";
++		action.clear();
++		emit changed();
++	}
++	QProcess process;
++	QByteArray output;
++	QString action, state, message, folder, checked, resumeAction;
++};
++
++#include <QSaveFile>
++#include <QStandardPaths>
 +
 +class SelfCheck : public QObject {
 +	Q_OBJECT
 +	Q_PROPERTY(bool busy READ busy NOTIFY changed)
 +	Q_PROPERTY(QVariantMap report READ report NOTIFY changed)
-+	Q_PROPERTY(QVariantMap iioReport READ iioReport NOTIFY changed)
 +	Q_PROPERTY(bool authorizationFailed MEMBER authFailed NOTIFY changed)
 +public:
 +	~SelfCheck() override { stopChildOnExit(process, this); }
@@ -483,11 +806,9 @@ index bfd63c4..739b35e 100644
 +	}
 +	bool busy() const { return running; }
 +	QVariantMap report() const { return m_report; }
-+	QVariantMap iioReport() const { return m_iio; }
-+	Q_INVOKABLE void start(bool iioOnly, const QString &password) {
++	Q_INVOKABLE void start(const QString &password) {
 +		if (running || password.isEmpty() || password.contains('\n') || password.contains('\r'))
 +			return;
-+		single = iioOnly;
 +		authFailed = false;
 +		running = true;
 +		emit changed();
@@ -495,7 +816,6 @@ index bfd63c4..739b35e 100644
 +		// pass the password only over the child's private stdin pipe.
 +		QStringList args{"-k", "-S", "-p", "", "--", "/usr/bin/python3", "-I",
 +		                 "/usr/bin/meizu20-self-check"};
-+		if (single) args << "--iio";
 +		process.setWorkingDirectory("/");
 +		deadline.start(40000);
 +		process.start("/usr/sbin/sudo", args);
@@ -545,14 +865,10 @@ index bfd63c4..739b35e 100644
 +		running = false;
 +		const auto result = parseReport(process.readAllStandardOutput());
 +		const auto rows = result.value("rows").toList();
-+		const bool onlyExe = rows.size() == 1 && rows.first().toMap().value("id") == "exe";
-+		if (!ok || rows.isEmpty() || onlyExe != single ||
++		if (!ok || rows.isEmpty() ||
 +		    !QStringList{"pass", "unknown", "fail"}.contains(result.value("state").toString())) {
 +			authFailed = true;
-+		} else if (single) {
-+			m_iio = result;
 +		} else {
-+			m_iio.clear();
 +			storeReport(result);
 +			return;
 +		}
@@ -560,8 +876,8 @@ index bfd63c4..739b35e 100644
 +	}
 +	QTimer deadline;
 +	QProcess process;
-+	QVariantMap m_report, m_iio;
-+	bool running = false, single = false, authFailed = false;
++	QVariantMap m_report;
++	bool running = false, authFailed = false;
 +};
 +
  int main(int argc, char **argv) {
@@ -594,12 +910,13 @@ index bfd63c4..739b35e 100644
  		const QVariantList l = n.property("interfaces").toList();
  		fprintf(stderr, "NetCtl dump: %d interfaces\n", (int)l.size());
  		for (const QVariant &v : l) {
-@@ -1294,10 +1458,12 @@ int main(int argc, char **argv) {
+@@ -1294,10 +1606,13 @@ int main(int argc, char **argv) {
  
  	NfcCtl nfc;
  	InfraredCtl infrared;
 -	QQmlApplicationEngine engine;
 +	SelfCheck selfCheck;
++	LocalUpdate localUpdate;
  	RingCtl ctl;
  	GnssCtl gnss;
  	NetCtl net;
@@ -608,26 +925,32 @@ index bfd63c4..739b35e 100644
  	ctl.refresh();
  	gnss.load_pref();
  	engine.rootContext()->setContextProperty(QStringLiteral("ringctl"), &ctl);
-@@ -1305,6 +1471,7 @@ int main(int argc, char **argv) {
+@@ -1305,6 +1620,8 @@ int main(int argc, char **argv) {
  	engine.rootContext()->setContextProperty(QStringLiteral("netctl"), &net);
  	engine.rootContext()->setContextProperty(QStringLiteral("nfcctl"), &nfc);
  	engine.rootContext()->setContextProperty(QStringLiteral("infrared"), &infrared);
 +	engine.rootContext()->setContextProperty(QStringLiteral("selfCheck"), &selfCheck);
++	engine.rootContext()->setContextProperty(QStringLiteral("localUpdate"), &localUpdate);
  	engine.load(QUrl::fromLocalFile(qmlPath));
  	if (engine.rootObjects().isEmpty())
  		return 1;
 diff --git a/gui/marathon/Main.qml b/gui/marathon/Main.qml
-index 43b3dc7..0db1bf1 100644
+index 43b3dc7..666336a 100644
 --- a/gui/marathon/Main.qml
 +++ b/gui/marathon/Main.qml
-@@ -98,9 +98,15 @@ ApplicationWindow {
+@@ -87,0 +88,4 @@ ApplicationWindow {
++		Component.onCompleted: {
++			if (typeof localUpdate !== "undefined" && localUpdate.state === "resume")
++				Qt.callLater(() => stack.push(Qt.resolvedUrl("SelfCheckView.qml")))
++		}
+@@ -98,9 +102,15 @@ ApplicationWindow {
  			clip: true
  
  			readonly property var entries: [
 +				{
-+					title: Qt.locale().name.startsWith("zh") ? "整机自检" : "Device self-check",
-+					desc: Qt.locale().name.startsWith("zh") ? "一键检查系统与硬件" : "Check system and hardware offline",
-+					badge: "CHK",
++					title: Qt.locale().name.startsWith("zh") ? "系统升级与自检" : "System update & checks",
++					desc: Qt.locale().name.startsWith("zh") ? "版本信息、保数据升级与硬件自检" : "Versions, local updates and diagnostics",
++					badge: "SYS",
 +					page: "SelfCheckView.qml"
 +				},
  				{
@@ -654,10 +977,10 @@ index 0e91e69..7a4bd5c 100644
  	contentWidth: width
 diff --git a/meizu20-self-check b/meizu20-self-check
 new file mode 100755
-index 0000000..6c085d8
+index 0000000..a48aa88
 --- /dev/null
 +++ b/meizu20-self-check
-@@ -0,0 +1,275 @@
+@@ -0,0 +1,264 @@
 +#!/usr/bin/python3
 +# SPDX-License-Identifier: GPL-3.0-or-later
 +"""Offline, unprivileged Plasma acceptance checks. No raw command output in reports."""
@@ -782,19 +1105,7 @@ index 0000000..6c085d8
 +        return None
 +
 +
-+def check_iio(path, run, add):
-+    pid = run("systemctl", "show", "iio-sensor-proxy.service", "-p", "MainPID", "--value")
-+    same = None
-+    if re.fullmatch("[1-9][0-9]*", pid or ""):
-+        try:
-+            same = path("/proc/" + pid + "/exe").samefile(path("/usr/libexec/iio-sensor-proxy"))
-+        except OSError:
-+            pass
-+    add("exe", "传感器进程与磁盘文件", "同一文件", None if same is None else
-+        "同一文件" if same else "不同文件", "当前用户无法核实进程文件" if same is None else "检查升级后进程")
-+
-+
-+def check(root=Path("/"), run=command, progress=lambda _: None, iio_only=False):
++def check(root=Path("/"), run=command, progress=lambda _: None):
 +    def path(name):
 +        return root / name.lstrip("/")
 +
@@ -811,11 +1122,6 @@ index 0000000..6c085d8
 +            status = "unknown" if None in (want, got) else "pass" if want == got else "fail"
 +        rows.append(dict(id=key, group=group, name=name, expected=want or "—", actual=got or "—",
 +                         status=status, reason=reason if status in ("fail", "unknown") else ""))
-+    if iio_only:
-+        group = 2
-+        check_iio(path, run, add)
-+        report["state"] = rows[0]["status"]
-+        return report
 +    progress(report)
 +    cmd = read(path("/proc/cmdline"))
 +    flag = "marathon.boot=1" if marathon else "nura.boot=1"
@@ -883,7 +1189,15 @@ index 0000000..6c085d8
 +               "/net/hadess/SensorProxy", "net.hadess.SensorProxy", "HasProximity")
 +    add("prox", "距离传感器", "可用", {"b true": "可用", "b false": "不可用"}.get(prox),
 +        "检查传感器服务")
-+    check_iio(path, run, add)
++    pid = run("systemctl", "show", "iio-sensor-proxy.service", "-p", "MainPID", "--value")
++    same = None
++    if re.fullmatch("[1-9][0-9]*", pid or ""):
++        try:
++            same = path("/proc/" + pid + "/exe").samefile(path("/usr/libexec/iio-sensor-proxy"))
++        except OSError:
++            pass
++    add("exe", "传感器进程与磁盘文件", "同一文件", None if same is None else
++        "同一文件" if same else "不同文件", "当前用户无法核实进程文件" if same is None else "检查升级后进程")
 +    progress(report)
 +    fw = path("/lib/firmware")
 +    try:
@@ -919,9 +1233,7 @@ index 0000000..6c085d8
 +
 +if __name__ == "__main__":
 +    parser = argparse.ArgumentParser()
-+    modes = parser.add_mutually_exclusive_group()
-+    modes.add_argument("--service", action="store_true")
-+    modes.add_argument("--iio", action="store_true")
++    parser.add_argument("--service", action="store_true")
 +    args = parser.parse_args()
 +    if args.service:
 +        directory = Path(os.environ["XDG_RUNTIME_DIR"])
@@ -930,7 +1242,7 @@ index 0000000..6c085d8
 +            file = directory / "meizu20-self-check.json"
 +            save(file, check(progress=lambda obj: save(file, obj)))
 +    else:
-+        result = check(iio_only=args.iio)
++        result = check()
 +        print(json.dumps(result, ensure_ascii=False, indent=2))
 +        raise SystemExit({"pass": 0, "fail": 1, "unknown": 2}[result["state"]])
 diff --git a/meizu20-self-check.service b/meizu20-self-check.service

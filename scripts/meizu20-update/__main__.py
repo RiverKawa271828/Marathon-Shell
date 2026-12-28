@@ -1,0 +1,1 @@
+../../packaging/packages/meizu20-tools/__main__.py

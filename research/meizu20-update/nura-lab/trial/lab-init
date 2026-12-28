@@ -1,0 +1,27 @@
+#!/bin/busybox sh
+set -eu
+export PATH=/bin
+/bin/busybox --install -s /bin
+mount -t proc proc /proc
+test "$$" = 1
+sha256sum -c /.trial-checks >/dev/null
+test "$(cat /home/photo)" = KEEP
+test "$(cat /etc/machine-id)" = lab-identity
+test -s /usr/lib/modules/7.4.0/modules.dep
+if test -e /tried; then
+    test ! -e /.marathon-trial
+    test -f /usr/lib/modules/7.4.0/kernel/drivers/media/i2c/ir-kbd-i2c.ko.zst
+    if touch /home/forbidden 2>/dev/null; then exit 1; fi
+    echo 'NEW ROOT OK'
+    case " $(cat /proc/cmdline) " in
+        *" cut=1 "*) echo CUT; sleep 120 ;;
+    esac
+else
+    test -d /.marathon-trial
+    test ! -e /usr/lib/modules/7.4.0/kernel/drivers/media/i2c/ir-kbd-i2c.ko.zst
+    test ! -e /home/forbidden
+    touch /home/old-writable
+    echo 'OLD ROOT OK'
+fi
+sync
+poweroff -f

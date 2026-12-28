@@ -24,7 +24,7 @@
 #
 pkgname=meizu20-tools
 pkgver=0.2.0
-pkgrel=61
+pkgrel=65
 _commit=9cc900800c04e0233f08075b0c1b0251897a09dc
 pkgdesc="Meizu 20 toolbox for Marathon: LED ring effects + shake trigger + boot animation + GNSS/compass GUI"
 url="https://github.com/RiverKawa271828/meizu20-tools"
@@ -33,7 +33,7 @@ arch="aarch64"
 triggers="meizu20-tools.trigger=/usr/bin"
 depends="libssc iproute2 python3 cmd:sudo"
 options="!check"
-makedepends="qt6-qtbase-dev qt6-qtdeclarative-dev glib-dev libssc-dev linux-headers"
+makedepends="python3 qt6-qtbase-dev qt6-qtdeclarative-dev glib-dev libssc-dev linux-headers"
 source="$pkgname-$_commit.tar.gz::https://github.com/RiverKawa271828/meizu20-tools/archive/$_commit.tar.gz
 	marathon-toolbox.patch
 	InfraredPage.qml
@@ -41,10 +41,16 @@ source="$pkgname-$_commit.tar.gz::https://github.com/RiverKawa271828/meizu20-too
 	marathon-launcher-size.patch
 	meizu20-tools.trigger
 	offline-self-check.patch
+	__main__.py
+	build.py
+	planner.py
+	boottrial.py
+	toolbox.py
 	"
 builddir="$srcdir/$pkgname-$_commit"
 
 build() {
+	python3 -IB "$srcdir"/build.py "$builddir"/meizu20-update.pyz
 	# C engine: explicit list — ringlight-sensor.c must NOT glob in (it
 	# links glib/libssc, the engine stays dependency-free)
 	gcc $CFLAGS -o "$builddir"/ringlight \
@@ -68,6 +74,7 @@ build() {
 }
 
 package() {
+	install -Dm644 "$builddir"/meizu20-update.pyz "$pkgdir"/usr/libexec/meizu20-update.pyz
 	install -Dm755 "$builddir"/meizu20-self-check "$pkgdir"/usr/bin/meizu20-self-check
 	install -Dm644 -t "$pkgdir"/usr/lib/systemd/user \
 		"$builddir"/meizu20-self-check.service
@@ -137,5 +144,10 @@ fcdf809ac75ca32b77030b88f08f963ec832ddd8199766ea5a7665b0b36d71a474115bbf1dcbd1fd
 1a428ee070d1db6d7b413317a8115e1a0563081bd956f4d76fc7c0650508995702e60c903b1b7c2d24c0065ce6ae1e83f5be13107f165c26ab58d88b1dd88944  NfcPage.qml
 a49fc8006ae56d0634ac1175e0b8df5325555c3611942ce4150e4104d995dad3ce9bd924e6dfeec20f7c4c2a1aec2481f91d993656ae9238d70f6ab91b776238  marathon-launcher-size.patch
 9eb6b8e6ad9f2697a5996248d446861f9d574e56c755c1f0523d29416a425293696d03dcb6ad76e6a7e59c9961acc779339e71313c625018ed093f8834cd4e66  meizu20-tools.trigger
-6a026934390b0b7ec588e685af32bfe59fdb527afc018cd59e54379e27c4991738c8baa7ab31a5aee135714c6434a63eb875ebe08267e3c1d228ed0ff2e043f6  offline-self-check.patch
+21759feb78969e8b0271c2ca76c6c6607c7200ffeeb5a003e1555ac704c5b623907c7b71dc88425c82bec830208ba4fd764d60f7ebef5beb17409edd064496a9  offline-self-check.patch
+c430f77d97295ea9a48fa289dd579a1c9391cbdfe137035a8a1dc12cafba9bbadde1effab4b724fde75c6a7a929c735e304bdff94d19aeeacec771cf2e98cd07  __main__.py
+209a3d83dd94ebbf3106cce6803f51bfdf0abefa24481b491dcddfe36489ef61f4f2c7120592bcf835de56e6dfee4ccc169fa72fac4d10dbec1e8b1d043b936a  build.py
+001c191e8277e6d5ce3a6d0737386425d0c2fac5c7633a4cf505df28fe8b3ba1969e831573cc6b7c8e588ef055e3941e0e2e5339f73d8a7ff83574411f3226a7  planner.py
+b661057344867c78318a4a908d47edbcf398c1c0840adb766649fb6cd5ad41bfa75217218bcfa88843e89fb6472ae2bedc32804a3254fffc4e0f2d383c426d6d  boottrial.py
+edd569e7b627297ceebfc9dbdf43ed1d45f8b5fd02f3975a1882a2396f6cb1af696cff45e4d535b6aed8bb23505e531d2a79105182a1273071346fd826b1a166  toolbox.py
 "

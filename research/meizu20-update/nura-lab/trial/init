@@ -1,0 +1,18 @@
+#!/bin/busybox sh
+set -eu
+export PATH=/bin
+/bin/busybox --install -s /bin
+mount -t proc proc /proc
+mount -t sysfs sys /sys
+mount -t devtmpfs dev /dev
+grep -qw trial-lab /proc/cmdline
+test "$(cat /sys/block/vda/serial)" = labtrial
+mount -t ext4 /dev/vda /sysroot
+case " $(cat /proc/cmdline) " in
+    *" module=1 "*) echo bad >>/sysroot/.marathon-trial/usr/lib/modules/7.4.0/kernel/drivers/net/wireless/ath/ath12k/ath12k.ko.zst ;;
+    *" damage=1 "*) echo bad >>/sysroot/.marathon-trial/boot/vmlinuz-efi ;;
+esac
+case " $(cat /proc/cmdline) " in
+    *" marathon.entry=2 "*) . /select.sh ;;
+esac
+exec switch_root /sysroot /lab-init

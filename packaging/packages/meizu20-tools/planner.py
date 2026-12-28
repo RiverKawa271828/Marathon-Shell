@@ -1,0 +1,265 @@
+"""Build a userspace transaction from one local Marathon image set."""
+import base64
+import hashlib
+import os
+from pathlib import Path
+import re
+import resource
+import shutil
+import stat
+import subprocess
+import tarfile
+import uuid
+import zipfile
+
+DB = 'usr/lib/apk/db/installed'
+SCRIPTS = 'usr/lib/apk/db/scripts.tar.gz'
+TRIGGERS = 'usr/lib/apk/db/triggers'
+RELEASE = 'usr/lib/os-release'
+EXTENSION = 'usr/lib/confexts/duranium-base-config/etc/extension-release.d/extension-release.duranium-base-config'
+UNITS = 'var/lib/systemd-apk/installed.units'
+TOOL = 'meizu20-tools'
+BOOT = ('boot/vmlinuz-efi', 'boot/dtbs/qcom/sm8550-meizu-20.dtb', 'boot/initramfs')
+GIB = 1024**3
+
+
+def require(ok, message):
+    if not ok:
+        raise ValueError(message)
+
+
+def version(data):
+    lines = data.splitlines()
+    require('IMAGE_ID=meizu-meizu20' in lines and 'VARIANT_ID=marathon' in lines, '镜像不是魅族 20 Marathon')
+    number, = re.findall(r'^IMAGE_VERSION="?([0-9]{8})"?$', data, re.M)
+    return number
+
+
+def archives(folder):
+    roots = list(folder.glob('meizu20-duranium-*.root.ext4.zst.zip'))
+    require(len(roots) == 1, '请选择只含一套原版 ZIP 的目录')
+    base = roots[0].name.removesuffix('.root.ext4.zst.zip')
+    require(re.fullmatch(r'meizu20-duranium-[0-9]{8}-[0-9a-f]{7,40}', base), '镜像文件名不符合规范')
+    result = {}
+    for suffix in ('mu.img', 'esp.img', 'root.ext4.zst'):
+        member = base + '.' + suffix
+        path = folder/(member+'.zip')
+        require(path.is_file() and not path.is_symlink(), '缺少 ' + path.name)
+        with path.open('rb') as stream:
+            result[member] = hashlib.file_digest(stream, 'sha256').hexdigest()
+        print('SHA-256', path.name, result[member], flush=True)
+    return result
+
+
+def unpack(folder, hashes, work):
+    # Bound sparse expansion even for an invalid zstd frame.
+    def limit():
+        resource.setrlimit(resource.RLIMIT_FSIZE, (32*GIB, 32*GIB))
+
+    for name, digest in hashes.items():
+        with (folder/(name+'.zip')).open('rb') as source, zipfile.ZipFile(source) as archive:
+            require(archive.namelist() == [name], 'ZIP 内容与文件名不匹配')
+            info = archive.getinfo(name)
+            with archive.open(info) as stream:
+                if name.endswith('.mu.img'):
+                    require(info.file_size <= 128*1024**2 and stream.read().startswith(b'ANDROID!'), 'Mu 格式异常')
+                elif name.endswith('.esp.img'):
+                    require(info.file_size == 100*1024**2, 'ESP 大小异常')
+                    esp = stream.read()
+                else:
+                    print('正在解压并分析根镜像…', flush=True)
+                    with subprocess.Popen(['zstd','-d','-q','--sparse','-o',work/'root.ext4'],
+                                          stdin=subprocess.PIPE, preexec_fn=limit) as proc:
+                        with proc.stdin:
+                            shutil.copyfileobj(stream, proc.stdin, 1024**2)
+                    require(proc.returncode == 0, '根镜像解压失败')
+            source.seek(0)
+            require(hashlib.file_digest(source, 'sha256').hexdigest() == digest, '检查期间 ZIP 已变化')
+    return esp
+
+
+def image_read(image, name):
+    data = subprocess.check_output(['debugfs','-R','cat /'+name,image], stderr=subprocess.PIPE)
+    require(data, '镜像缺少 ' + name)
+    return data
+
+
+def init_contents(data):
+    # Generated newc archives may differ in inode numbers and build timestamps.
+    raw = subprocess.check_output(['zstd','-dc'], input=data)
+    entries = {}
+    pos = 0
+    while raw[pos:pos+6] == b'070701':
+        fields = [int(raw[i:i+8],16) for i in range(pos+6,pos+110,8)]
+        pos += 110
+        end = pos + fields[11]
+        name = raw[pos:end-1]
+        require(end <= len(raw) and raw[end-1] == 0 and name not in entries, '启动归档异常')
+        pos = (end + 3) & ~3
+        end = pos + fields[6]
+        require(end <= len(raw), '启动归档截断')
+        if name == b'TRAILER!!!':
+            require(not any(raw[end:]), '不支持多段启动归档')
+            return entries
+        content = raw[pos:end]
+        if name == b'usr/lib/os-release':
+            content = re.sub(rb'(?m)^(IMAGE_VERSION|CONFEXT_LEVEL|SYSEXT_LEVEL)="?[0-9]+"?$', rb'\1', content)
+        entries[name] = (fields[1:5], fields[7:11], hashlib.sha256(content).digest())
+        pos = (end + 3) & ~3
+    raise ValueError('无法识别启动归档')
+
+
+def check_boot(root, image, esp):
+    with image.open('rb') as stream:
+        stream.seek(1024 + 104)
+        ident = str(uuid.UUID(bytes=stream.read(16))).encode()
+    require(b'root=UUID='+ident+b' ' in esp and b'UUID='+ident+b' / ext4' in image_read(image,'etc/fstab'),
+            'ESP 与根镜像 UUID 不匹配')
+    for path in BOOT:
+        old, new = (root/path).read_bytes(), image_read(image,path)
+        require(new in esp, 'ESP 与根镜像不配套 ' + path)
+        if old != new:
+            require(path == 'boot/initramfs' and init_contents(old) == init_contents(new),
+                    '启动文件变化，请改用试启动兼容性检查：' + path)
+
+
+def inventory(data):
+    packages, files, protected = {}, {}, set()
+    for record in data.decode().strip().split('\n\n'):
+        lines = record.splitlines()
+        name, = [line[2:] for line in lines if line.startswith('P:')]
+        require(name not in packages, 'APK 记录重复')
+        packages[name] = record
+        for line in lines:
+            value = line[2:]
+            if line.startswith('F:'):
+                directory = value
+            elif line.startswith('R:'):
+                path = directory + '/' + value
+                if name == TOOL:
+                    protected.add(path)
+                    continue
+                require(path not in files, 'APK 文件归属重复 ' + path)
+                files[path] = [name]
+            elif name != TOOL and line.startswith(('a:', 'Z:')):
+                files[path].append(line)
+    require({TOOL,'linux-meizu-meizu20','device-meizu-meizu20-marathon'} <= packages.keys(), '机型包不匹配')
+    return packages, files, protected
+
+
+def toolbox_compatibility(local, packages, announce=True):
+    def fields(record, key):
+        return [v for line in record.splitlines() if line.startswith(key + ':')
+                for v in line[2:].split()]
+
+    available = set(packages)
+    for name, record in packages.items():
+        if name != TOOL:
+            available.update(item.split('=')[0] for item in fields(record, 'p'))
+    missing = set(fields(local,'D')) - available
+    require(not missing, '当前工具箱与目标环境不兼容，请先更新工具箱。缺少：' + ', '.join(sorted(missing)))
+    require(not any(re.match(r'meizu20-tools[=~<>]',dep) for record in packages.values()
+                    for dep in fields(record,'D')), '目标系统限定了工具箱版本，请先检查兼容性')
+    if not announce:
+        return
+    print('本机工具箱', fields(local,'V')[0], '· 镜像自带', fields(packages[TOOL],'V')[0],
+          '· 依赖兼容，保留本机版本', flush=True)
+
+
+def hooks(path):
+    with tarfile.open(path) as archive:
+        return sorted((m.name.rsplit('.X1',1)[0].rsplit('-',1)[0], m.name.split('.')[-1],
+                       hashlib.sha256(archive.extractfile(m).read()).digest())
+                      for m in archive if m.isfile() and not m.name.startswith(TOOL+'-'))
+
+
+def triggers(root, record):
+    key, = [line[2:] for line in record.splitlines() if line.startswith('C:')]
+    return sorted(line.split(' ',1)[1] for line in (root/TRIGGERS).read_text().splitlines()
+                  if not line.startswith(key+' '))
+
+
+def metadata(record):
+    mode = next((x for x in record if x.startswith('a:')), 'a:0:0:644')
+    require(mode in ('a:0:0:644','a:0:0:755','a:0:0:777'), '文件需要特殊权限')
+    checksum, = [x[4:] for x in record if x.startswith('Z:Q1')]
+    return int(mode.split(':')[-1],8), base64.b64decode(checksum, validate=True)
+
+
+def verify_file(path, record):
+    if record is None:
+        require(not os.path.lexists(path), '路径存在本地文件 ' + str(path))
+        return
+    mode, expected = metadata(record)
+    st = path.lstat()
+    require(st.st_uid == st.st_gid == 0 and stat.S_IMODE(st.st_mode) == mode, '文件权限变化 ' + str(path))
+    if path.is_symlink():
+        actual = hashlib.sha1(os.readlink(path).encode()).digest()
+    else:
+        require(path.is_file() and st.st_nlink == 1, '不支持特殊文件 ' + str(path))
+        with path.open('rb') as stream:
+            # APK v3 records mark Q1 file hashes as truncated SHA-256.
+            algo = 'sha256' if 'f:S' in record else 'sha1'
+            actual = hashlib.file_digest(stream, algo).digest()[:20]
+    require(actual == expected, '文件与 APK 记录不符 ' + str(path))
+
+
+def plan(root, folder, work, new, hashes, stage=False):
+    esp = unpack(folder, hashes, work)
+    image = work/'root.ext4'
+    import toolbox
+    if toolbox.offer(root, image, esp, hashes, stage):
+        return None
+    for name in (DB, SCRIPTS, TRIGGERS, RELEASE, EXTENSION, UNITS):
+        path = new/name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(image_read(image, name))
+        path.chmod(0o644)
+    current, target = [version((d/RELEASE).read_text()) for d in (root,new)]
+    require(target > current, f'当前 {current}，目标 {target}，请选择更新的系统')
+    print(f'{current} → {target}，正在核对启动环境和软件包…', flush=True)
+    check_boot(root, image, esp)
+    old, before, keep = inventory((root/DB).read_bytes())
+    packages, after, shipped = inventory((new/DB).read_bytes())
+    toolbox_compatibility(old[TOOL],packages)
+    require(old.keys() <= packages.keys(), '目标缺少已装包，暂不自动移除：' + ', '.join(sorted(old.keys()-packages.keys())[:6]))
+    world = [line for line in (root/'etc/apk/world').read_bytes().splitlines()
+             if not re.fullmatch(rb'meizu20-tools(?:[<>=~].*)?',line)]
+    require(world == image_read(image,'etc/apk/world').splitlines(), '系统安装清单不同，需要迁移')
+    require(hooks(root/SCRIPTS) == hooks(new/SCRIPTS), '维护脚本有变化，需要独立迁移')
+    require(triggers(root,old[TOOL]) == triggers(new,packages[TOOL]), '软件包触发器有变化，需要迁移')
+    changes = {p for p in before.keys() | after.keys() if before.get(p) != after.get(p)}
+    changes -= {RELEASE,EXTENSION}
+    require(not changes.intersection({DB, SCRIPTS, TRIGGERS}), '不支持覆盖包管理器元数据')
+    require(not changes.intersection(keep | shipped), '路径与本机工具箱冲突')
+    commands = []
+    for name in sorted(changes):
+        require(name.startswith('usr/') and not name.startswith(('usr/lib/modules/','usr/lib/firmware/','usr/lib/apk/'))
+                and re.fullmatch('[a-zA-Z0-9._+/@-]+',name) and not {'','.','..'}.intersection(name.split('/')),
+                '需要特殊迁移的文件 ' + name)
+        path = root/name
+        require(path.parent.resolve() == path.parent and path.parent.is_dir(), '系统目录不兼容 ' + name)
+        verify_file(path,before.get(name))
+        if name in before and name in after:
+            require(metadata(before[name])[0] == metadata(after[name])[0], '文件权限迁移未支持 ' + name)
+        if name not in after:
+            continue
+        dest = new/name
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        mode, _ = metadata(after[name])
+        if mode == 0o777:
+            info = subprocess.check_output(['debugfs','-R','stat /'+name,image],stderr=subprocess.PIPE)
+            link, = re.findall(rb'Fast link dest: "([a-zA-Z0-9._+-]+)"',info)
+            dest.symlink_to(link.decode())
+        else:
+            commands.append(f'dump /{name} {name}\n')
+    subprocess.run(['debugfs','-f','-',image], cwd=new, input=''.join(commands), text=True,
+                   stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, check=True)
+    for name in changes:
+        if name in after and not (new/name).is_symlink():
+            (new/name).chmod(metadata(after[name])[0])
+        verify_file(new/name,after.get(name))
+    image.unlink()
+    paths = sorted(changes | {DB,SCRIPTS,TRIGGERS,RELEASE,EXTENSION,UNITS})
+    print(f'{current} → {target} · {len(paths)} 个系统文件，保留本机工具箱和用户数据',flush=True)
+    return dict(source=current,target=target,paths=paths,archives=hashes)

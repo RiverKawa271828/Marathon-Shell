@@ -1,0 +1,385 @@
+"""Local Meizu 20 userspace updates from original image archives."""
+import argparse
+import fcntl
+import hashlib
+import json
+import os
+from pathlib import Path
+import shutil
+import stat
+import subprocess
+import sys
+import tarfile
+import tempfile
+
+import boottrial
+import toolbox
+from planner import unpack as toolbox_unpack, DB, SCRIPTS, TRIGGERS, GIB, archives, plan, require, version
+
+FILES = []
+STATE = Path('/var/lib/meizu20-local-update')
+MARK = Path('/system-update')
+UNIT = Path('/etc/systemd/system/meizu20-local-update.service')
+WANT = UNIT.parent / 'system-update.target.wants' / UNIT.name
+APP = STATE / 'update.pyz'
+SERVICE = f"""[Unit]
+Description=Meizu 20 offline system update
+DefaultDependencies=no
+Requires=sysinit.target
+After=sysinit.target system-update-pre.target
+Before=system-update.target
+ConditionPathIsSymbolicLink=/system-update
+ConditionPathExists={STATE}/transaction/next
+SuccessAction=reboot
+FailureAction=reboot
+
+[Service]
+Type=oneshot
+ExecCondition=/bin/sh -c 'test "$(readlink /system-update)" = "{STATE}"'
+ExecStart=/usr/bin/python3 -IB {APP} offline
+TimeoutStartSec=30min
+"""
+SELF = Path(__file__).resolve().parent
+
+def sha(stream):
+    return hashlib.file_digest(stream, 'sha256').hexdigest()
+
+
+def identity(p):
+    if p.is_symlink():
+        return 'link:' + os.readlink(p)
+    if not p.exists():
+        return None
+    require(p.is_file(), f'路径类型异常 {p}')
+    with p.open('rb') as f:
+        return sha(f)
+
+
+def save(path, data):
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as f:
+        f.write(data)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(f.name, path)
+    fd = os.open(path.parent, os.O_DIRECTORY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def split_db(path):
+    records = path.read_bytes().split(b'\n\n')
+    tool, = [r for r in records if b'\nP:meizu20-tools\n' in r]
+    return tool
+
+
+def preserve_toolbox(root, new):
+    # Keep the running toolbox, including its database record, scripts and triggers.
+    local = split_db(root/DB)
+    shipped = split_db(new/DB)
+    (new/DB).write_bytes((new/DB).read_bytes().replace(shipped, local, 1))
+    with tarfile.open(root/SCRIPTS) as old, tarfile.open(new/SCRIPTS) as target, \
+            tarfile.open(new/'merged.tar.gz', 'w:gz') as merged:
+        for archive in (target, old):
+            for member in archive:
+                if member.name.startswith('meizu20-tools-') == (archive is old):
+                    require(member.isfile() and '/' not in member.name, 'APK 脚本索引异常')
+                    merged.addfile(member, archive.extractfile(member))
+    os.replace(new/'merged.tar.gz', new/SCRIPTS)
+    (new/SCRIPTS).chmod(0o644)
+    def key(record):
+        return next(line[2:]+b' ' for line in record.splitlines() if line.startswith(b'C:'))
+    keep = [line for line in (root/TRIGGERS).read_bytes().splitlines(True) if line.startswith(key(local))]
+    other = [line for line in (new/TRIGGERS).read_bytes().splitlines(True) if not line.startswith(key(shipped))]
+    (new/TRIGGERS).write_bytes(b''.join(other + keep))
+
+
+def clone_file(src, dst):
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    if src.is_symlink():
+        dst.symlink_to(os.readlink(src))
+    else:
+        shutil.copy2(src, dst)
+        st = src.stat()
+        os.chown(dst, st.st_uid, st.st_gid)
+        dst.chmod(stat.S_IMODE(st.st_mode))
+
+
+def inspect_or_prepare(root, folder, stage, expected=None):
+    tx = STATE/'transaction'
+    require(not os.path.lexists(MARK) and not os.path.lexists('/etc/system-update'), '已有离线任务')
+    if tx.exists():
+        require((tx/'state').read_text() in ('installed','restored'), '已有未完成事务，请查询升级状态')
+    require(shutil.disk_usage(root).free >= 6 * GIB, '根分区需要至少 6 GiB 空闲空间')
+    hashes = archives(folder)
+    token = hashlib.sha256(json.dumps(hashes,sort_keys=True).encode()).hexdigest()
+    require(expected is None or token == expected, '预检后升级文件已变化，请重新检查')
+    with tempfile.TemporaryDirectory(dir=STATE if stage else root/'var/lib') as td:
+        work = Path(td)
+        new = work/'new'
+        new.mkdir()
+        initial_db = identity(root/DB)
+        report = plan(root,folder,work,new,hashes,stage)
+        if report is None:
+            return
+        require(initial_db == identity(root/DB), '分析时软件包数据库已变化')
+        if not stage:
+            print('CHECKED=' + token)
+            return
+        FILES[:] = report['paths']
+        preserve_toolbox(root,new)
+        original = {name:identity(root/name) for name in FILES}
+        updated = {name:identity(new/name) for name in FILES}
+        save(work/'plan',json.dumps(report).encode())
+        save(work/'updated',json.dumps(updated).encode())
+        for name, val in original.items():
+            if val is not None:
+                clone_file(root/name, work/'old'/name)
+                require(identity(work/'old'/name) == val, '备份失败 ' + name)
+        verify(root,original)
+        save(work/'original',json.dumps(original).encode())
+        save(work/'state',b'prepared')
+        os.sync()
+        if tx.exists():
+            archive = Path(tempfile.mkdtemp(prefix='history-', dir=STATE))
+            tx.rename(archive/'transaction')
+        work.rename(tx)
+        os.sync()
+
+
+def desired(tx, side):
+    return json.loads((tx/('original' if side == 'old' else 'updated')).read_text())
+
+
+def verify(root, expected):
+    require(expected.keys() == set(FILES), '清单不完整')
+    for name, value in expected.items():
+        p = root/name
+        require(p.parent.resolve() == p.parent and identity(p) == value, '文件校验失败 ' + name)
+
+
+def replace(root, tx, side, name, value):
+    dst = root/name
+    if value is None:
+        dst.unlink(missing_ok=True)
+    else:
+        with tempfile.TemporaryDirectory(dir=dst.parent) as tmp:
+            copy = Path(tmp)/'item'
+            clone_file(tx/side/name, copy)
+            os.replace(copy, dst)
+
+
+def apply(root, tx, side):
+    prior = 'old' if side == 'new' else 'new'
+    src, dst = desired(tx, prior), desired(tx, side)
+    verify(root, src)
+    verify(tx/prior, src)
+    verify(tx/side, dst)
+    # Install new library targets before changing links. Drop obsolete files last.
+    order = sorted(FILES, key=lambda p: (4 if p == DB else 3 if dst[p] is None else
+                                        2 if dst[p].startswith('link:') else 1, p))
+    save(tx/'state', ('applying-' + side).encode())
+    changed = []
+    try:
+        for name in order:
+            if src[name] != dst[name]:
+                changed.append(name)
+                replace(root, tx, side, name, dst[name])
+        verify(root, dst)
+        os.sync()
+    except Exception:
+        for name in reversed(changed):
+            replace(root, tx, prior, name, src[name])
+        verify(root, src)
+        os.sync()
+        save(tx/'state', b'prepared' if prior == 'old' else b'installed')
+        raise
+    save(tx/'state', b'installed' if side == 'new' else b'restored')
+
+
+def ours():
+    return MARK.is_symlink() and MARK.readlink() == STATE
+
+
+def queue(tx, side):
+    require(not os.path.lexists(MARK) and not os.path.lexists('/etc/system-update'), '已有其他离线更新')
+    require(SELF.is_file(), '请用发布的 pyz 工具排队')
+    allowed = ('prepared', 'restored') if side == 'new' else ('installed',)
+    require((tx/'state').read_text() in allowed, '事务状态不匹配')
+    verify(Path('/'), desired(tx, 'old' if side == 'new' else 'new'))
+    for name in ('old','new'):
+        verify(tx/name, desired(tx,name))
+    require(not os.path.lexists(UNIT) or (not UNIT.is_symlink() and UNIT.read_text() == SERVICE),
+            '存在其他版本的更新服务')
+    require(not os.path.lexists(WANT) or (WANT.is_symlink() and WANT.readlink() == UNIT), '服务链接冲突')
+    save(APP, SELF.read_bytes())
+    save(UNIT, SERVICE.encode())
+    UNIT.chmod(0o644)
+    WANT.parent.mkdir(mode=0o755, parents=True, exist_ok=True)
+    if not WANT.parent.stat().st_mode & 0o005:
+        WANT.parent.chmod(0o755)
+    if not WANT.is_symlink():
+        WANT.symlink_to(UNIT)
+    save(tx/'next', side.encode())
+    os.sync()
+    MARK.symlink_to(STATE)
+    os.sync()
+    print('已安排下次启动时' + ('升级' if side == 'new' else '回退') + '。尚未重启，可用 cancel 取消。')
+
+
+def update_toolbox(root, folder, checked):
+    tx = STATE/'transaction'
+    require(not os.path.lexists(MARK) and not os.path.lexists('/etc/system-update'), '已有离线任务')
+    require(not tx.exists() or ((tx/'state').read_text() in ('installed','restored')
+            and not (tx/'next').exists()), '请先完成当前升级事务')
+    require(shutil.disk_usage(root).free >= 6*GIB, '根分区需要至少 6 GiB 空闲空间')
+    hashes = archives(folder)
+    require(checked and checked == toolbox.token(hashes), '三件套已变化，请重新检查')
+    with tempfile.TemporaryDirectory(dir=STATE) as tmp:
+        work = Path(tmp)
+        esp = toolbox_unpack(folder, hashes, work)
+        image = work/'root.ext4'
+        initial = {n:identity(root/n) for n in (DB,SCRIPTS,TRIGGERS)}
+        info = toolbox.candidate(root,image,esp)
+        require(info is not None, '无需更新工具箱，请重新检查')
+        FILES[:] = toolbox.extract(root,image,work,info,preserve_toolbox)
+        image.unlink()
+        shutil.rmtree(work/'source')
+        old, new = {}, {}
+        for name in FILES:
+            if name not in initial:
+                toolbox.verify_file(root/name,info[1].get(name))
+            old[name] = identity(root/name)
+            new[name] = identity(work/'new'/name)
+            if old[name] is not None:
+                clone_file(root/name,work/'old'/name)
+        require(all(old[n] == v for n,v in initial.items()), '软件包数据库已变化')
+        for name, data in [('original',old),('updated',new),('plan',dict(paths=FILES,archives=hashes))]:
+            save(work/name,json.dumps(data).encode())
+        save(work/'state',b'prepared')
+        backup = Path(tempfile.mkdtemp(prefix='toolbox-',dir=STATE))
+        slot = backup/'files'
+        os.replace(work,slot)
+        os.sync()
+        # The system transaction includes APK metadata. Never offer a stale rollback.
+        if tx.exists():
+            os.replace(tx,backup/'previous-system')
+        try:
+            apply(root,slot,'new')
+        except Exception:
+            if (slot/'state').read_text() == 'prepared' and (backup/'previous-system').exists():
+                os.replace(backup/'previous-system',tx)
+            raise
+        if (root/'run/systemd/system').is_dir():
+            for args in (['daemon-reload'],['try-restart','ringlight-sensor.service']):
+                subprocess.run(['/usr/bin/systemctl',*args],check=False,timeout=30)
+        print('工具箱已更新至 ' + info[3] + '，尚未安排系统升级。')
+
+
+def main():
+    parser = argparse.ArgumentParser(description='魅族 20 本地保数据升级',
+        epilog='check 只检查，upgrade 准备并安排下次启动升级，status 查看结果，cancel 取消，rollback 安排回退。')
+    parser.add_argument('action', choices=['toolbox-update','check','upgrade','prepare','install','rollback','cancel','status','offline','restart',*boottrial.ACTIONS])
+    parser.add_argument('--checked')
+    parser.add_argument('--gui', action='store_true')
+    parser.add_argument('folder', type=Path, nargs='?')
+    args = parser.parse_args()
+    os.umask(0o077)
+    os.environ['PATH'] = '/usr/bin:/usr/sbin:/bin:/sbin'
+    root = Path('/')
+    tx = STATE/'transaction'
+    require(os.geteuid() == 0, '需要管理员权限')
+    version((root/'usr/lib/os-release').read_text())
+    if args.action not in (*boottrial.ACTIONS, 'status','restart'):
+        require(not boottrial.SLOT.exists() and not boottrial.running(), '请先查询或撤回试启动')
+    if args.action == 'check':
+        inspect_or_prepare(root,args.folder or Path.cwd(),False,args.checked)
+        return
+    if args.gui and args.action == 'upgrade':
+        require(args.checked, '请先检查三件套')
+    STATE.mkdir(mode=0o700, exist_ok=True)
+    require(STATE.resolve() == STATE and STATE.stat().st_uid == 0 and not STATE.stat().st_mode & 0o077,
+            '状态目录权限异常')
+    with (STATE/'lock').open('a') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        if args.action=='toolbox-update':
+            with (root/DB).with_name('lock').open('a') as db_lock:
+                fcntl.flock(db_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                update_toolbox(root,args.folder or Path.cwd(),args.checked)
+            return
+        if args.action=='restart':
+            if boottrial.SLOT.exists():
+                require(boottrial.status()[0] in ('trial-enabled','trial-return','trial-confirmed'), '当前不应重启')
+            else:
+                require(ours() and (tx/'next').is_file(),'没有等待重启的升级任务')
+            subprocess.run(['/usr/bin/systemctl','reboot'],check=True)
+            return
+        if args.action in boottrial.ACTIONS:
+            require(not os.path.lexists(MARK) and not os.path.lexists('/etc/system-update'), '已有离线任务')
+            require(not tx.exists() or (tx/'state').read_text() in ('installed','restored'), '请先处理常规升级事务')
+            boottrial.manage(args.action,args.folder,args.checked,preserve_toolbox)
+            if args.action=='trial-check':
+                return
+            if boottrial.SLOT.exists():
+                state,detail = boottrial.status()
+            else:
+                state,detail = 'idle','试启动材料已清理'
+            print(json.dumps(dict(state=state,error=detail)))
+            return
+        if args.action=='status' and boottrial.SLOT.exists():
+            state,detail = boottrial.status()
+            print(json.dumps(dict(state=state,error=detail)) if args.gui else detail)
+            return
+        if tx.exists() and args.action not in ('prepare','upgrade'):
+            FILES[:] = json.loads((tx/'plan').read_text())['paths']
+        if args.action == 'status':
+            if args.gui:
+                print(json.dumps(dict(state=(tx/'state').read_text() if tx.exists() else 'idle',
+                                      pending=(tx/'next').read_text() if ours() else '',
+                                      error=(STATE/'error').read_text() if (STATE/'error').exists() else '')))
+                return
+            print((tx/'state').read_text() if tx.exists() else '尚未准备')
+            if ours():
+                print('等待重启', (tx/'next').read_text())
+            if (STATE/'error').exists():
+                print((STATE/'error').read_text())
+        elif args.action in ('prepare','upgrade'):
+            inspect_or_prepare(root,args.folder or Path.cwd(),True,args.checked)
+            if args.action == 'upgrade':
+                queue(tx, 'new')
+            else:
+                print('准备完成。执行 install 安排升级。')
+        elif args.action in ('install','rollback'):
+            queue(tx, 'new' if args.action == 'install' else 'old')
+        elif args.action == 'cancel':
+            require(ours(), '没有本工具安排的更新')
+            MARK.unlink()
+            (tx/'next').unlink(missing_ok=True)
+            os.sync()
+            print('已取消下次启动任务，保留暂存及备份')
+        elif args.action == 'offline':
+            if not ours():
+                return
+            require(os.getppid() == 1 and os.environ.get('INVOCATION_ID') and SELF == APP,
+                    '只能由离线更新服务执行')
+            MARK.unlink()
+            os.sync()
+            try:
+                side = (tx/'next').read_text()
+                (tx/'next').unlink()
+                require(side in ('old','new'), '非法方向')
+                allowed = ('prepared','restored') if side == 'new' else ('installed',)
+                require((tx/'state').read_text() in allowed, '事务已变化')
+                apply(root, tx, side)
+                (STATE/'error').unlink(missing_ok=True)
+            except Exception as exc:
+                save(STATE/'error', str(exc).encode())
+                raise
+
+
+if __name__ == '__main__':
+    try:
+        main()
+    except Exception as exc:
+        sys.exit('升级工具：' + str(exc))
