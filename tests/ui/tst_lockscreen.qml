@@ -237,7 +237,7 @@ TestCase {
         compare(ring.x + ring.width / 2, 540);
         compare(ring.y + ring.height / 2, 1796);
         compare(ring.radius, 95);
-        compare(ring.border.width, 7);
+        compare(ring.border.width, 10);
         verify(Qt.colorEqual(ring.color, "transparent"));
         Security.fingerprintBlocked = "restart";
         verify(!ring.visible);
