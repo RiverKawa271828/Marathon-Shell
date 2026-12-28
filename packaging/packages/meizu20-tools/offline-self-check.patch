@@ -43,10 +43,10 @@ index 0000000..cbab217
 +}
 diff --git a/gui/SelfCheckView.qml b/gui/SelfCheckView.qml
 new file mode 100644
-index 0000000..4d56935
+index 0000000..2c9f6b9
 --- /dev/null
 +++ b/gui/SelfCheckView.qml
-@@ -0,0 +1,164 @@
+@@ -0,0 +1,207 @@
 +// SPDX-License-Identifier: GPL-3.0-or-later
 +pragma ComponentBehavior: Bound
 +import QtQuick
@@ -59,7 +59,7 @@ index 0000000..4d56935
 +    property bool zh: Qt.locale().name.startsWith("zh")
 +    property bool copied: false
 +    readonly property string pageTitle: tr2("整机自检", "Device self-check")
-+    readonly property bool ready: selfCheck && typeof selfCheck.needsAuth === "boolean"
++    readonly property bool ready: selfCheck && typeof selfCheck.iioReport !== "undefined"
 +    readonly property bool busy: ready && selfCheck.busy
 +    readonly property var result: ready ? selfCheck.report : ({})
 +    readonly property var rows: result.rows || []
@@ -113,6 +113,40 @@ index 0000000..4d56935
 +            color: page.ink
 +        }
 +    }
++    Dialog {
++        id: auth
++        property bool iioOnly: false
++        function request(single) {
++            iioOnly = single
++            open()
++        }
++        parent: Overlay.overlay
++        modal: true
++        width: Math.min(360, parent.width - 32)
++        x: (parent.width - width) / 2
++        y: Math.max(12, (parent.height - height) / 4)
++        title: iioOnly ? page.tr2("核对 IIO 进程文件", "Check IIO executable") : page.pageTitle
++        standardButtons: Dialog.Ok | Dialog.Cancel
++        contentItem: TextField {
++            id: password
++            placeholderText: page.tr2("系统用户密码", "System user password")
++            echoMode: TextInput.Password
++            inputMethodHints: Qt.ImhHiddenText | Qt.ImhSensitiveData | Qt.ImhNoPredictiveText
++            onAccepted: if (text.length) auth.accept()
++            onTextChanged: if (auth.opened) auth.standardButton(Dialog.Ok).enabled = text.length > 0
++        }
++        onOpened: {
++            standardButton(Dialog.Ok).enabled = false
++            password.forceActiveFocus()
++            Qt.inputMethod.show()
++        }
++        onAccepted: {
++            page.copied = false
++            selfCheck.start(iioOnly, password.text)
++            password.clear()
++        }
++        onClosed: password.clear()
++    }
 +    ColumnLayout {
 +        id: column
 +        x: 16
@@ -131,20 +165,29 @@ index 0000000..4d56935
 +        Line {
 +            color: page.faint
 +            text: !page.ready ? page.tr2("请重新打开工具箱以加载新版。", "Reopen the toolbox to load the update.")
-+                : selfCheck.needsAuth ? page.tr2("开始时授权一次，检查系统兼容性、服务和硬件。不会修改设置。", "Authorize once to check system compatibility, services and hardware. Settings stay unchanged.")
-+                : page.tr2("检查系统兼容性、服务和硬件，权限不足的项目单独标明。", "Check compatibility, services and hardware. Restricted checks are marked separately.")
++                : page.tr2("每次检查需输入系统用户密码，仅执行只读检查。", "Enter your user password for each read-only check.")
 +        }
 +        ActionButton {
 +            enabled: page.ready && !page.busy
 +            highlighted: true
-+            text: page.busy ? (selfCheck.authorizing ? page.tr2("等待授权…", "Waiting for authorization…")
-+                : page.tr2("检查中 · ", "Checking · ") + page.rows.length)
++            text: page.busy ? page.tr2("检查中…", "Checking…")
 +                : page.rows.length ? page.tr2("重新检查", "Run again") : page.tr2("开始自检", "Start check")
-+            onClicked: { page.copied = false; selfCheck.start() }
++            onClicked: auth.request(false)
++        }
++        ActionButton {
++            enabled: page.ready && !page.busy
++            text: page.tr2("单独核对 IIO 进程文件", "Check IIO executable only")
++            onClicked: auth.request(true)
 +        }
 +        Line {
-+            visible: page.ready && selfCheck.authorizationFailed && !page.busy
-+            text: page.tr2("自检未完成。授权已取消或检查失败，请重试。", "Check incomplete. Authorization was cancelled or the check failed. Try again.")
++            visible: page.ready && !page.busy && selfCheck.authorizationFailed
++            text: page.tr2("授权或检查失败，请重试。原有结果未更新。", "Authorization or check failed. Previous results are unchanged.")
++        }
++        Line {
++            readonly property var check: page.ready ? selfCheck.iioReport : ({})
++            visible: !!check.state && !page.busy
++            text: visible ? "IIO · " + check.date + " · " + page.labels[check.state]
++                            + " · " + page.word(check.rows[0].actual) : ""
 +        }
 +        Line {
 +            visible: !page.busy && (page.rows.length > 0 || page.result.state === "error")
@@ -212,7 +255,7 @@ index 0000000..4d56935
 +    }
 +}
 diff --git a/gui/main.cpp b/gui/main.cpp
-index bfd63c4..e679ed2 100644
+index bfd63c4..739b35e 100644
 --- a/gui/main.cpp
 +++ b/gui/main.cpp
 @@ -61,6 +61,8 @@ extern "C" {
@@ -404,7 +447,7 @@ index bfd63c4..e679ed2 100644
  };
  
  #include "morse.h"
-@@ -1218,23 +1271,156 @@ private:
+@@ -1218,23 +1271,134 @@ private:
  	bool m_failed = false;
  };
  
@@ -419,8 +462,7 @@ index bfd63c4..e679ed2 100644
 +	Q_OBJECT
 +	Q_PROPERTY(bool busy READ busy NOTIFY changed)
 +	Q_PROPERTY(QVariantMap report READ report NOTIFY changed)
-+	Q_PROPERTY(bool needsAuth READ needsAuth CONSTANT)
-+	Q_PROPERTY(bool authorizing MEMBER verifying NOTIFY changed)
++	Q_PROPERTY(QVariantMap iioReport READ iioReport NOTIFY changed)
 +	Q_PROPERTY(bool authorizationFailed MEMBER authFailed NOTIFY changed)
 +public:
 +	~SelfCheck() override { stopChildOnExit(process, this); }
@@ -428,17 +470,9 @@ index bfd63c4..e679ed2 100644
 +		m_report = readReport();
 +		if (m_report.value("state") == "running")
 +			m_report.clear();
-+		connect(&poll, &QTimer::timeout, this, [this] {
-+			const auto current = readReport();
-+			if (current.value("run").toString() != previous && current.value("state") == "running") {
-+				m_report = current;
-+				emit changed();
-+			}
-+		});
 +		connect(&process, &QProcess::finished, this, [this](int code, QProcess::ExitStatus status) {
-+			// CLI exit 1/2 mean a valid failed/incomplete report.
-+			finish(status == QProcess::NormalExit &&
-+			       (code == 0 || (needsAuth() && (code == 1 || code == 2))));
++			// Exit 1/2 also describe valid failed/incomplete reports.
++			finish(status == QProcess::NormalExit && code >= 0 && code <= 2);
 +		});
 +		connect(&process, &QProcess::errorOccurred, this, [this](QProcess::ProcessError error) {
 +			if (error == QProcess::FailedToStart)
@@ -449,31 +483,27 @@ index bfd63c4..e679ed2 100644
 +	}
 +	bool busy() const { return running; }
 +	QVariantMap report() const { return m_report; }
-+	bool needsAuth() const {
-+#ifdef MARATHON_TOOLBOX
-+		return false;
-+#else
-+		return true;
-+#endif
-+	}
-+	Q_INVOKABLE void start() {
-+		if (running) return;
-+		authFailed = false;
-+		previous = readReport().value("run").toString();
-+		m_report.clear();
-+		running = true;
-+		if (needsAuth()) {
-+			verifying = true;
-+			QFile::remove(reportPath());
-+			emit changed();
-+			deadline.start(120000);
-+			process.start("/usr/bin/pkexec", {"/usr/libexec/meizu20-run-check"});
++	QVariantMap iioReport() const { return m_iio; }
++	Q_INVOKABLE void start(bool iioOnly, const QString &password) {
++		if (running || password.isEmpty() || password.contains('\n') || password.contains('\r'))
 +			return;
-+		}
++		single = iioOnly;
++		authFailed = false;
++		running = true;
 +		emit changed();
-+		poll.start(300);
++		// No desktop polkit agent on Marathon. Ignore cached credentials and
++		// pass the password only over the child's private stdin pipe.
++		QStringList args{"-k", "-S", "-p", "", "--", "/usr/bin/python3", "-I",
++		                 "/usr/bin/meizu20-self-check"};
++		if (single) args << "--iio";
++		process.setWorkingDirectory("/");
 +		deadline.start(40000);
-+		process.start("systemctl", {"--user", "start", "meizu20-self-check.service"});
++		process.start("/usr/sbin/sudo", args);
++		QByteArray input = password.toUtf8();
++		input.append('\n');
++		process.write(input);
++		process.closeWriteChannel();
++		input.fill(0);
 +	}
 +	Q_INVOKABLE void copySummary(const QString &summary) {
 +		if (!running && !m_report.value("rows").toList().isEmpty())
@@ -511,36 +541,27 @@ index bfd63c4..e679ed2 100644
 +		emit changed();
 +	}
 +	void finish(bool ok) {
-+		if (needsAuth()) {
-+			deadline.stop();
-+			running = verifying = false;
-+			const auto result = parseReport(process.readAllStandardOutput());
-+			if (ok && result.value("run").toString() != previous
-+			    && !result.value("rows").toList().isEmpty()
-+			    && QStringList{"pass", "unknown", "fail"}.contains(result.value("state").toString())) {
-+				storeReport(result);
-+			} else {
-+				authFailed = true;
-+				emit changed();
-+			}
-+			return;
-+		}
-+		poll.stop();
 +		deadline.stop();
 +		running = false;
-+		m_report = readReport();
-+		if (!ok || m_report.value("run").toString() == previous
-+		    || m_report.value("rows").toList().isEmpty()
-+		    || !QStringList{"pass", "unknown", "fail"}.contains(m_report.value("state").toString()))
-+			m_report = {{"state", "error"}};
++		const auto result = parseReport(process.readAllStandardOutput());
++		const auto rows = result.value("rows").toList();
++		const bool onlyExe = rows.size() == 1 && rows.first().toMap().value("id") == "exe";
++		if (!ok || rows.isEmpty() || onlyExe != single ||
++		    !QStringList{"pass", "unknown", "fail"}.contains(result.value("state").toString())) {
++			authFailed = true;
++		} else if (single) {
++			m_iio = result;
++		} else {
++			m_iio.clear();
++			storeReport(result);
++			return;
++		}
 +		emit changed();
 +	}
-+	QTimer poll, deadline;
++	QTimer deadline;
 +	QProcess process;
-+	QString previous;
-+	QVariantMap m_report;
-+	bool running = false;
-+	bool verifying = false, authFailed = false;
++	QVariantMap m_report, m_iio;
++	bool running = false, single = false, authFailed = false;
 +};
 +
  int main(int argc, char **argv) {
@@ -573,7 +594,7 @@ index bfd63c4..e679ed2 100644
  		const QVariantList l = n.property("interfaces").toList();
  		fprintf(stderr, "NetCtl dump: %d interfaces\n", (int)l.size());
  		for (const QVariant &v : l) {
-@@ -1294,10 +1480,12 @@ int main(int argc, char **argv) {
+@@ -1294,10 +1458,12 @@ int main(int argc, char **argv) {
  
  	NfcCtl nfc;
  	InfraredCtl infrared;
@@ -587,7 +608,7 @@ index bfd63c4..e679ed2 100644
  	ctl.refresh();
  	gnss.load_pref();
  	engine.rootContext()->setContextProperty(QStringLiteral("ringctl"), &ctl);
-@@ -1305,6 +1493,7 @@ int main(int argc, char **argv) {
+@@ -1305,6 +1471,7 @@ int main(int argc, char **argv) {
  	engine.rootContext()->setContextProperty(QStringLiteral("netctl"), &net);
  	engine.rootContext()->setContextProperty(QStringLiteral("nfcctl"), &nfc);
  	engine.rootContext()->setContextProperty(QStringLiteral("infrared"), &infrared);
@@ -633,10 +654,10 @@ index 0e91e69..7a4bd5c 100644
  	contentWidth: width
 diff --git a/meizu20-self-check b/meizu20-self-check
 new file mode 100755
-index 0000000..a48aa88
+index 0000000..6c085d8
 --- /dev/null
 +++ b/meizu20-self-check
-@@ -0,0 +1,264 @@
+@@ -0,0 +1,275 @@
 +#!/usr/bin/python3
 +# SPDX-License-Identifier: GPL-3.0-or-later
 +"""Offline, unprivileged Plasma acceptance checks. No raw command output in reports."""
@@ -761,7 +782,19 @@ index 0000000..a48aa88
 +        return None
 +
 +
-+def check(root=Path("/"), run=command, progress=lambda _: None):
++def check_iio(path, run, add):
++    pid = run("systemctl", "show", "iio-sensor-proxy.service", "-p", "MainPID", "--value")
++    same = None
++    if re.fullmatch("[1-9][0-9]*", pid or ""):
++        try:
++            same = path("/proc/" + pid + "/exe").samefile(path("/usr/libexec/iio-sensor-proxy"))
++        except OSError:
++            pass
++    add("exe", "传感器进程与磁盘文件", "同一文件", None if same is None else
++        "同一文件" if same else "不同文件", "当前用户无法核实进程文件" if same is None else "检查升级后进程")
++
++
++def check(root=Path("/"), run=command, progress=lambda _: None, iio_only=False):
 +    def path(name):
 +        return root / name.lstrip("/")
 +
@@ -778,6 +811,11 @@ index 0000000..a48aa88
 +            status = "unknown" if None in (want, got) else "pass" if want == got else "fail"
 +        rows.append(dict(id=key, group=group, name=name, expected=want or "—", actual=got or "—",
 +                         status=status, reason=reason if status in ("fail", "unknown") else ""))
++    if iio_only:
++        group = 2
++        check_iio(path, run, add)
++        report["state"] = rows[0]["status"]
++        return report
 +    progress(report)
 +    cmd = read(path("/proc/cmdline"))
 +    flag = "marathon.boot=1" if marathon else "nura.boot=1"
@@ -845,15 +883,7 @@ index 0000000..a48aa88
 +               "/net/hadess/SensorProxy", "net.hadess.SensorProxy", "HasProximity")
 +    add("prox", "距离传感器", "可用", {"b true": "可用", "b false": "不可用"}.get(prox),
 +        "检查传感器服务")
-+    pid = run("systemctl", "show", "iio-sensor-proxy.service", "-p", "MainPID", "--value")
-+    same = None
-+    if re.fullmatch("[1-9][0-9]*", pid or ""):
-+        try:
-+            same = path("/proc/" + pid + "/exe").samefile(path("/usr/libexec/iio-sensor-proxy"))
-+        except OSError:
-+            pass
-+    add("exe", "传感器进程与磁盘文件", "同一文件", None if same is None else
-+        "同一文件" if same else "不同文件", "当前用户无法核实进程文件" if same is None else "检查升级后进程")
++    check_iio(path, run, add)
 +    progress(report)
 +    fw = path("/lib/firmware")
 +    try:
@@ -889,7 +919,9 @@ index 0000000..a48aa88
 +
 +if __name__ == "__main__":
 +    parser = argparse.ArgumentParser()
-+    parser.add_argument("--service", action="store_true")
++    modes = parser.add_mutually_exclusive_group()
++    modes.add_argument("--service", action="store_true")
++    modes.add_argument("--iio", action="store_true")
 +    args = parser.parse_args()
 +    if args.service:
 +        directory = Path(os.environ["XDG_RUNTIME_DIR"])
@@ -898,7 +930,7 @@ index 0000000..a48aa88
 +            file = directory / "meizu20-self-check.json"
 +            save(file, check(progress=lambda obj: save(file, obj)))
 +    else:
-+        result = check()
++        result = check(iio_only=args.iio)
 +        print(json.dumps(result, ensure_ascii=False, indent=2))
 +        raise SystemExit({"pass": 0, "fail": 1, "unknown": 2}[result["state"]])
 diff --git a/meizu20-self-check.service b/meizu20-self-check.service

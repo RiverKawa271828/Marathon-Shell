@@ -24,14 +24,14 @@
 #
 pkgname=meizu20-tools
 pkgver=0.2.0
-pkgrel=60
+pkgrel=61
 _commit=9cc900800c04e0233f08075b0c1b0251897a09dc
 pkgdesc="Meizu 20 toolbox for Marathon: LED ring effects + shake trigger + boot animation + GNSS/compass GUI"
 url="https://github.com/RiverKawa271828/meizu20-tools"
 license="GPL-3.0-or-later"
 arch="aarch64"
 triggers="meizu20-tools.trigger=/usr/bin"
-depends="libssc iproute2 python3"
+depends="libssc iproute2 python3 cmd:sudo"
 options="!check"
 makedepends="qt6-qtbase-dev qt6-qtdeclarative-dev glib-dev libssc-dev linux-headers"
 source="$pkgname-$_commit.tar.gz::https://github.com/RiverKawa271828/meizu20-tools/archive/$_commit.tar.gz
@@ -137,5 +137,5 @@ fcdf809ac75ca32b77030b88f08f963ec832ddd8199766ea5a7665b0b36d71a474115bbf1dcbd1fd
 1a428ee070d1db6d7b413317a8115e1a0563081bd956f4d76fc7c0650508995702e60c903b1b7c2d24c0065ce6ae1e83f5be13107f165c26ab58d88b1dd88944  NfcPage.qml
 a49fc8006ae56d0634ac1175e0b8df5325555c3611942ce4150e4104d995dad3ce9bd924e6dfeec20f7c4c2a1aec2481f91d993656ae9238d70f6ab91b776238  marathon-launcher-size.patch
 9eb6b8e6ad9f2697a5996248d446861f9d574e56c755c1f0523d29416a425293696d03dcb6ad76e6a7e59c9961acc779339e71313c625018ed093f8834cd4e66  meizu20-tools.trigger
-c7beea47fad2570a7ea7a3ff48e23d2d052b091e8b619e11dc676b722d0c11757dda26abe3bff2272f24a4e87268ec3de9c067d1315cb57f53cb11a50d545a8b  offline-self-check.patch
+6a026934390b0b7ec588e685af32bfe59fdb527afc018cd59e54379e27c4991738c8baa7ab31a5aee135714c6434a63eb875ebe08267e3c1d228ed0ff2e043f6  offline-self-check.patch
 "
