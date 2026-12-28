@@ -9,7 +9,7 @@
 maintainer="Bart Ribbers <bribbers@disroot.org>"
 pkgname=qt6-qtdeclarative
 pkgver=6.12.1
-pkgrel=100
+pkgrel=101
 pkgdesc="Classes for QML and JavaScript languages"
 url="https://qt.io/"
 # armhf is utterly broken, https://bugreports.qt.io/browse/QTBUG-65246
@@ -28,7 +28,6 @@ makedepends="
 	perl
 	qt6-qtbase-dev
 	qt6-qtbase-private-dev
-	qt6-qtlanguageserver-dev
 	samurai
 	"
 subpackages="
@@ -45,6 +44,7 @@ case $pkgver in
 esac
 
 source="https://download.qt.io/$_rel/qt/${pkgver%.*}/${pkgver/_/-}/submodules/qtdeclarative-everywhere-src-${pkgver/_/-}.tar.xz
+	https://download.qt.io/$_rel/qt/${pkgver%.*}/${pkgver/_/-}/submodules/qtlanguageserver-everywhere-src-${pkgver/_/-}.tar.xz
 	0100-QtQml-Pacify-coverity-and-optimize-convertAndCall.patch
 	0101-QtQml-Default-construct-missing-arguments-in-convertAndCall.patch
 	"
@@ -56,10 +56,25 @@ build() {
 	export PATH="$PATH:/usr/lib/qt6/bin"
 	export CFLAGS="$CFLAGS -flto=auto"
 	export CXXFLAGS="$CXXFLAGS -flto=auto"
+	# Edge's static LanguageServer and JsonRpc archives can still carry
+	# GCC 15 LTO bytecode after the builder moves to GCC 16. Build both
+	# with this toolchain and keep them out of the runtime package.
+	local lsp="$srcdir/lsp-stage"
+	cmake -S "$srcdir/qtlanguageserver-everywhere-src-${pkgver/_/-}" \
+		-B "$srcdir/lsp-build" -G Ninja \
+		-DCMAKE_BUILD_TYPE=RelWithDebInfo \
+		-DCMAKE_INSTALL_PREFIX=/usr
+	cmake --build "$srcdir/lsp-build"
+	DESTDIR="$lsp" cmake --install "$srcdir/lsp-build"
 	cmake -B build -G Ninja \
+		-DQt6LanguageServerPrivate_DIR="$lsp/usr/lib/cmake/Qt6LanguageServerPrivate" \
+		-DQt6JsonRpcPrivate_DIR="$lsp/usr/lib/cmake/Qt6JsonRpcPrivate" \
 		-DCMAKE_BUILD_TYPE=RelWithDebInfo \
 		-DINSTALL_PUBLICBINDIR=usr/bin \
 		-DCMAKE_INSTALL_PREFIX=/usr
+	# LanguageServerPrivate is optional in Qt. Don't silently lose qmlls.
+	grep -Fq "$lsp/usr/lib/libQt6LanguageServer.a" build/build.ninja
+	grep -Fq "$lsp/usr/lib/libQt6JsonRpc.a" build/build.ninja
 	cmake --build build
 }
 
@@ -100,6 +115,7 @@ private_dev() {
 }
 
 sha512sums="
+aa5dabb43f88bd41053067fa084b87410819487c06f359dafb41adcb3d8a2a2fa65ce51933367a536c3caf3650745e066e3a92bd88f525c767e536f78c5a38a3  qtlanguageserver-everywhere-src-6.12.1.tar.xz
 6b821b935ff58d132f6a3a9fed6dfe0c6035b326c18bdf009e66806fad9cc7a522b51f0c4bcaeb2cfd7383d52669edc0ebbe7ec3f2f918ac16400a9fa1c17d2f  qtdeclarative-everywhere-src-6.12.1.tar.xz
 ba395ccfdf5afe0d84d205515d57b564e6f6eeffe60dec6dbb907d6f73030827402598edafed7d05305e1075ca5d17a6133f1ef5c0c9b3ec35cf0f8245d62952  0100-QtQml-Pacify-coverity-and-optimize-convertAndCall.patch
 77cc291e53c6eece297378cd0373c4d4c57a980d1999ecf4541266868e6767cbfb3994d06851b4767f6364adc9a5007f97d403da6d81f2655b1aa1c398a0a9d0  0101-QtQml-Default-construct-missing-arguments-in-convertAndCall.patch
