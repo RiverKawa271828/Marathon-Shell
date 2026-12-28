@@ -2,7 +2,7 @@
 #
 # Source is the Meizu 20 kernel fork rebased onto Linux v7.4.
 # The release archive pins 5d8c9f2b9a2f0097580f6e97e8babde2828e1496.
-# Apply the two fork updates through 515d2a7d9feb before the board patches.
+# Apply the fork updates through 30810e1efcec before the board patches.
 # Use a release asset because GitHub's generated archives can fail in CI.
 # The main entry uses the packaged DTB, including the GN5 actuator.
 #
@@ -27,7 +27,7 @@
 # dropped (-74.3 mW idle), and build/package narrowed to single DTB + Image.
 pkgname=linux-meizu-meizu20
 pkgver=7.4
-pkgrel=203
+pkgrel=206
 _source_tag=v7.4-r193
 _flavor="meizu-meizu20"
 pkgdesc="Mainline kernel for Meizu 20 (SM8550)"
@@ -59,6 +59,8 @@ makedepends="
 source="linux-meizu-meizu20-fork-$_source_tag.tar.gz::https://github.com/RiverKawa271828/linux-mobile-ports/releases/download/$_source_tag/linux-meizu-meizu20-fork-v$pkgver.tar.gz
 	0000a-meizu20-panel-recovery.patch
 	0000b-meizu20-apm-retry.patch
+	0000c-meizu20-ramoops-touch-avdd.patch
+	0000d-ath12k-meizu20-wow-resume.patch
 	0001-dt-bindings-media-add-giantec-gt9764.patch
 	0002-meizu20-connect-gn5-focus-lens.patch
 	0003-meizu20-audioreach-voice.patch
@@ -137,6 +139,8 @@ sha512sums="
 0dd51d2d61baf66158394e23eefb0aea4fbf2783279f638a72ebd23be571514feb6ce19dc9f0c5ffadcd27fc7f5abb76d9697623addf79815b4c980302f7f306  0000a-meizu20-panel-recovery.patch
 17d545de433cd3599fa5751751c9c3b122d465468d6ed81473ce482ddc53a6d40ac7ec1f222f137b0590cba9a0e13e3efff75d806ec12e12bb6e68f2b59d9120  0014-nxp-nci-mifare-and-remove.patch
 077c8b09e27f94ce92d42badc504222a3f8bdd9fae5f987f20b2ac1bdec779050b6c12bbca0f465e5a70839ee8daa198faf4fa73d64b123e72128f73e95df656  0015-meizu20-voice-calibration-and-clock.patch
+b82c187ea755d73241c980da2d3b0f96982b20787ecb228bfeb5cd20c1a0b8792d852ed7d7a7e27db17772db8e6ae6c9e71a5afbf3505c0bad89efc3918c59ab  0000c-meizu20-ramoops-touch-avdd.patch
+3a2651b3c74a3e99b98eea852640fefa901cf29f2e752e2d1c4d6408b3ecdd1b723cc121ffd6c016f397b6dba25cc5834100b0643d4408580310e978d9da1dca  0000d-ath12k-meizu20-wow-resume.patch
 1a54c2fdaead9ec26bfa078e600f65a049adeb2e820b6daa3d41859ba2eb758442210260c2ecad1281224d806255934ae811bb8265e46101e70d228588b7a74c  0001-dt-bindings-media-add-giantec-gt9764.patch
 dce5479e63a7542427b4943234e68bff5e029dfeb797cba5b55ab5ee390d5ee99c8ae84db968eaf3b4166f03f6125d2d1f02379c11d444ba5cffb1f2c71a6eb0  0002-meizu20-connect-gn5-focus-lens.patch
 29af26d68221b65ccb3f990201920b037c414dddf133577e6204c9ff80d9559ee5fb4b1904dde4e645ee2b4d5c7abdc42bab4b88c59b722ad07d794170fd3f4e  0003-meizu20-audioreach-voice.patch

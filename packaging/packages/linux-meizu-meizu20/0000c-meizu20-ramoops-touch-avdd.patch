@@ -1,0 +1,55 @@
+Subject: arm64: dts: qcom: meizu-20: restore factory ramoops layout and use L9B for GT9916
+Upstream-commit: e0117582f421387336bd9ca257d4357c58c731d6
+Upstream-commit: 616801183148bd7b7fb47812d186adda1b39f602
+Upstream-commit: 30810e1efcec25f80f8ca4b734e1d24c53c22be8
+
+diff --git a/arch/arm64/boot/dts/qcom/sm8550-meizu-20.dts b/arch/arm64/boot/dts/qcom/sm8550-meizu-20.dts
+index 2f8b478a4f42..5505111f9ba6 100644
+--- a/arch/arm64/boot/dts/qcom/sm8550-meizu-20.dts
++++ b/arch/arm64/boot/dts/qcom/sm8550-meizu-20.dts
+@@ -318,14 +318,17 @@ ipa_imem: ipa-imem@146a8000 {
+ 		 * （0x6080000 上机实证致死，见下方节点注）；rmtfs/splash/ramoops =
+ 		 * 我方实跑锚/战役产物；adsp_rpc_remote_heap = base 同尺寸 12MB。
+ 		 */
+-		/* 【D：pstore 取证通道（base 无）。原址 0xa5100000 落在启动链 Display
+-		 * Demura 区（Mu 内存图 0xA2A80000+0x2B00000，ABL splash/demura 每 boot
+-		 * 覆写）⇒ 六死零现场；搬 0xA8000000 = Mu「Kernel」Reserv 洞（我方链无
+-		 * 人写，PIL 同款「DT 节点 ⊂ Mu Reserv」先例），2026-10-08 pm_test 轮。】 */
+-		ramoops@a8000000 {
++		/*
++		 * Match the factory DTBO and runtime FDT reservation. The
++		 * previous window at 0xa8000000 overlaps the decompressed
++		 * boot payload, including the ramoops console header.
++		 */
++		ramoops@a5100000 {
+ 			compatible = "ramoops";
+-			reg = <0 0xa8000000 0 0x200000>;
+-			console-size = <0x7d800>;
++			reg = <0 0xa5100000 0 0x200000>;
++			no-map;
++			record-size = <0x40000>;
++			console-size = <0x40000>;
+ 		};
+ 
+ 		/* 【A：base chipinfo_region@81cf4000 0x1000 no-map；主线缺此项】 */
+@@ -1307,10 +1310,7 @@ haptics@5a {
+ 	};
+ };
+ 
+-/* 【A：entry9 qcom,i2c-touch-active="goodix,gt9916" + goodix-berlin@5d：
+- * reset 0x18=24 / irq 0x19=25 EDGE falling、1080x2400 全同。
+- * avdd：stock = humu L9B ~2.96V vs 我方 l14b 3.2V（触控在用，低先验对账项
+- * 台账在案）；vddio = l12b（RT L12B 1800 自洽）】 */
++/* M2381 MP uses L9B for the GT9916 analog supply. */
+ &i2c4 {
+ 	clock-frequency = <400000>;
+ 	status = "okay";
+@@ -1326,7 +1326,7 @@ touchscreen@5d {
+ 		interrupts = <25 IRQ_TYPE_EDGE_FALLING>;
+ 		reset-gpios = <&tlmm 24 GPIO_ACTIVE_LOW>;
+ 
+-		avdd-supply = <&vreg_l14b_3p2>;
++		avdd-supply = <&vreg_l9b_2p9>;
+ 		vddio-supply = <&vreg_l12b_1p8>;
+ 
+ 		touchscreen-size-x = <1080>;
