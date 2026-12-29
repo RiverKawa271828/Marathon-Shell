@@ -18,7 +18,7 @@ Page {
     property int stages: Security.fingerprintStages
     property string failure: ""
     property bool started: false
-    readonly property var guidance: Logic.enrollGuidance(result, passed, stages, Security.fingerprintScanType)
+    readonly property var guidance: Logic.enrollGuidance(result, passed, stages, Security.fingerprintScanType, Security.fingerprintSensorSize() > 0)
 
     // A touch the sensor couldn't use: a double buzz and a red flash.
     function reject() {
@@ -162,7 +162,15 @@ Page {
                         horizontalAlignment: Text.AlignHCenter
                         wrapMode: Text.Wrap
                         color: Theme.secondaryColor
-                        text: page.phase === "done" ? qsTr("Touch the sensor to unlock your phone. Your PIN is still asked for after a restart.") : page.phase === "failed" ? page.failure : sensorTarget.visible && (page.result === "" || page.result === "enroll-stage-passed") ? qsTr("Hold your finger on the ring for 2–3 seconds. Lift after each step, then press again.") : page.guidance.detail
+                        text: {
+                            if (page.phase === "done")
+                                return qsTr("Touch the sensor to unlock your phone. Your PIN is still asked for after a restart.");
+                            if (page.phase === "failed")
+                                return page.failure;
+                            if (sensorTarget.visible && page.result === "")
+                                return qsTr("Hold your finger on the ring for 2–3 seconds. Lift after each step, then press again.");
+                            return page.guidance.detail;
+                        }
                     }
                     Label {
                         objectName: "enrollStep"

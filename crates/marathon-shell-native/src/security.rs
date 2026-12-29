@@ -761,6 +761,17 @@ impl Security {
                     .ok();
                 return;
             }
+            // Do not remove the fallback credential while a fingerprint
+            // deletion is unresolved. Refresh even after a partial failure.
+            if fingers {
+                let status = run("pkexec".to_owned(), fingerprint_helper("delete", ""), "").await;
+                refresh_fingerprints(qt.clone(), user).await;
+                if status != Some(0) {
+                    qt.queue(|obj| obj.fail(&fl!("fingerprint-delete-failed")))
+                        .ok();
+                    return;
+                }
+            }
             let helper = run_data_key("clear", "").await;
             queue_encryption(&qt);
             if !helper_ok(helper) {
@@ -777,10 +788,6 @@ impl Security {
             // A combination stands in for the PIN, and a finger needs the PIN
             // behind it: they go with it.
             fs::remove_file(combo_path()).ok();
-            if fingers {
-                run("pkexec".to_owned(), fingerprint_helper("delete", ""), "").await;
-                refresh_fingerprints(qt.clone(), user).await;
-            }
             qt.queue(|mut obj| {
                 obj.as_mut().rust_mut().has_trackpad_combo = false;
                 obj.as_mut().trackpad_combo_changed();

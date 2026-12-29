@@ -38,9 +38,15 @@ EOF2
 cat > "$W/bin/fprintd-delete" <<EOF2
 #!/bin/sh
 echo "\$*" > "$W/delete-args"
+[ -z "\${DELETE_FAIL:-}" ]
 EOF2
 cat > "$W/bin/marathon-fp-hal" <<EOF2
 #!/bin/sh
+if [ "\$3" = --reconcile-delete ]; then
+	echo "\$4 \$5" > "$W/reconciled"
+	[ -z "\${RECONCILE_FAIL:-}" ] || exit 1
+	exit 0
+fi
 echo "\$*" > "$W/arm-args"
 if [ -n "\${ARM_FAIL:-}" ]; then
 	echo "arm: ERR sensor unavailable"
@@ -137,10 +143,19 @@ run enroll right-thumb
 [ "$rc" = 0 ] || fail "retry after cancellation exited $rc"
 [ "$(tail -n 1 "$W/out")" = enroll-completed ] || fail "retry did not complete"
 
+DELETE_FAIL=1 run delete right-thumb
+[ "$rc" = 1 ] && [ ! -e "$W/reconciled" ] || fail "reconciled failed deletion"
+RECONCILE_FAIL=1 run delete right-thumb
+[ "$rc" = 1 ] || fail "ignored failed HAL reconciliation"
 run delete right-thumb
+[ "$(cat "$W/reconciled")" = "$user right-thumb" ] || fail "wrong finger reconciled"
 [ "$rc" = 0 ] || fail "delete exited $rc"
 [ "$(cat "$W/delete-args")" = "$user -f right-thumb" ] || fail "delete ran with $(cat "$W/delete-args")"
 run delete
+[ "$rc" = 0 ] && [ "$(cat "$W/reconciled")" = "$user all" ] || fail "delete all reconciliation"
+rm "$W/hal.conf" "$W/reconciled"
+run delete
+[ "$rc" = 0 ] && [ ! -e "$W/reconciled" ] || fail "ordinary reader required a HAL"
 [ "$(cat "$W/delete-args")" = "$user" ] || fail "delete all ran with $(cat "$W/delete-args")"
 
 run enroll ring-finger

@@ -35,8 +35,8 @@ finger() {
 # running supervisor to arm the matching sensor session: verify needs no
 # arming here (the HAL watches fprintd's VerifyStart), but enrollment
 # must open a TA enroll session before the page's first touch.
-hal=${MARATHON_FP_HAL:-/usr/bin/marathon-fp-hal}
-hal_conf=${MARATHON_FP_HAL_CONF:-/etc/marathon-fingerprint/hal.conf}
+hal=/usr/bin/marathon-fp-hal
+hal_conf=/etc/marathon-fingerprint/hal.conf
 
 # fprintd's tools translate what they print.
 export LC_ALL=C
@@ -127,6 +127,13 @@ delete)
 		fprintd-delete "$user" -f "$2" > /dev/null || die 1 "cannot delete $2"
 	else
 		fprintd-delete "$user" > /dev/null || die 1 "cannot delete the fingerprints"
+	fi
+	# Only the supervisor can rewrite the slot map. It reads the surviving
+	# fprintd keys and checks the requested record is really gone first.
+	if [ -f "$hal_conf" ]; then
+		[ -x "$hal" ] || die 1 "fingerprint supervisor unavailable"
+		"$hal" --config "$hal_conf" --reconcile-delete "$user" "${2:-all}" >/dev/null ||
+			die 1 "cannot reconcile fingerprint removal"
 	fi
 	;;
 *)

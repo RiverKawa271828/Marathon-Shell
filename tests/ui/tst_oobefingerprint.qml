@@ -41,6 +41,7 @@ TestCase {
 
     function cleanup() {
         beat.visible = false;
+        Security.sensorSize = 0;
     }
 
     function child(name) {
@@ -96,6 +97,20 @@ TestCase {
         compare(HapticManager.played, ["heavy"]);
         tryCompare(HapticManager, "played", ["heavy", "heavy"], 1000);
         tryCompare(print, "error", false, 2000);
+    }
+
+    function test_underDisplayKeepsNativeGuidanceAndHaptics() {
+        Security.sensorSize = 190;
+        verify(child("fingerprintDetail").text.includes("ring"));
+        Security.fingerprintEnrollStatus("enroll-stage-passed", 1, 9);
+        compare(child("fingerprintDetail").text, "Move your thumb a little each time.");
+        compare(HapticManager.played, ["light"]);
+        Security.fingerprintEnrollStatus("enroll-stage-passed", 5, 9);
+        verify(child("fingerprintDetail").text.includes("ring"));
+        Security.fingerprintEnrollStatus("enroll-stage-passed", 7, 9);
+        compare(child("fingerprintDetail").text, "Touch with the tip of your thumb.");
+        Security.fingerprintEnrollStatus("enroll-finger-not-centered", 7, 9);
+        compare(child("fingerprintTitle").text, "Cover the sensor");
     }
 
     function test_lastQuarterTakesInTheEdges() {

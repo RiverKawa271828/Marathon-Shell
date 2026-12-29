@@ -145,6 +145,15 @@ TestCase {
         const e = openEnrollment();
         const ring = child(e.page, "sensorTarget");
         compare(ring.border.width, 10);
+        verify(child(e.page, "enrollDetail").text.includes("ring"));
+        Security.fingerprintScanType = "swipe";
+        Security.fingerprintEnrollStatus("enroll-stage-passed", 1, 9);
+        compare(child(e.page, "enrollDetail").text, "Move your finger a little each time");
+        compare(Haptics.played, ["medium"]);
+        Security.fingerprintEnrollStatus("enroll-stage-passed", 5, 9);
+        verify(child(e.page, "enrollDetail").text.includes("ring"));
+        Security.fingerprintEnrollStatus("enroll-stage-passed", 7, 9);
+        compare(child(e.page, "enrollDetail").text, "Touch with the tip of your finger");
         compare(ring.x + ring.width / 2, 540);
         compare(ring.y + ring.height / 2 + Security.appViewportTop, 1796);
         Security.appViewportTop = 70;

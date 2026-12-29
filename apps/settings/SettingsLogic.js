@@ -545,8 +545,9 @@ function enrollEdge(passed, stages) {
 // touch): { title, detail, retry }. A swipe's second half takes in the
 // edges; a press sensor's third quarter is touched with the grip that will
 // unlock, and its last quarter takes in the tip and sides.
-function enrollGuidance(result, passed, stages, scanType) {
-    const swipe = scanType === "swipe";
+function enrollGuidance(result, passed, stages, scanType, underDisplay) {
+    // The virtual reader initially advertises swipe until the HAL sets press.
+    const swipe = !underDisplay && scanType === "swipe";
     const edges = stages > 0 && passed * 2 >= stages;
     switch (result) {
     case "enroll-stage-passed":
@@ -560,6 +561,8 @@ function enrollGuidance(result, passed, stages, scanType) {
         case 2:
             return { title: qsTr("Now the edges"), detail: qsTr("Roll it a little onto the other side"), retry: false };
         }
+        if (underDisplay && edges)
+            return { title: qsTr("Lift, then touch again"), detail: qsTr("Hold the phone as you do to unlock, and move your finger slightly on the ring each time"), retry: false };
         return { title: qsTr("Lift, then touch again"), detail: edges ? qsTr("Hold the phone as you do to unlock, and move your thumb along the key a little each touch") : qsTr("Move your finger a little each time"), retry: false };
     case "enroll-retry-scan":
         return { title: qsTr("Didn't catch that"), detail: swipe ? qsTr("Swipe in one smooth movement") : qsTr("Hold still a moment longer"), retry: true };

@@ -263,7 +263,7 @@ Item {
                             return qsTr("After a restart, your passcode is asked for first.");
                         if (root.phase === "failed")
                             return root.failure;
-                        if (sensorTarget.visible && (root.result === "" || root.result === "enroll-stage-passed"))
+                        if (sensorTarget.visible && root.result === "")
                             return qsTr("Hold your thumb on the ring for 2–3 seconds. Lift after each step, then press again.");
                         if (root.result === "enroll-stage-passed" && root.edge === 0)
                             return qsTr("Touch with the tip of your thumb.");
@@ -273,7 +273,7 @@ Item {
                             return qsTr("Roll it a little onto the other side.");
                         // The third quarter is touched with the grip that will unlock
                         if (root.result === "enroll-stage-passed" && root.passed * 2 >= root.stages)
-                            return qsTr("Hold the phone as you do to unlock, and move your thumb along the key a little each touch.");
+                            return sensorTarget.visible ? qsTr("Hold the phone as you do to unlock, and move your thumb slightly on the ring each time.") : qsTr("Hold the phone as you do to unlock, and move your thumb along the key a little each touch.");
                         if (root.result === "enroll-stage-passed")
                             return qsTr("Move your thumb a little each time.");
                         if (root.result === "enroll-finger-not-centered")
