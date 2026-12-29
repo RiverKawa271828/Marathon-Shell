@@ -11,7 +11,8 @@ pkgname=marathon-llm-runtime
 _llamacommit=8642541b255bfb5dc39cd351a178be09013a55d6
 _smolcommit=79f860e92289d8480fff6f0e640cf33856783813
 pkgver=0.8.0
-pkgrel=2
+pkgrel=3
+subpackages="$pkgname-meizu20:meizu20"
 pkgdesc="Pilot's llama.cpp server for its on-device model"
 url="https://github.com/hyperionaidev/smolmaxxing"
 arch="aarch64"
@@ -40,17 +41,29 @@ build() {
 	export CFLAGS="$CFLAGS -mtune=cortex-a55" CXXFLAGS="$CXXFLAGS -mtune=cortex-a55"
 	# No web UI (run passes --no-webui): its prebuilt download is "latest",
 	# whose files stopped matching what this commit checks for.
-	cmake -B build -G Ninja \
+	_build_server build armv8.2-a+dotprod+fp16
+	# Keep the portable server for other devices and for recovery.
+	_build_server build-meizu20 armv8.2-a+dotprod+fp16+i8mm
+	${CC:-gcc} $CFLAGS -O2 -o gguf_recut "$srcdir"/gguf_recut.c $LDFLAGS
+}
+
+_build_server() {
+	cmake -B "$1" -G Ninja \
 		-DCMAKE_BUILD_TYPE=Release \
 		-DBUILD_SHARED_LIBS=OFF \
 		-DGGML_NATIVE=OFF \
-		-DGGML_CPU_ARM_ARCH=armv8.2-a+dotprod+fp16 \
+		-DGGML_CPU_ARM_ARCH="$2" \
 		-DGGML_OPENMP=OFF \
 		-DLLAMA_OPENSSL=OFF \
 		-DLLAMA_BUILD_TESTS=OFF \
 		-DLLAMA_USE_PREBUILT_UI=OFF
-	cmake --build build --target llama-server
-	${CC:-gcc} $CFLAGS -O2 -o gguf_recut "$srcdir"/gguf_recut.c $LDFLAGS
+	cmake --build "$1" --target llama-server
+}
+
+meizu20() {
+	pkgdesc="Pilot I8MM server for Meizu 20"
+	install_if="$pkgname=$pkgver-r$pkgrel device-meizu-meizu20-marathon"
+	install -Dm755 build-meizu20/bin/llama-server "$subpkgdir"/usr/libexec/marathon-llm/llama-server-pilot-meizu20
 }
 
 package() {

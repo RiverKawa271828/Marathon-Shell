@@ -131,6 +131,16 @@ need() { # file
 # model, server and flags only: another's state would not fit them.
 chat_args() {
 	chat_model
+	# Downstream Meizu 20 override. Keep model selection and legacy mode intact.
+	meizu20=false
+	if [ "$server" = "$PILOT_SERVER" ] && [ ! -e "$DIR/stock-runtime" ] &&
+		[ -r /proc/device-tree/compatible ] &&
+		tr '\000' '\n' </proc/device-tree/compatible 2>/dev/null | grep -qxF 'meizu,meizu-20'; then
+		meizu20=true
+		if [ -x "$PILOT_SERVER-meizu20" ] && grep -qw i8mm /proc/cpuinfo; then
+			server="$PILOT_SERVER-meizu20"
+		fi
+	fi
 	# Qwen3.5's hybrid state is kept by context checkpoints, not by
 	# --cache-reuse, which it does not support.
 	# A checkpoint at every user message: the pilot server's model is a
@@ -154,6 +164,11 @@ chat_args() {
 	if [ "$fast" -gt 0 ] && [ "$fast" -lt "$(nproc)" ]; then
 		[ "$fast" -ge "$threads" ] || threads=$fast
 		[ "$fast" -ge "$batch_threads" ] || batch_threads=$fast
+	fi
+	# SM8550's four performance cores (657) fall below 75% of its prime
+	# core (1024). Use the measured four threads, respecting CPU limits.
+	if [ "$meizu20" = true ] && [ "$(nproc)" -ge 4 ]; then
+		threads=4 batch_threads=4
 	fi
 	[ "$threads" -ge 2 ] || threads=2
 	[ "$batch_threads" -ge 2 ] || batch_threads=2
