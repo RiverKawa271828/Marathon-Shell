@@ -9,7 +9,8 @@
 # Idempotent. Needs: python3, patchelf, readelf, sudo (for chroot-owned
 # files). Background: HANDOFF.md "Local build rounds 9-12", traps 15/16.
 set -u
-PMB_D=/home/ri/work/pmos_linux/pmos/.pmbootstrap
+workspace=$(CDPATH= cd "$(dirname "$0")/../.." && pwd) || exit 1
+PMB_D=${PMOS_DIR:-$workspace/pmos_linux/pmos}/.pmbootstrap
 RUSTC_SH=$PMB_D/chroot_native/usr/lib/crossdirect/rustc.sh
 LIBCLANG=$PMB_D/chroot_native/usr/lib/llvm23/lib/libclang.so.23.1.7
 

@@ -1,4 +1,5 @@
 """Run against the packaged self-check without probing host hardware."""
+import os
 from pathlib import Path
 import runpy
 import subprocess
@@ -32,4 +33,7 @@ def exercise(script):
 
 
 if __name__ == '__main__':
-    exercise(Path(sys.argv[1]))
+    if len(sys.argv) > 1:
+        exercise(Path(sys.argv[1]))
+    else:
+        exercise(Path(os.environ["MEIZU20_TOOLS_PKG"]) / "usr/bin/meizu20-self-check")

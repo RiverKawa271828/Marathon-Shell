@@ -70,11 +70,11 @@ def exercise(base, version, follow=False, self_update=False):
     for f in TEMP.glob('*67926d7.*.zip'):
         binds.append((f,'/input/'+f.name))
     if self_update:
-        from test_toolbox import fixture
-        directory = fixture(base,NEW,read,TEMP)
+        from update_fixtures import toolbox_build
+        directory = toolbox_build(base,NEW,read,TEMP)
         binds.extend((f,'/bundle/'+f.name) for f in directory.glob('*.zip'))
     if follow:
-        from test_next import next_build
+        from update_fixtures import next_build
         directory,app_path,later = next_build(base,NEW,read)
         binds.extend((f,'/next/'+f.name) for f in directory.glob('*.zip'))
     cmd = ['bwrap','--unshare-all','--as-pid-1','--uid','0','--gid','0','--die-with-parent',

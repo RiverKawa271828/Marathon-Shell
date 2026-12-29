@@ -41,6 +41,7 @@ add_test(NAME Script_UpdateSplash COMMAND sh ${CMAKE_SOURCE_DIR}/tests/packaging
 add_test(NAME Script_DataKey COMMAND sh ${CMAKE_SOURCE_DIR}/tests/packaging/test-data-key.sh ${CMAKE_SOURCE_DIR}/tools/marathon-data-key/marathon-data-key)
 # The fingerprint helper against fake fprintd tools
 add_test(NAME Script_Fingerprint COMMAND sh ${CMAKE_SOURCE_DIR}/tests/packaging/test-fingerprint.sh ${CMAKE_SOURCE_DIR}/tools/marathon-fingerprint/marathon-fingerprint)
+add_test(NAME Script_MeizuBuildQueue COMMAND bash ${CMAKE_SOURCE_DIR}/tests/packaging/test-meizu-build-queue.sh)
 add_test(NAME Script_MeizuAudioRoute COMMAND sh ${CMAKE_SOURCE_DIR}/tests/packaging/test-meizu-audio-route.sh)
 # The device CLI (scripts/marathon) against stub ssh, scp and sshpass
 add_test(NAME Script_MarathonCli COMMAND sh ${CMAKE_SOURCE_DIR}/tests/packaging/test-marathon-cli.sh ${CMAKE_SOURCE_DIR}/scripts/marathon)
@@ -107,6 +108,21 @@ add_test(NAME Lint_IconMap COMMAND sh ${CMAKE_SOURCE_DIR}/tests/lint/check-icon-
 # Sailfish RPM installer (needs rpmbuild to build its fixture; skips without)
 find_package(Python3 COMPONENTS Interpreter)
 if(Python3_FOUND)
+    option(MARATHON_MEIZU20_UPDATE_TESTS "Run local Meizu 20 image and toolbox tests" OFF)
+    if(MARATHON_MEIZU20_UPDATE_TESTS)
+        set(_update ${CMAKE_SOURCE_DIR}/scripts/meizu20-update)
+        set(MEIZU20_TOOLS_PKG "${CMAKE_SOURCE_DIR}/temp/r65-build/pkg" CACHE PATH "Staged meizu20-tools package")
+        add_test(NAME MeizuUpdate_Local COMMAND ${Python3_EXECUTABLE} -B ${_update}/test_local.py)
+        add_test(NAME MeizuUpdate_Next COMMAND ${Python3_EXECUTABLE} -B ${_update}/test_local.py --next)
+        add_test(NAME MeizuUpdate_Toolbox COMMAND ${Python3_EXECUTABLE} -B ${_update}/test_local.py --toolbox)
+        add_test(NAME MeizuUpdate_BootTrial COMMAND ${Python3_EXECUTABLE} -B ${_update}/test_boottrial.py)
+        add_test(NAME MeizuUpdate_SelfCheck COMMAND ${Python3_EXECUTABLE} -B ${_update}/test_self_check.py)
+        add_test(NAME MeizuUpdate_View COMMAND sh ${_update}/run.sh)
+        set_tests_properties(MeizuUpdate_SelfCheck MeizuUpdate_View PROPERTIES ENVIRONMENT "MEIZU20_TOOLS_PKG=${MEIZU20_TOOLS_PKG}")
+        set_tests_properties(MeizuUpdate_Local MeizuUpdate_Next MeizuUpdate_Toolbox MeizuUpdate_BootTrial
+            PROPERTIES RESOURCE_LOCK meizu20_images)
+    endif()
+
     add_test(NAME Script_MeizuCallAudio COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/packaging/test_meizu_call_audio.py)
     add_test(NAME Script_MeizuVoiceGraph COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/packaging/test_meizu_voice_graph.py)
     add_test(NAME Sailfish_Install COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/sailfish-install/test_install.py)

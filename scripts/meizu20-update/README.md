@@ -41,6 +41,8 @@ r65 的常规升级从本机和目标根镜像的 APK 数据库现场生成差�
 
 在手机上用 `sudo python3 -IB /usr/libexec/meizu20-update.pyz check 目录` 检查。其他命令包括 `upgrade 目录`、`prepare 目录`、`install`、`status`、`cancel`、`rollback`。offline 仅由 systemd 调用。
 
+在已配置的测试构建中，可用 `-DBUILD_TESTING=ON -DMARATHON_MEIZU20_UPDATE_TESTS=ON` 启用这组本机测试，再运行 `ctest --test-dir build -R "^MeizuUpdate_" --output-on-failure`。自检和界面测试默认使用 `temp/r65-build/pkg`，可用 CMake 变量 `MEIZU20_TOOLS_PKG` 指向其他打包目录。界面测试需要 Qt 6 的 qmltestrunner，可通过环境变量 `QMLTESTRUNNER` 指定。
+
 在仓库根构建和测试。构建只用标准库。测试依赖本机 temp 私有镜像和工作区夹具，使用隔离目录和虚拟机，不连接手机。release.py 只为历史样本测试提供对照文件，打包器不会读取它。模拟后续版本只用于测试连续事务，不作为发布物。
 
 ```sh
@@ -49,6 +51,7 @@ python3 -B scripts/meizu20-update/test_local.py
 python3 -B scripts/meizu20-update/test_local.py --next
 python3 -B scripts/meizu20-update/test_local.py --toolbox
 python3 -B scripts/meizu20-update/test_self_check.py temp/r65-build/pkg/usr/bin/meizu20-self-check
+sh scripts/meizu20-update/run.sh
 python3 -B research/meizu20-update/nura-lab/cli-test.py
 python3 -B scripts/meizu20-update/test_boottrial.py
 python3 -B research/meizu20-update/nura-lab/cli-test.py --trial
