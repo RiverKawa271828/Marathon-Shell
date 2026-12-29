@@ -256,15 +256,14 @@ Item {
         darkest: AmbienceService.darkest
     }
 
-    // A key low, where the boot PIN pad (MarathonHomeUnlock) puts its own under
-    // the mark, so the hand-over from it holds still.
+    // Centred between the status bar and the footer.
     Column {
         id: pad
 
         anchors.centerIn: parent
         // Rises into place as the pad fades in.
         scale: 0.94 + 0.06 * pinScreen.opacity
-        anchors.verticalCenterOffset: pinScreen.compactLayout ? Math.round((Constants.statusBarHeight - Constants.safeAreaBottom - footer.height) / 2) : Math.round(pinScreen.keyButtonSize * Constants.scaleFactor)
+        anchors.verticalCenterOffset: Math.round((Constants.statusBarHeight - Constants.safeAreaBottom - footer.height) / 2)
         spacing: Math.round(pinScreen.columnSpacing * Constants.scaleFactor)
         z: 100
         // layer.enabled removed — see note at the root pinScreen Item.
@@ -353,7 +352,7 @@ Item {
                 anchors.horizontalCenter: parent.horizontalCenter
                 y: parent.height
                 width: pinScreen.width - 2 * Silica.Theme.horizontalPageMargin
-                height: pad.spacing + (messageRoom.visible ? messageRoom.height + pad.spacing : 0)
+                height: 2 * pad.spacing + messageRoom.height
                 opacity: errorText.text !== "" ? 1 : 0
 
                 FontMetrics {
@@ -417,13 +416,13 @@ Item {
             }
         }
 
-        // The compact pad's spacing is too tight for the message: two lines held.
+        // The message's own room, clear of the keys. The compact pad's spacing
+        // is tight, so it holds both lines; elsewhere the second one fits in it.
         Item {
             id: messageRoom
 
-            visible: pinScreen.compactLayout
             width: 1
-            height: Math.ceil(errorMetrics.height * 2)
+            height: Math.ceil(errorMetrics.height * (pinScreen.compactLayout ? 2 : 1))
         }
 
         Column {

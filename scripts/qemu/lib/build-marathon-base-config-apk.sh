@@ -24,6 +24,7 @@ echo "+-- building $TARGET --+"
 
 podman run --rm -i \
     ${MARATHON_PODMAN_ARCH_ARGS:-} \
+    --net=host \
     -e PKGVER="$PKGVER" \
     -e PKGREL="$PKGREL" \
     -e TARGET="$TARGET" \

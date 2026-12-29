@@ -99,6 +99,10 @@ pub mod qobject {
         #[qsignal]
         #[cxx_name = "powerKeyReleased"]
         fn power_key_released(self: Pin<&mut Self>, device: &QString);
+        /// A double tap on the dark screen (`KEY_WAKEUP`): it only wakes.
+        #[qsignal]
+        #[cxx_name = "wakeTapped"]
+        fn wake_tapped(self: Pin<&mut Self>);
         /// "volumeUp", "volumeDown" or "assist", read like the power key so
         /// it works whichever window has focus.
         #[qsignal]
@@ -715,7 +719,7 @@ fn has_shell_keys(
     keys: Option<&AttributeSetRef<KeyCode>>,
     switches: Option<&AttributeSetRef<SwitchCode>>,
 ) -> bool {
-    let key = |c| c == KeyCode::KEY_POWER || side_key(c).is_some();
+    let key = |c| matches!(c, KeyCode::KEY_POWER | KeyCode::KEY_WAKEUP) || side_key(c).is_some();
     let switch = |s| s == SwitchCode::SW_LID || s == SwitchCode::SW_MUTE_DEVICE;
     keys.is_some_and(|k| k.iter().any(key)) || switches.is_some_and(|s| s.iter().any(switch))
 }
@@ -773,6 +777,13 @@ fn watch_power_keys(qt: Qt) {
     }
 }
 
+/// A touchscreen that knows gestures, not a keyboard with a wake key.
+fn taps_to_wake(device: &evdev::Device) -> bool {
+    device
+        .supported_keys()
+        .is_some_and(|k| k.contains(KeyCode::KEY_WAKEUP) && k.iter().count() == 1)
+}
+
 /// Reads `device` at `path` on a thread of its own if it has a key the shell
 /// reads and no thread reads it yet; whether one now does.
 fn read_keys(qt: &Qt, path: &Path, mut device: evdev::Device) -> bool {
@@ -788,6 +799,10 @@ fn read_keys(qt: &Qt, path: &Path, mut device: evdev::Device) -> bool {
         k.contains(KeyCode::KEY_ASSISTANT) || k.contains(KeyCode::KEY_VOICECOMMAND)
     }) {
         HAS_ASSIST_KEY.store(true, std::sync::atomic::Ordering::Relaxed);
+        state_changed();
+    }
+    if taps_to_wake(&device) {
+        HAS_TAP_TO_WAKE.store(true, std::sync::atomic::Ordering::Relaxed);
         state_changed();
     }
     if device
@@ -838,6 +853,8 @@ fn read_keys(qt: &Qt, path: &Path, mut device: evdev::Device) -> bool {
                     }
                 })
                 .ok();
+            } else if (code, value) == (KeyCode::KEY_WAKEUP, 1) {
+                qt.queue(Power::wake_tapped).ok();
             } else if let Some(key) = side_key(code) {
                 qt.queue(move |obj| {
                     let key = QString::from(key);
@@ -1058,9 +1075,6 @@ async fn run(qt: Qt, commands: Receiver<Command>) {
         boost: None,
     };
     actor.lifelong = actor.inhibit("marathon-shell", "Handle wake events").await;
-    actor.read_critical_action(&qt).await;
-    actor.read_battery(&qt).await;
-    actor.read_profile(&qt).await;
 
     let events = commands
         .map(Event::Command)
@@ -1070,6 +1084,10 @@ async fn run(qt: Qt, commands: Receiver<Command>) {
         .or(actor.battery_events(UPOWER_PATH, UPOWER).await)
         .or(actor.profile_events().await);
     let mut events = std::pin::pin!(events);
+    // Read once listening: a charger plugged in in between would stay unseen.
+    actor.read_critical_action(&qt).await;
+    actor.read_battery(&qt).await;
+    actor.read_profile(&qt).await;
     while let Some(event) = events.next().await {
         match event {
             Event::Command(command) => actor.handle(&qt, command).await,
@@ -1711,6 +1729,8 @@ mod tests {
 static POWER: OnceLock<cxx_qt::CxxQtThread<Power>> = OnceLock::new();
 // An input device has an assistant key: Settings offers the key's actions.
 static HAS_ASSIST_KEY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+// The touchscreen can wake on a double tap: Settings offers the switch.
+static HAS_TAP_TO_WAKE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 // An input device has the privacy switch: Settings offers what it does.
 static HAS_PRIVACY_SWITCH: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
@@ -1745,6 +1765,10 @@ fn state(power: &Power) -> State {
         (
             "hasAssistKey".to_owned(),
             value(HAS_ASSIST_KEY.load(std::sync::atomic::Ordering::Relaxed)),
+        ),
+        (
+            "hasTapToWake".to_owned(),
+            value(HAS_TAP_TO_WAKE.load(std::sync::atomic::Ordering::Relaxed)),
         ),
         (
             "hasPrivacySwitch".to_owned(),

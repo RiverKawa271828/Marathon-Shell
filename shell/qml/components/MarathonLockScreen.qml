@@ -31,6 +31,8 @@ Item {
     // fingerprint-sensor.conf). Size 0 = stock device: the ring stays in
     // the bottom-center hint stack.
     readonly property bool sensorPinned: Security.fingerprintSensorSize() > 0
+    // The power key is held, which may be the sensor too.
+    property bool keyDown: false
     // Reading from a touch until the sensor answers. The driver drops the
     // finger for a moment while it scores a frame and retakes, so a lift
     // only ends it after readingHold.
@@ -144,6 +146,9 @@ Item {
     // A new touch starts a fresh read.
     onFingerprintTouchingChanged: {
         if (fingerprintTouching) {
+            // Felt: the sensor has the finger. A press on it already buzzed.
+            if (!fingerprintReading && !keyDown)
+                HapticManager.light();
             fingerprintMissed = false;
             fingerprintReading = true;
             readingHold.stop();
@@ -228,8 +233,10 @@ Item {
     // re-asserting a screen that is already on leaves the session alone.
     Connections {
         function onScreenOnChanged() {
-            if (Display.screenOn)
-                SessionStore.showLock();
+            if (!Display.screenOn)
+                return;
+            lockScreen.refreshedAt = Date.now();
+            SessionStore.showLock();
         }
 
         target: Display
@@ -851,7 +858,8 @@ Item {
                 // Only a fingerprint's outcome: the glyph alone says how to unlock.
                 // Above it, so the glyph stays put.
                 visible: text !== ""
-                text: lockScreen.fingerprintNote
+                // Without a word the sensor would only seem dead.
+                text: lockScreen.fingerprintNote || (Security.fingerprintAvailable && Security.fingerprintBlocked === "attempts" ? qsTr("PIN needed to use fingerprint") : "")
                 color: hintTone.glyph
                 style: Text.Outline
                 styleColor: hintTone.halo
