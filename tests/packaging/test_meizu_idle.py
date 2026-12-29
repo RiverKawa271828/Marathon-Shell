@@ -58,6 +58,17 @@ class IdleTest(unittest.TestCase):
             with self.assertRaisesRegex(SystemExit, "Timed out"):
                 idle.wait_for_idle(18)
 
+    def test_ipa_and_cellular_counters(self):
+        self.put("devices/3f40000.ipa/power/runtime_status", "suspended")
+        self.put("devices/3f40000.ipa/power/runtime_suspended_time", "7654")
+        self.put("sys/class/net/qmapmux0.0/statistics/rx_packets", "7")
+        self.put("sys/class/net/qmapmux0.1/statistics/tx_packets", "2")
+        with patch.object(idle, "Path", side_effect=lambda path: self.base / path.lstrip("/")):
+            counters = idle.snapshot()
+        self.assertEqual(counters["3f40000.ipa.suspended_ms"], 7654)
+        self.assertEqual(counters["qmapmux0.0.rx_packets"], 7)
+        self.assertEqual(counters["qmapmux0.1.tx_packets"], 2)
+
     def test_domain_and_cluster_counters(self):
         self.put("debug/pm_genpd/mmcx/total_idle_time", "11 ms")
         self.put("debug/pm_genpd/power-domain-cluster/idle_states",
