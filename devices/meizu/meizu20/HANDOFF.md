@@ -2598,6 +2598,31 @@ rawsock_release 取消发送工作后释放目标。已验证下电后卸载、�
   `suppressed` 包括等待抬手时的空帧，不能当成失败次数。回退时恢复 r37 的 HAL 即可，
   保留登记数据。
 
+#### 2026-12-30 · r39 / 内核 r207 指纹事件触发候选
+
+下次构建采用 r39 与内核 r207，覆盖上面的 r38 候选。未热更新、未刷机。
+[HAL b4cadb0](https://github.com/RiverKawa271828/qfs4008-linux/commit/b4cadb00bc1c3d84aa5d8f40fe7db81455a48fb7)
+的 [Actions](https://github.com/RiverKawa271828/qfs4008-linux/actions/runs/52561715275)
+通过 31 项测试。内核补丁通过 7.4 源码应用检查，尚待镜像构建和实测。
+
+- 原厂依据见 qfs4008-linux 的 `docs/meizu20/flyme-forensics.md` 开机和解锁时间线。
+  Flyme 打开 qbt_fd、qbt_ipc，启用 FD 中断，并随电源状态调整。
+  Marathon 的 GPIO40 双边沿有实测，也曾有单次长按无边沿。GPIO41 是 IPC。
+- HAL 正常空闲时阻塞等待 D-Bus、录入请求、pidfd 和 inotify。监视建立失败时
+  按配置每 5 秒重试。等待 finger-needed 的 2 秒超时只针对未就绪的验证。
+- 内核向 root 提供 `/sys/bus/platform/drivers/meizu-qfs4008-trial/*/fd_edges`。
+  数值为累计边沿，通知可合并。未打开挂睡 IRQ 唤醒。HAL 仅在验证期间只读
+  Goodix 触屏，同一触点进入 (540,1796) 半径 125 px 范围时提示提前采集。
+  不独占触屏、不写坐标。两种事件均不能判定匹配或抬手。
+- 启动前 600 ms 继续快速采集。之后空采且最近 300 ms 无提示、有可用事件源时，
+  等待事件最多 160 ms 再兜底采集。两源都不可用则恢复 r38 间隔。
+  漏报可能增加延迟，尤其要测亮屏几秒后才轻触的情况。
+- 升级并重启后核对两个包版本和 fd_edges 节点。用
+  `journalctl -b -u marathon-fp-hal -o cat | grep -E 'verify hints|verify stopped|capture elapsed_ms|event monitor unavailable'`
+  核对 gpio/touch 是否打开。对比同亮度、同锁屏时长无触摸的 scans 和 elapsed_ms，
+  另测圈外滑动、圈内轻点、错指后换指、取消和挂睡恢复。fd_hints、touch_hints
+  是 HAL 消费的提示数，不是实际按压次数。用同条件能耗测量确认省电幅度。
+
 #### 2026-12-26 · 通话上行待排查
 
 当时听筒和免提下行正常，上行无声。挂断后本地采集可检出麦克风输入，两声道电平接近，仍需分别核对媒体 DEC1/2 与通话 VA DMIC0/1 的物理映射。双机复测覆盖听筒、免提、静音恢复、切回听筒及挂断后媒体恢复。记录 InputMuted、VA DMIC MUX、PGA 静音和 AudioReach TX 状态。
