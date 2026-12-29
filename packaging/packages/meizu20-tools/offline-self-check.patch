@@ -43,10 +43,10 @@ index 0000000..cbab217
 +}
 diff --git a/gui/SelfCheckView.qml b/gui/SelfCheckView.qml
 new file mode 100644
-index 0000000..46279cd
+index 0000000..3fa35a5
 --- /dev/null
 +++ b/gui/SelfCheckView.qml
-@@ -0,0 +1,366 @@
+@@ -0,0 +1,403 @@
 +// SPDX-License-Identifier: GPL-3.0-or-later
 +pragma ComponentBehavior: Bound
 +import QtQuick
@@ -82,8 +82,16 @@ index 0000000..46279cd
 +    function tr2(c, e) { return zh ? c : e }
 +    function word(value) { return Words.translate(value, zh) }
 +    function count(status) { return rows.filter(row => row.status === status).length }
++    readonly property int issueCount: count("fail") + count("unknown")
++    property bool issuesOnly: false
++    readonly property var shownRows: issuesOnly && issueCount > 0
++        ? rows.filter(row => row.status === "fail" || row.status === "unknown") : rows
++    onRowsChanged: { issuesOnly = false; copied = false }
 +    function summary() {
-+        let lines = [pageTitle + " · " + result.date]
++        let lines = [pageTitle + " · " + result.date,
++                     tr2("系统 ", "System ") + (info.IMAGE_VERSION || "—") + " · "
++                     + tr2("工具箱 ", "Toolbox ") + (info["meizu20-tools"] || "—"),
++                     ["pass", "unknown", "fail", "skip"].map(s => labels[s] + " " + count(s)).join(" · ")]
 +        for (let row of rows)
 +            lines.push(labels[row.status] + " · " + word(row.name) + " · " + word(row.actual)
 +                       + " / " + word(row.expected))
@@ -201,6 +209,28 @@ index 0000000..46279cd
 +                onClicked: { page.zh = !page.zh; page.copied = false }
 +            }
 +        }
++        ColumnLayout {
++            objectName: "resumePanel"
++            Layout.fillWidth: true
++            visible: page.phase === "resume"
++            spacing: 6
++            Line {
++                color: page.accent
++                font.bold: true
++                text: page.tr2("工具箱已更新至 ", "Toolbox updated to ") + (page.info["meizu20-tools"] || "—")
++            }
++            Line {
++                text: page.tr2("系统仍为 ", "System still on ") + (page.info.IMAGE_VERSION || "—")
++                    + page.tr2("。继续只会重新检查文件，升级需另行确认。", ". Rechecking files will not schedule an update.")
++            }
++            Line { color: page.faint; text: page.ready ? localUpdate.folder : "" }
++            ActionButton {
++                highlighted: true
++                enabled: !page.busy && !page.updating
++                text: page.operationLabel("resume")
++                onClicked: auth.request("resume")
++            }
++        }
 +        Rectangle {
 +            Layout.fillWidth: true
 +            implicitHeight: details.implicitHeight + 28
@@ -260,9 +290,8 @@ index 0000000..46279cd
 +        }
 +        Line {
 +            visible: text.length > 0
-+            text: !page.ready ? "" : [localUpdate.folder, page.updating ? page.tr2("处理中，请勿关闭工具箱…", "Working. Keep the toolbox open…") :
++            text: !page.ready || page.phase === "resume" ? "" : [localUpdate.folder, page.updating ? page.tr2("处理中，请勿关闭工具箱…", "Working. Keep the toolbox open…") :
 +                ({"toolbox":page.tr2("先更新工具箱。将归档上次系统备份，原回退入口会失效。不会安排系统升级。", "Update toolbox first. The previous system backup will be archived and its rollback button retired. No system update is scheduled."),
-+                  "resume":page.tr2("工具箱已更新。请授权继续检查原目录。", "Toolbox updated. Authorize the check to continue."),
 +                  "idle":page.tr2("尚未准备", "No staged update"), "prepared":page.tr2("已准备，尚未安排", "Prepared"),
 +                  "installed":page.tr2("已升级", "Installed"), "restored":page.tr2("已回退", "Restored"),
 +                  "pending":page.tr2("请手动重启，重启前可以取消。", "Restart manually or cancel before restarting."),
@@ -272,7 +301,7 @@ index 0000000..46279cd
 +        }
 +        ActionButton {
 +            highlighted: true
-+            visible: ["resume", "toolbox", "checked", "prepared", "restored", "installed", "pending", "trial-checked", "trial-base", "trial-staged", "trial-running"].includes(page.phase)
++            visible: ["toolbox", "checked", "prepared", "restored", "installed", "pending", "trial-checked", "trial-base", "trial-staged", "trial-running"].includes(page.phase)
 +            enabled: !page.busy && !page.updating
 +            text: page.operationLabel(page.nextAction)
 +            onClicked: auth.request(page.nextAction)
@@ -362,6 +391,14 @@ index 0000000..46279cd
 +            }
 +        }
 +        ActionButton {
++            objectName: "issueFilter"
++            visible: !page.busy && page.issueCount > 0
++            highlighted: page.issuesOnly
++            text: page.issuesOnly ? page.tr2("显示全部项目", "Show all checks")
++                : page.tr2("只看未通过和存疑项", "Show failures and unknowns") + " (" + page.issueCount + ")"
++            onClicked: page.issuesOnly = !page.issuesOnly
++        }
++        ActionButton {
 +            visible: !page.busy && page.rows.length > 0
 +            text: page.copied ? page.tr2("已复制", "Copied") : page.tr2("复制脱敏摘要", "Copy redacted summary")
 +            onClicked: { selfCheck.copySummary(page.summary()); page.copied = true }
@@ -378,7 +415,7 @@ index 0000000..46279cd
 +                id: group
 +                required property int index
 +                required property string modelData
-+                readonly property var items: page.rows.filter(row => row.group === group.index)
++                readonly property var items: page.shownRows.filter(row => row.group === group.index)
 +                Layout.fillWidth: true
 +                visible: items.length > 0
 +                spacing: 2
@@ -935,25 +972,47 @@ index bfd63c4..a4b80d6 100644
  	if (engine.rootObjects().isEmpty())
  		return 1;
 diff --git a/gui/marathon/Main.qml b/gui/marathon/Main.qml
-index 43b3dc7..666336a 100644
 --- a/gui/marathon/Main.qml
 +++ b/gui/marathon/Main.qml
-@@ -87,0 +88,4 @@ ApplicationWindow {
+@@ -70,6 +70,17 @@
+ 				font.bold: true
+ 				elide: Text.ElideRight
+ 			}
++			Text {
++				objectName: "toolboxVersion"
++				visible: stack.depth === 1 && text.length > 0
++				text: typeof localUpdate !== "undefined" && localUpdate && localUpdate.systemInfo
++					? localUpdate.systemInfo["meizu20-tools"] || "" : ""
++				textFormat: Text.PlainText
++				color: Style.textSecondary
++				font.pixelSize: Style.fontBody
++				Layout.maximumWidth: topBar.width * 0.42
++				elide: Text.ElideRight
++			}
+ 		}
+ 
+ 		Rectangle {
+@@ -85,6 +96,10 @@
+ 		id: stack
+ 		anchors.fill: parent
+ 		initialItem: menuPage
 +		Component.onCompleted: {
 +			if (typeof localUpdate !== "undefined" && localUpdate.state === "resume")
 +				Qt.callLater(() => stack.push(Qt.resolvedUrl("SelfCheckView.qml")))
 +		}
-@@ -98,9 +102,15 @@ ApplicationWindow {
- 			clip: true
+ 	}
+ 
+ 	Component {
+@@ -99,8 +114,14 @@
  
  			readonly property var entries: [
-+				{
+ 				{
 +					title: Qt.locale().name.startsWith("zh") ? "系统升级与自检" : "System update & checks",
 +					desc: Qt.locale().name.startsWith("zh") ? "版本信息、保数据升级与硬件自检" : "Versions, local updates and diagnostics",
 +					badge: "SYS",
 +					page: "SelfCheckView.qml"
 +				},
- 				{
++				{
  					title: qsTr("Light Show"),
 -					desc: ringctl.bootMode === "off"
 +					desc: !ringctl ? "" : ringctl.bootMode === "off"

@@ -19,7 +19,7 @@ TestCase {
         property string state: ""
         property string message: ""
         property string folder: ""
-        property var systemInfo: ({"IMAGE_VERSION":"26122802","meizu20-tools":"0.2.0-r65","model":"Meizu 20"})
+        property var systemInfo: ({"IMAGE_VERSION":"26122802","meizu20-tools":"0.2.0-r66","model":"Meizu 20"})
     }
     SelfCheckView { id: page; anchors.fill: parent; zh: true }
     function test_colors() {
@@ -35,6 +35,27 @@ TestCase {
         wait(80)
         compare(page.count("pass"),1)
         verify(page.contentHeight > page.height)
+    }
+    function test_resumeAndReport() {
+        page.zh = true
+        localUpdate.folder = "/home/user/Downloads/private"
+        localUpdate.state = "resume"
+        verify(findChild(page, "resumePanel").visible)
+        localUpdate.state = "checked"
+        verify(!findChild(page, "resumePanel").visible)
+        selfCheck.report = {date:"2026-12-29", rows:["pass","unknown","fail","skip"].map((status,i) =>
+            ({name:"item"+i,status:status,group:i,reason:"",expected:"",actual:""}))}
+        compare(page.issueCount, 2)
+        findChild(page, "issueFilter").clicked()
+        compare(page.shownRows.map(r => r.status).join(","), "unknown,fail")
+        const report = page.summary()
+        verify(report.includes("26122802") && report.includes("0.2.0-r66"))
+        verify(report.includes("item0") && report.includes("item3"))
+        verify(!report.includes(localUpdate.folder))
+        selfCheck.report = {rows:[{name:"ok",status:"pass",group:0,reason:"",actual:"",expected:""}]}
+        verify(!page.issuesOnly)
+        compare(page.shownRows.length, 1)
+        verify(!findChild(page, "issueFilter").visible)
     }
     function test_actions() {
         verify(page.ready)
