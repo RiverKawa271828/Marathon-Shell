@@ -1,0 +1,355 @@
+--- a/sound/soc/qcom/qdsp6/q6apm-meizu-voice.c
++++ b/sound/soc/qcom/qdsp6/q6apm-meizu-voice.c
+@@ -1,6 +1,8 @@
+ // SPDX-License-Identifier: GPL-2.0-only
+ /* SM8550 Meizu 20 AudioReach hostless voice graph control. */
+ #include <linux/completion.h>
++#include <linux/delay.h>
++#include <linux/workqueue.h>
+ #include <linux/dma-mapping.h>
+ #include <linux/firmware.h>
+ #include <linux/iommu.h>
+@@ -16,7 +18,11 @@
+ #define MEIZU_VOICE_VSID		0x11c05000
+ #define MEIZU_VOICE_MAGIC	0x31565a4d /* MZV1 */
+ #define MEIZU_VOICE_MAX_SUBGRAPHS	16
+-#define MEIZU_VOICE_DMA_SIZE	SZ_16K
++#define MEIZU_VOICE_CFG_SIZE	SZ_16K
++#define VOICE_RING_OFFSET	MEIZU_VOICE_CFG_SIZE
++#define VOICE_POS_OFFSET	(VOICE_RING_OFFSET + SZ_8K)
++#define MEIZU_VOICE_DMA_SIZE	(VOICE_POS_OFFSET + SZ_4K)
++#define VOICE_METER_IID		0x7d02
+ #define MEIZU_VOICE_RATE		48000
+ #define MEIZU_VOICE_RX_EARPIECE	0x4615
+ #define MEIZU_VOICE_RX_SPEAKER	0x43b1
+@@ -49,6 +55,10 @@
+ 	u32 expected;
+ 	u32 reply_opcode;
+ 	int status;
++	bool probe;
++	u32 ring_map;
++	u32 pos_map;
++	struct delayed_work probe_timeout;
+ 	bool mapping_uncertain;
+ 	bool start_sent;
+ 	bool board_on;
+@@ -122,17 +132,20 @@
+ 	return ret;
+ }
+ 
+-static int voice_map(struct q6apm_meizu_voice *voice)
++static int voice_map_region(struct q6apm_meizu_voice *voice, u64 addr, u32 size,
++			    u32 *handle, bool uncached)
+ {
+ 	struct {
+ 		struct apm_cmd_shared_mem_map_regions cmd;
+ 		struct apm_shared_map_region_payload region;
+ 	} __packed map = {
+-		.cmd = { .mem_pool_id = APM_MEMORY_MAP_SHMEM8_4K_POOL, .num_regions = 1 },
++		.cmd = { .mem_pool_id = APM_MEMORY_MAP_SHMEM8_4K_POOL, .num_regions = 1,
++			 /* Push-mode data and position must both be uncached on ADSP. */
++			 .property_flag = uncached ? BIT(1) : 0 },
+ 		.region = {
+-			.shm_addr_lsw = lower_32_bits(voice->dsp_addr),
+-			.shm_addr_msw = upper_32_bits(voice->dsp_addr),
+-			.mem_size_bytes = MEIZU_VOICE_DMA_SIZE,
++			.shm_addr_lsw = lower_32_bits(addr),
++			.shm_addr_msw = upper_32_bits(addr),
++			.mem_size_bytes = size,
+ 		},
+ 	};
+ 	struct gpr_pkt *pkt __free(kfree) = audioreach_alloc_apm_pkt(sizeof(map),
+@@ -142,28 +155,62 @@
+ 	if (IS_ERR(pkt))
+ 		return PTR_ERR(pkt);
+ 	memcpy(pkt->payload, &map, sizeof(map));
++	/* The callback returns the most recent mapping in voice->map.
++	 * Only one command may be outstanding under graph_lock.
++	 */
++	if (handle != &voice->map)
++		swap(*handle, voice->map);
+ 	ret = voice_send(voice, pkt, APM_CMD_RSP_SHARED_MEM_MAP_REGIONS);
++	if (handle != &voice->map)
++		swap(*handle, voice->map);
+ 	if (ret == -ETIMEDOUT)
+ 		voice->mapping_uncertain = true;
+ 	return ret;
+ }
+ 
+-static int voice_unmap(struct q6apm_meizu_voice *voice)
++static int voice_unmap_region(struct q6apm_meizu_voice *voice, u32 *handle)
+ {
+ 	struct gpr_pkt *pkt __free(kfree) = NULL;
+ 	int ret;
+ 
+-	if (!voice->map)
++	if (!*handle)
+ 		return 0;
+ 
+ 	pkt = audioreach_alloc_apm_pkt(sizeof(u32), APM_CMD_SHARED_MEM_UNMAP_REGIONS,
+ 				     0, voice->port->id);
+ 	if (IS_ERR(pkt))
+ 		return PTR_ERR(pkt);
+-	pkt->payload[0] = voice->map;
++	pkt->payload[0] = *handle;
+ 	ret = voice_send(voice, pkt, 0);
+ 	if (!ret)
+-		voice->map = 0;
++		*handle = 0;
++	return ret;
++}
++
++static int voice_unmap(struct q6apm_meizu_voice *voice)
++{
++	int pos = voice_unmap_region(voice, &voice->pos_map);
++	int ring = voice_unmap_region(voice, &voice->ring_map);
++	int config = voice_unmap_region(voice, &voice->map);
++
++	return pos ?: ring ?: config;
++}
++
++static int voice_map(struct q6apm_meizu_voice *voice, bool probe)
++{
++	int ret;
++
++	ret = voice_map_region(voice, voice->dsp_addr, MEIZU_VOICE_CFG_SIZE,
++			       &voice->map, false);
++	if (ret || !probe)
++		return ret;
++	ret = voice_map_region(voice, voice->dsp_addr + VOICE_RING_OFFSET, SZ_8K,
++			       &voice->ring_map, true);
++	if (!ret)
++		ret = voice_map_region(voice, voice->dsp_addr + VOICE_POS_OFFSET,
++				       SZ_4K, &voice->pos_map, true);
++	if (ret && voice_unmap(voice))
++		voice->mapping_uncertain = true;
+ 	return ret;
+ }
+ 
+@@ -179,7 +226,7 @@
+ 
+ 	header = (void *)pkt->payload;
+ 	if (mapped) {
+-		if (!voice->map || size > MEIZU_VOICE_DMA_SIZE)
++		if (!voice->map || size > MEIZU_VOICE_CFG_SIZE)
+ 			return -EINVAL;
+ 		memcpy(voice->dma_buf, data, size);
+ 		dma_wmb();
+@@ -219,6 +266,8 @@
+ 		}
+ 	}
+ 
++	voice->probe = false;
++	cancel_delayed_work(&voice->probe_timeout);
+ 	WRITE_ONCE(voice->mode, Q6APM_MEIZU_VOICE_OFF);
+ 	if (voice->board_on) {
+ 		struct q6apm_meizu_voice_board *board = voice->apm->voice_board;
+@@ -229,6 +278,8 @@
+ 	if (ret)
+ 		return ret;
+ 	ret = voice_unmap(voice);
++	if (!ret && voice->dma_buf)
++		memzero_explicit(voice->dma_buf + VOICE_RING_OFFSET, SZ_8K + SZ_4K);
+ 	/* A clean unmap also proves a past map timeout is over. */
+ 	if (!ret)
+ 		voice->mapping_uncertain = false;
+@@ -309,7 +360,29 @@
+ 
+ static int voice_alloc_transport(struct q6apm_meizu_voice *voice);
+ 
+-static int voice_start(struct q6apm_meizu_voice *voice, unsigned int mode)
++/* Only the diagnostic graph has a push endpoint. Never expose its ring. */
++static int voice_meter_config(struct q6apm_meizu_voice *voice)
++{
++	u64 ring = voice->dsp_addr + VOICE_RING_OFFSET;
++	u64 pos = voice->dsp_addr + VOICE_POS_OFFSET;
++	struct {
++		struct apm_module_param_data header;
++		struct param_id_sh_mem_pull_push_mode_cfg cfg;
++		u32 pad;
++	} __packed meter = {
++		.header = { VOICE_METER_IID, PARAM_ID_SH_MEM_PULL_PUSH_MODE_CFG,
++			    sizeof(meter.cfg), 0 },
++		.cfg = { lower_32_bits(ring), upper_32_bits(ring), SZ_8K, voice->ring_map,
++			 lower_32_bits(pos), upper_32_bits(pos), voice->pos_map },
++	};
++
++	memset(voice->dma_buf + VOICE_RING_OFFSET, 0, SZ_8K + SZ_4K);
++	dma_wmb();
++	return voice_command(voice, APM_CMD_SET_CFG, APM_MODULE_INSTANCE_ID,
++			     &meter, sizeof(meter), false);
++}
++
++static int voice_start(struct q6apm_meizu_voice *voice, unsigned int mode, bool probe)
+ {
+ 	struct q6apm_meizu_voice_board *board = voice->apm->voice_board;
+ 	const struct firmware *firmware;
+@@ -326,7 +399,10 @@
+ 	if (!board)
+ 		return -ENODEV;
+ 
+-	ret = request_firmware(&firmware, voice_firmware[mode], voice->apm->dev);
++	ret = request_firmware(&firmware, probe ?
++			(mode == 1 ? "qcom/sm8550/meizu/meter/voice-earpiece.mzv" :
++				     "qcom/sm8550/meizu/meter/voice-speaker.mzv") :
++			voice_firmware[mode], voice->apm->dev);
+ 	if (ret)
+ 		return ret;
+ 
+@@ -339,8 +415,8 @@
+ 	config_size = le32_to_cpu(header->config_size);
+ 	if (le32_to_cpu(header->magic) != MEIZU_VOICE_MAGIC ||
+ 	    !num || num > MEIZU_VOICE_MAX_SUBGRAPHS ||
+-	    !open_size || open_size > MEIZU_VOICE_DMA_SIZE ||
+-	    !config_size || config_size > MEIZU_VOICE_DMA_SIZE ||
++	    !open_size || open_size > MEIZU_VOICE_CFG_SIZE ||
++	    !config_size || config_size > MEIZU_VOICE_CFG_SIZE ||
+ 	    firmware->size != sizeof(*header) + num * sizeof(u32) + open_size + config_size)
+ 		goto release;
+ 
+@@ -367,7 +443,7 @@
+ 			goto release;
+ 	}
+ 
+-	ret = voice_map(voice);
++	ret = voice_map(voice, probe);
+ 	if (ret)
+ 		goto release;
+ 
+@@ -385,6 +461,8 @@
+ 				    config, config_size, true);
+ 	if (!ret)
+ 		ret = voice_set_endpoints(voice, mode);
++	if (!ret && probe)
++		ret = voice_meter_config(voice);
+ 	if (!ret)
+ 		ret = voice_manage(voice, APM_CMD_GRAPH_PREPARE);
+ 	if (!ret) {
+@@ -401,6 +479,9 @@
+ 		if (cleanup)
+ 			dev_err(voice->apm->dev, "voice graph cleanup failed: %d\n", cleanup);
+ 	} else {
++		voice->probe = probe;
++		if (probe)
++			mod_delayed_work(system_wq, &voice->probe_timeout, 30 * HZ);
+ 		WRITE_ONCE(voice->mode, mode);
+ 	}
+ release:
+@@ -422,7 +503,8 @@
+ {
+ 	struct q6apm *apm = dev_get_drvdata(dev);
+ 	struct q6apm_meizu_voice *voice = apm->voice;
+-	int mode = sysfs_match_string(voice_modes, buf);
++	bool probe = sysfs_streq(buf, "probe-earpiece") || sysfs_streq(buf, "probe-speaker");
++	int mode = sysfs_match_string(voice_modes, probe ? buf + 6 : buf);
+ 	int ret = 0;
+ 
+ 	if (mode < 0)
+@@ -434,10 +516,12 @@
+ 		if (!idr_is_empty(&apm->graph_idr))
+ 			return -EBUSY;
+ 	}
+-	if (mode != voice->mode || (!mode && (voice->graph.count || voice->map))) {
++	if (mode && (probe || voice->probe) && voice->mode)
++		return -EBUSY;
++	if (mode != voice->mode || (!mode && (voice->graph.count || voice->map || voice->ring_map || voice->pos_map))) {
+ 		ret = voice_close(voice);
+ 		if (!ret && mode)
+-			ret = voice_start(voice, mode);
++			ret = voice_start(voice, mode, probe);
+ 	}
+ 	apm->voice_owns_endpoints = voice->graph.count != 0;
+ 	if (ret)
+@@ -466,9 +550,76 @@
+ }
+ static DEVICE_ATTR_WO(voice_mute);
+ 
++static void voice_probe_timeout(struct work_struct *work)
++{
++	struct q6apm_meizu_voice *voice = container_of(to_delayed_work(work),
++					struct q6apm_meizu_voice, probe_timeout);
++	struct q6apm *apm = voice->apm;
++
++	guard(mutex)(&apm->graph_lock);
++	if (voice->probe && !delayed_work_pending(&voice->probe_timeout)) {
++		voice_close(voice);
++		apm->voice_owns_endpoints = voice->graph.count != 0;
++	}
++}
++
++/* Read the DSP write cursor twice. No movement is distinct from silence.
++ * Only publish 200-ms statistics, never samples or physical addresses.
++ */
++static ssize_t voice_tx_level_show(struct device *dev, struct device_attribute *attr,
++				   char *buf)
++{
++	struct q6apm *apm = dev_get_drvdata(dev);
++	struct q6apm_meizu_voice *voice = apm->voice;
++	u32 *pos;
++	s16 *ring;
++	u32 last = 0, frames = 0, peak = 0, words = 0, changes = 0;
++	u64 energy = 0;
++	int n;
++
++	guard(mutex)(&apm->graph_lock);
++	if (!voice->probe || !voice->mode || !voice->ring_map || !voice->pos_map)
++		return -ENODATA;
++	pos = voice->dma_buf + VOICE_POS_OFFSET;
++	ring = voice->dma_buf + VOICE_RING_OFFSET;
++	for (n = 0; n <= 40; n++) {
++		u32 seq, now;
++
++		if (n)
++			usleep_range(5000, 5500);
++		seq = READ_ONCE(pos[0]);
++		dma_rmb();
++		now = READ_ONCE(pos[1]);
++		dma_rmb();
++		if (!seq || seq != READ_ONCE(pos[0]))
++			continue;
++		if (now >= SZ_8K || (now & 1))
++			return -EPROTO;
++		if (!frames || frames == seq) {
++			frames = seq;
++			last = now;
++			continue;
++		}
++		changes++;
++		while (last != now && words < SZ_64K) {
++			int sample = READ_ONCE(ring[last / 2]);
++
++			peak = max_t(u32, peak, abs(sample));
++			energy += (u64)(sample * sample);
++			words++;
++			last = (last + 2) % SZ_8K;
++		}
++		frames = seq;
++	}
++	return sysfs_emit(buf, "frame=%u words=%u peak16=%u mean_square16=%llu updates=%u\n",
++			  frames, words, peak, words ? div_u64(energy, words) : 0, changes);
++}
++static DEVICE_ATTR_ADMIN_RO(voice_tx_level);
++
+ static struct attribute *voice_attrs[] = {
+ 	&dev_attr_voice_route.attr,
+ 	&dev_attr_voice_mute.attr,
++	&dev_attr_voice_tx_level.attr,
+ 	NULL,
+ };
+ ATTRIBUTE_GROUPS(voice);
+@@ -534,6 +685,7 @@
+ 	voice->apm = apm;
+ 	spin_lock_init(&voice->reply_lock);
+ 	init_completion(&voice->reply);
++	INIT_DELAYED_WORK(&voice->probe_timeout, voice_probe_timeout);
+ 
+ 	apm->voice = voice;
+ 	ret = sysfs_create_groups(&apm->dev->kobj, voice_groups);
+@@ -565,6 +717,7 @@
+ 		return;
+ 
+ 	sysfs_remove_groups(&apm->dev->kobj, voice_groups);
++	cancel_delayed_work_sync(&voice->probe_timeout);
+ 	guard(mutex)(&apm->graph_lock);
+ 	if (voice->port) {
+ 		if (voice_close(voice))

@@ -1,0 +1,37 @@
+probe=input
+mode earpiece
+mute 0 frame/words/peak16/ms16 [(65561, 21792, 10, 7, 40), (131081, 21888, 14, 9, 40)]
+mute 1 frame/words/peak16/ms16 [(30, 21792, 0, 0, 40), (15, 21792, 0, 0, 40)]
+idle route off
+probe=post
+mode earpiece
+mute 0 frame/words/peak16/ms16 [(0, 0, 0, 0, 0), (0, 0, 0, 0, 0)]
+mute 1 frame/words/peak16/ms16 [(0, 0, 0, 0, 0), (0, 0, 0, 0, 0)]
+idle route off
+probe=input
+mode speaker
+mute 0 frame/words/peak16/ms16 [(65552, 21408, 12, 11, 40), (81, 21408, 9, 7, 40)]
+mute 1 frame/words/peak16/ms16 [(3, 21312, 0, 0, 40), (25, 21312, 0, 0, 40)]
+idle route off
+probe=post
+mode speaker
+mute 0 frame/words/peak16/ms16 [(0, 0, 0, 0, 0), (0, 0, 0, 0, 0)]
+mute 1 frame/words/peak16/ms16 [(0, 0, 0, 0, 0), (0, 0, 0, 0, 0)]
+idle route off
+earpiece verified mute 1
+earpiece verified mute 0
+earpiece verified mute 1
+earpiece verified mute 0
+earpiece verified mute 1
+speaker verified mute 1
+speaker verified mute 0
+speaker verified mute 1
+speaker verified mute 0
+speaker verified mute 1
+route after test: off
+0
+off
+active
+active
+active
+[    2.052450] TX3: original boot default restored
