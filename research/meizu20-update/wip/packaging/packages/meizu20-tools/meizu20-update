@@ -1,0 +1,248 @@
+#!/usr/bin/python3 -I
+"""Verify signed, reversible Meizu 20 userspace bundles. No block device operations."""
+import argparse
+import base64
+import fcntl
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import stat
+import subprocess
+import tempfile
+import zipfile
+
+HERE = Path(__file__).resolve().parent
+SIGNERS = HERE / "update-signers"
+NAMESPACE = "marathon-meizu20-update-v1"
+DEVICE = "meizu-meizu20"
+SHELL = {"marathon-shell", "marathon-icon-theme", "shoal-pilot"}
+ALLOWED = SHELL | {"meizu20-tools"}
+DB = Path("/usr/lib/apk/db/installed")
+WORLD = Path("/etc/apk/world")
+STATE = Path("/var/lib/meizu20-update")
+LIMIT = 512 * 1024 * 1024
+RUNTIME = {"apk", "libapk.so.3.0.0"}
+
+
+def require(ok, message):
+    if not ok:
+        raise ValueError(message)
+
+
+def inventory(path):
+    result = {}
+    for block in path.read_text().strip().split("\n\n"):
+        fields = dict(line.split(":", 1) for line in block.splitlines()
+                      if line.startswith(("P:", "V:", "C:")))
+        name = fields["P"]
+        require(name not in result, "软件包数据库重复")
+        result[name] = [fields["V"], fields["C"]]
+    return result
+
+
+def check_manifest(m):
+    require(m["schema"] == 1 and m["device"] == DEVICE and m["kind"] == "userspace",
+            "仅支持魅族 20 用户空间升级")
+    names = set(m["before"])
+    require(names == set(m["after"]) and names and names <= ALLOWED, "软件包范围不支持")
+    require(m["before"] != m["after"], "两个构建相同")
+    for side in ("before", "after"):
+        for version, ident in m[side].values():
+            require(re.fullmatch(r"[0-9A-Za-z._+~-]{1,90}", version)
+                    and re.fullmatch(r"Q1[A-Za-z0-9+/]{27}=", ident), "无效软件包标识")
+    expected = RUNTIME | {f"{side}/{name}-{ver}.apk" for side in ("before", "after")
+                          for name, (ver, _) in m[side].items()}
+    require(set(m["files"]) == expected, "缺少正向包或回退包")
+    for key in ("source", "target"):
+        require(re.fullmatch("[0-9a-f]{7,40}", m[key]), "无效构建提交")
+
+
+def check_armor(data):
+    # Match the exact LF-terminated armor emitted by our OpenSSH packager.
+    lines = data.split(b"\n")
+    require(len(lines) >= 4 and lines[0] == b"-----BEGIN SSH SIGNATURE-----"
+            and lines[-2:] == [b"-----END SSH SIGNATURE-----", b""], "签名封装错误")
+    body = b"".join(lines[1:-2])
+    encoded = base64.b64encode(base64.b64decode(body, validate=True))
+    require(lines[1:-2] == [encoded[i:i+70] for i in range(0, len(encoded), 70)],
+            "签名编码错误")
+
+
+def verify(file, dest=None):
+    # Only two small entries are read until the signature has been verified.
+    size = os.fstat(file.fileno()).st_size
+    require(0 < size <= LIMIT, "文件大小不支持")
+    with zipfile.ZipFile(file) as z, tempfile.TemporaryDirectory() as temporary:
+        require(len(z.infolist()) <= 12 and all(i.compress_type == zipfile.ZIP_STORED
+                and i.file_size == i.compress_size for i in z.infolist()), "不支持的升级包结构")
+        require(len(set(z.namelist())) == len(z.infolist())
+                and all(i.orig_filename == i.filename for i in z.infolist()), "升级包条目重复或异常")
+        for key in ("manifest.json", "manifest.sig"):
+            require(0 < z.getinfo(key).file_size < 16384, "无效清单")
+        raw = z.read("manifest.json")
+        sig = Path(temporary) / "manifest.sig"
+        armor = z.read("manifest.sig")
+        check_armor(armor)
+        sig.write_bytes(armor)
+        result = subprocess.run(["/usr/bin/ssh-keygen", "-Y", "verify", "-f", SIGNERS,
+                                 "-I", "meizu20", "-n", NAMESPACE, "-s", sig], input=raw,
+                                capture_output=True, timeout=10)
+        require(result.returncode == 0, "签名验证失败")
+        m = json.loads(raw)
+        check_manifest(m)
+        require(sorted(z.namelist()) == sorted([*m["files"], "manifest.json", "manifest.sig"]),
+                "升级包有缺件、重复或多余文件")
+        for key, digest in m["files"].items():
+            with z.open(key) as stream:
+                if dest is None:
+                    actual = hashlib.file_digest(stream, "sha256").hexdigest()
+                else:
+                    path = dest / key
+                    path.parent.mkdir(exist_ok=True)
+                    with path.open("xb") as output:
+                        shutil.copyfileobj(stream, output, 1024 * 1024)
+                    with path.open("rb") as saved:
+                        actual = hashlib.file_digest(saved, "sha256").hexdigest()
+                require(actual == digest, "文件校验失败")
+    return m, hashlib.sha256(raw).hexdigest()
+
+
+def direction(m, db):
+    require(db["linux-meizu-meizu20"] == m["kernel"], "内核构建不匹配，请使用配套升级包")
+    require("device-meizu-meizu20-marathon" in db, "机型不匹配")
+    for side in ("before", "after"):
+        if all(db.get(name) == ident for name, ident in m[side].items()):
+            return side
+    raise ValueError("当前安装的构建与升级包不匹配")
+
+
+def atomic(path, data):
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as f:
+        f.write(data)
+        if path.exists():
+            os.fchmod(f.fileno(), stat.S_IMODE(path.stat().st_mode))
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(f.name, path)
+    directory = os.open(path.parent, os.O_DIRECTORY)
+    try:
+        os.fsync(directory)
+    finally:
+        os.close(directory)
+
+
+def check_pending(directory):
+    require(not (directory / "pending").exists(), "上次升级中断，需先恢复，请勿重启")
+
+
+def transact(directory, m, source, root=Path("/")):
+    check_pending(directory)
+    # Only called after verifying and staging every byte in a private directory.
+    database = root / "usr/lib/apk/db/installed"
+    world = root / "etc/apk/world"
+    saved = world.read_bytes()
+    initial = inventory(database)
+    require(direction(m, initial) == source, "安装状态有变，请重新检查")
+    dest = "after" if source == "before" else "before"
+    runtime = directory / "apk"
+    runtime.chmod(0o700)
+    env = dict(PATH="/usr/bin:/usr/sbin:/bin:/sbin", LC_ALL="C", LD_LIBRARY_PATH=str(directory))
+
+    def run(*args):
+        result = subprocess.run([runtime, *args], env=env, capture_output=True, text=True)
+        if result.returncode:
+            raise ValueError("APK 操作失败 " + (result.stderr or result.stdout)[-350:])
+        return result.stdout + result.stderr
+
+    def apply(side, simulate):
+        folder = directory / side
+        index = folder / "Packages.adb"
+        if not index.exists():
+            run("mkndx", "--allow-untrusted", "-o", index, *sorted(folder.glob("*.apk")))
+        pins = [name + "><" + ident for name, (_, ident) in m[side].items()]
+        report = run("--root", root, "--arch", "aarch64", "--no-network", "--no-scripts",
+                     "--no-commit-hooks", "--repositories-file", "/dev/null", "--allow-untrusted",
+                     "-X", index, "add", *(["--simulate"] if simulate else []), *pins)
+        if simulate:
+            changes = re.findall(r"^\(\s*\d+/\s*\d+\) (\S+) (\S+)", report, re.M)
+            expected = {n for n in m[side] if initial[n] != m[side][n]}
+            require({n for _, n in changes} == expected and
+                    all(op in ("Replacing", "Upgrading", "Downgrading") for op, _ in changes),
+                    "模拟升级超出允许范围或包不可用")
+        else:
+            atomic(world, saved)
+            require(inventory(database) == {**initial, **m[side]}, "安装后构建核对失败")
+
+    apply(dest, True)
+    atomic(directory / "world.saved", saved)
+    atomic(directory / "pending", source.encode())
+    os.sync()
+    try:
+        apply(dest, False)
+    except Exception as error:
+        try:
+            apply(source, False)
+        except Exception as recovery:
+            raise ValueError("回退未完成，勿重启，请保留升级目录检查") from recovery
+        (directory / "pending").unlink()
+        raise ValueError("安装失败，已回退软件包。 " + str(error)) from error
+    finally:
+        if world.read_bytes() != saved:
+            atomic(world, saved)
+    os.sync()
+    (directory / "pending").unlink()
+    os.sync()
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("action", choices=["inspect", "apply"])
+    parser.add_argument("file", type=Path)
+    parser.add_argument("token", nargs="?")
+    args = parser.parse_args()
+    os.umask(0o077)
+    release = Path("/usr/lib/os-release").read_text()
+    require('IMAGE_ID=meizu-meizu20' in release.splitlines() and
+            'VARIANT_ID=marathon' in release.splitlines(), "仅支持魅族 20 Marathon")
+    fd = os.open(args.file, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, "rb") as file:
+        info = os.fstat(fd)
+        require(stat.S_ISREG(info.st_mode), "请选择本地文件")
+        if args.action == "inspect":
+            m, digest = verify(file)
+            side = direction(m, inventory(DB))
+            target = "after" if side == "before" else "before"
+            return dict(token=digest + "." + side, rollback=side == "after",
+                        packages=", ".join(sorted(m["before"])), size=info.st_size,
+                        start=m["source" if side == "before" else "target"][:9],
+                        end=m["target" if target == "after" else "source"][:9])
+        require(os.geteuid() == 0 and args.token, "需要管理员授权")
+        require(shutil.disk_usage("/var").free > info.st_size * 4 + 512 * 1024**2, "可用空间不足")
+        STATE.mkdir(mode=0o700, parents=True, exist_ok=True)
+        with (STATE / "lock").open("w") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            stage = STATE / "stage"
+            check_pending(stage)
+            if stage.exists():
+                shutil.rmtree(stage)
+            stage.mkdir()
+            try:
+                m, digest = verify(file, stage)
+                side = direction(m, inventory(DB))
+                require(args.token == digest + "." + side, "文件或系统已变化，请重新检查")
+                transact(stage, m, side)
+            finally:
+                if not (stage / "pending").exists():
+                    shutil.rmtree(stage)
+    return dict(done=True)
+
+
+if __name__ == "__main__":
+    try:
+        print(json.dumps(main()))
+    except Exception as e:
+        print(json.dumps({"error": str(e)[:450]}))
+        raise SystemExit(1)

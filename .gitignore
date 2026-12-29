@@ -63,3 +63,6 @@ tests/screenshots/
 # carries per-device MEID/SOC-ID) and by NXP uuu. Machine-specific, not ours.
 hwparam.json
 *.inputlog
+
+# Local trust configuration for the offline update lab
+/research/meizu20-update/wip/packaging/packages/meizu20-tools/update-signers
