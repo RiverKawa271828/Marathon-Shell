@@ -32,7 +32,7 @@
 # modprobe config to allow both the PAS remoteprocs and IPA to probe.
 pkgname=device-meizu-meizu20-marathon
 pkgver=1.0.0
-pkgrel=41
+pkgrel=42
 pkgdesc="Meizu 20 Marathon session, UI profile and hardware services"
 url="https://github.com/RiverKawa271828/Marathon-Shell"
 arch="aarch64"
@@ -280,6 +280,9 @@ package() {
 		install -Dm644 "$srcdir/$t.conf" "$pkgdir/usr/lib/tmpfiles.d/$t.conf"
 	done
 
+	# A checked image is only reusable until reboot.
+	printf '%s\n' 'R! /var/lib/meizu20-local-update/checked-image - - - -' > "$pkgdir/usr/lib/tmpfiles.d/meizu20-checked-image.conf"
+
 	# Runtime power soft-config (nura r109-r113): THP madvise, cpuidle
 	# menu guard, uclamp policy, and background.slice pinned to A510 (cpu0-2).
 	install -Dm755 "$srcdir/meizu-power-config.sh" "$pkgdir/usr/lib/meizu20/meizu-power-config.sh"
@@ -427,7 +430,7 @@ c3e113e000434023369e7aea4efecaec03e7d3a8f88117d03a6f8b93038018699eace7f2234aec7e
 c33bd7cb8e0054144701c76db456c64c92f3631dabfd481a9ad47319a8edd868302514b2c692d2050d25c4cf4df34f82df5d1a7994436a591cc185e8ee7400b1  qbootctl-meizu.service
 1b110900f88d609d8e555102c653bb21948149db6c9d07547b8d5e4de1f4ece4204ae5c85a027f6654a9b72ccddbc5668183c7845cb95c7dd74030397788dfc7  devshell.service
 384c3b2b4043e33a1a7f81ac27eb90aa2e0b959253aa3d171e157470ab3b855506a4d7f261e1d68b484b1d9822098acb50824f1ae0c16ba4f2f93d1d0c9d4b50  meizu20-retire-mmrescue.conf
-1329c090c7ca8b2900e97ca93f8821a716e2aeeb1475e92386a9b4ad82c8269d3bf0af9a5e23ccfa9bce30c8bc0d81cd7cc76487e715ce9b476d665cb108b7f3  meizu-power-config.sh
+d302105f6fcd67a8e1ecc3a59b7fe97b8b0edd6524a74f7d48546592506d155216f55c1d2429291113ea0206bcbcf97b16ba2985c44529e4c035345590dc1376  meizu-power-config.sh
 01d9e0133ac19d28fabd7f37d89ba2f5e523f6380ba83dae0a585bc1a8cd8dd5a67f0c9a285fff0fa3afee0b882c8fb8c2313d809b24757649cf1034ad074915  meizu-power-config.service
 f56bae21485fb2a174d5fad5373a069ea2965b1982de34bfe9ad9a253b32b56b127c28270529509aed2fbd0ae8a8f283e615118390f8752086fc08d48fe4e673  meizu-background-a510.conf
 e6f419ddc7073856663605926b2e7b63d9d658c5b11bf781aee65125a7bde995614cb79ea1c9fa105a9e2788126b2fa0804c6f7e1f5509e610a350b77c1c75bd  fprintd-vdev.conf

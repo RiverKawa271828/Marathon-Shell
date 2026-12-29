@@ -168,7 +168,7 @@ debugfs -R 'cat /etc/fstab' "$ROOT_RAW" 2>/dev/null | grep -q "^UUID=$ROOT_UUID 
     echo "error: /etc/fstab in the root image does not carry root UUID $ROOT_UUID" >&2
     exit 1
 }
-bash "$SCRIPT_DIR/assemble-meizu20-esp.sh" "$WORK" "$ROOT_UUID"
+bash "$SCRIPT_DIR/assemble-meizu20-esp.sh" "$WORK" "$ROOT_UUID" "$VERSION" "$IMG_VERSION"
 RAW_ESP="$WORK/meizu20.esp.img"
 mkdir -p "$DEST"
 mv "$RAW_ESP" "$DEST/$NAME.esp.img"

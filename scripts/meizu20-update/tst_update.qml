@@ -65,9 +65,13 @@ TestCase {
             compare(page.nextAction, action)
             verify(page.operationLabel(action).length > 0)
         }
+        localUpdate.state = "kernel-checked"
+        verify(findChild(page, "deleteIncomplete").visible)
+        compare(findChild(page, "deleteIncomplete").text, "取消并清理预检缓存")
         localUpdate.state = "trial-incomplete"
         verify(findChild(page, "deleteIncomplete").visible)
         localUpdate.state = "trial-active"
+        verify(findChild(page, "chooseUpdate").visible)
         verify(!findChild(page, "deleteIncomplete").visible)
         localUpdate.busy = true
         verify(page.updating)

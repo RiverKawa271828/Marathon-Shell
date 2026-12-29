@@ -13,6 +13,7 @@ import tarfile
 import tempfile
 
 import boottrial
+import planner
 import toolbox
 from planner import unpack as toolbox_unpack, DB, SCRIPTS, TRIGGERS, GIB, archives, plan, require, version
 
@@ -112,15 +113,18 @@ def inspect_or_prepare(root, folder, stage, expected=None):
     if tx.exists():
         require((tx/'state').read_text() in ('installed','restored'), '已有未完成事务，请查询升级状态')
     require(shutil.disk_usage(root).free >= 6 * GIB, '根分区需要至少 6 GiB 空闲空间')
-    hashes = archives(folder)
+    hashes = archives(folder,expected)
     token = hashlib.sha256(json.dumps(hashes,sort_keys=True).encode()).hexdigest()
     require(expected is None or token == expected, '预检后升级文件已变化，请重新检查')
-    with tempfile.TemporaryDirectory(dir=STATE if stage else root/'var/lib') as td:
+    with tempfile.TemporaryDirectory(dir=STATE) as td:
         work = Path(td)
         new = work/'new'
         new.mkdir()
         initial_db = identity(root/DB)
         report = plan(root,folder,work,new,hashes,stage)
+        if not stage:
+            require(initial_db == identity(root/DB), '分析时软件包数据库已变化')
+            planner.cache_checked(work,hashes,folder)
         if report is None:
             return
         require(initial_db == identity(root/DB), '分析时软件包数据库已变化')
@@ -234,7 +238,7 @@ def update_toolbox(root, folder, checked):
     require(not tx.exists() or ((tx/'state').read_text() in ('installed','restored')
             and not (tx/'next').exists()), '请先完成当前升级事务')
     require(shutil.disk_usage(root).free >= 6*GIB, '根分区需要至少 6 GiB 空闲空间')
-    hashes = archives(folder)
+    hashes = archives(folder,checked)
     require(checked and checked == toolbox.token(hashes), '三件套已变化，请重新检查')
     with tempfile.TemporaryDirectory(dir=STATE) as tmp:
         work = Path(tmp)
@@ -280,7 +284,7 @@ def update_toolbox(root, folder, checked):
 def main():
     parser = argparse.ArgumentParser(description='魅族 20 本地保数据升级',
         epilog='check 只检查，upgrade 准备并安排下次启动升级，status 查看结果，cancel 取消，rollback 安排回退。')
-    parser.add_argument('action', choices=['toolbox-update','check','upgrade','prepare','install','rollback','cancel','status','offline','restart',*boottrial.ACTIONS])
+    parser.add_argument('action', choices=['expire-cache','clear-cache','toolbox-update','check','upgrade','prepare','install','rollback','cancel','status','offline','restart',*boottrial.ACTIONS])
     parser.add_argument('--checked')
     parser.add_argument('--gui', action='store_true')
     parser.add_argument('folder', type=Path, nargs='?')
@@ -298,15 +302,22 @@ def main():
             '状态目录权限异常')
     with (STATE/'lock').open('a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        if args.action not in (*boottrial.ACTIONS, 'status','restart'):
+        planner.expire_cache()
+        if args.action=='expire-cache':
+            return
+        if args.action in ('clear-cache','cancel'):
+            planner.clear_cache()
+            if args.action=='clear-cache':
+                return
+        boottrial.select_slot()
+        if args.action not in (*boottrial.ACTIONS, 'status','restart','check'):
             require(not os.path.lexists(boottrial.SLOT) and not boottrial.running(),
                     '已有独立启动系统，请先查询升级状态')
-        if (args.action in ('status','check') and not os.path.lexists(boottrial.SLOT)
-                and not boottrial.running() and not os.path.lexists(MARK)
+        if (args.action in ('status','check') and not os.path.lexists(MARK)
                 and not os.path.lexists('/etc/system-update')
                 and (not tx.exists() or (tx/'state').read_text() in ('installed','restored'))):
             pending = boottrial.interrupted()
-            if pending:
+            if pending and (not boottrial.SLOT.exists() or boottrial.status()[0]=='trial-active'):
                 detail = boottrial.incomplete_message(pending)
                 if args.action == 'check':
                     print(detail)
@@ -315,6 +326,8 @@ def main():
                     print(json.dumps(dict(state='trial-incomplete',error=detail)) if args.gui else detail)
                 return
         if args.action == 'check':
+            if boottrial.SLOT.exists() or boottrial.running():
+                require(boottrial.status()[0]=='trial-active','请先处理当前升级任务或从默认系统启动')
             inspect_or_prepare(root,args.folder or Path.cwd(),False,args.checked)
             return
         if args.action=='toolbox-update':

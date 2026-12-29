@@ -18,7 +18,7 @@ BAT = Path("/sys/class/power_supply/qcom-battmgr-bat")
 DEBUG = Path("/sys/kernel/debug")
 PLATFORM = Path("/sys/bus/platform/devices")
 SOC = ("apss", "modem", "adsp", "cdsp", "aosd", "cxsd")
-DEVICES = ("1d84000.ufshc", "a600000.usb", "a9c000.serial", "898000.serial",
+DEVICES = ("3f40000.ipa", "1d84000.ufshc", "a600000.usb", "a9c000.serial", "898000.serial",
            "ae00000.display-subsystem", "ae95000.phy", "af00000.clock-controller",
            "3d00000.gpu", "1c00000.pcie")
 
@@ -141,6 +141,11 @@ def snapshot():
     for path in DEBUG.glob("pcie@*/link_transition_count"):
         for state, count in re.findall(r"(L[\d.s]+) transition count: (\d+)", read(path)):
             result[f"{path.parent.name}.{state}"] = int(count)
+    for iface in Path("/sys/class/net").glob("qmapmux*"):
+        for field in ("rx_packets", "tx_packets"):
+            value = read(iface/"statistics"/field)
+            if value.isdigit():
+                result[iface.name+"."+field] = int(value)
     for name in ("rx_packets", "tx_packets"):
         value = read(Path("/sys/class/net/wlp1s0/statistics") / name)
         if value.isdigit():

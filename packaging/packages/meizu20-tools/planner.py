@@ -1,6 +1,9 @@
 """Build a userspace transaction from one local Marathon image set."""
 import base64
 import hashlib
+import json
+import shutil
+import time
 import os
 from pathlib import Path
 import re
@@ -35,11 +38,23 @@ def version(data):
     return number
 
 
-def archives(folder):
+def archives(folder, expected=None):
     roots = list(folder.glob('meizu20-duranium-*.root.ext4.zst.zip'))
     require(len(roots) == 1, '请选择只含一套原版 ZIP 的目录')
     base = roots[0].name.removesuffix('.root.ext4.zst.zip')
     require(re.fullmatch(r'meizu20-duranium-[0-9]{8}-[0-9a-f]{7,40}', base), '镜像文件名不符合规范')
+    expire_cache()
+    if expected and CACHE.exists():
+        info = json.loads((CACHE/'info').read_text())
+        import toolbox
+        hashes = info['hashes']
+        if (expected==toolbox.token(hashes) and base+'.mu.img' in hashes and
+                info['sources']=={key:signature(folder/(key+'.zip')) for key in hashes}):
+            return hashes
+        clear_cache()
+        raise ValueError('预检后升级包已变化，请重新检查')
+    if not expected:
+        clear_cache()
     result = {}
     for suffix in ('mu.img', 'esp.img', 'root.ext4.zst'):
         member = base + '.' + suffix
@@ -51,7 +66,76 @@ def archives(folder):
     return result
 
 
+# The parent is mode 0700 and all access is under the updater lock.
+CACHE = Path('/var/lib/meizu20-local-update/checked-image')
+TTL = 1800
+
+
+def signature(path):
+    st = path.lstat()
+    require(stat.S_ISREG(st.st_mode), '预检文件类型异常')
+    return [st.st_dev,st.st_ino,st.st_size,st.st_mtime_ns,st.st_ctime_ns]
+
+
+def clear_cache():
+    if CACHE.is_dir() and not CACHE.is_symlink():
+        shutil.rmtree(CACHE)
+
+
+def expire_cache():
+    if not os.path.lexists(CACHE):
+        return
+    try:
+        info = json.loads((CACHE/'info').read_text())
+        if (info['boot']==Path('/proc/sys/kernel/random/boot_id').read_text()
+                and 0 <= time.clock_gettime(time.CLOCK_BOOTTIME)-info['start'] < TTL):
+            return
+    except (ValueError,KeyError,TypeError,OSError):
+        pass
+    clear_cache()
+
+
+def cache_checked(work,hashes,folder):
+    clear_cache()
+    CACHE.mkdir(mode=0o700)
+    try:
+        for name in ('root.ext4','esp.img'):
+            (work/name).rename(CACHE/name)
+        info = dict(hashes=hashes,sources={key:signature(folder/(key+'.zip')) for key in hashes},
+                    start=time.clock_gettime(time.CLOCK_BOOTTIME),
+                    boot=Path('/proc/sys/kernel/random/boot_id').read_text(),
+                    files={n:signature(CACHE/n) for n in ('root.ext4','esp.img')})
+        (CACHE/'info').write_text(json.dumps(info))
+        # No process polls the phone while the user reads the preflight.
+        if Path('/run/systemd/system').is_dir():
+            subprocess.run(['systemd-run','--quiet','--collect','--on-active=30min',
+                            '/usr/bin/python3','-IB','/usr/libexec/meizu20-update.pyz','expire-cache'],
+                           check=True,timeout=10)
+    except BaseException:
+        clear_cache()
+        raise
+
+
+def reuse(work,hashes):
+    if not CACHE.exists():
+        return None
+    info = json.loads((CACHE/'info').read_text())
+    try:
+        if info['hashes']!=hashes:
+            return None
+        for name in ('root.ext4','esp.img'):
+            require(signature(CACHE/name)==info['files'][name],'预检缓存已变化，请重新检查')
+        (CACHE/'root.ext4').rename(work/'root.ext4')
+        print('正在使用已验证的镜像，无需再次解压。',flush=True)
+        return (CACHE/'esp.img').read_bytes()
+    finally:
+        clear_cache()
+
+
 def unpack(folder, hashes, work):
+    cached = reuse(work,hashes)
+    if cached is not None:
+        return cached
     # Bound sparse expansion even for an invalid zstd frame.
     def limit():
         resource.setrlimit(resource.RLIMIT_FSIZE, (32*GIB, 32*GIB))
@@ -209,7 +293,11 @@ def plan(root, folder, work, new, hashes, stage=False):
     esp = unpack(folder, hashes, work)
     image = work/'root.ext4'
     import toolbox
-    if toolbox.offer(root, image, esp, hashes, stage):
+    import boottrial
+    independent = boottrial.running()
+    if not stage:
+        (work/'esp.img').write_bytes(esp)
+    if not independent and toolbox.offer(root, image, esp, hashes, stage):
         return None
     for name in (DB, SCRIPTS, TRIGGERS, RELEASE, EXTENSION, UNITS):
         path = new/name
@@ -219,9 +307,8 @@ def plan(root, folder, work, new, hashes, stage=False):
     current, target = [version((d/RELEASE).read_text()) for d in (root,new)]
     require(target > current, f'当前 {current}，目标 {target}，请选择更新的系统')
     print(f'{current} → {target}，正在核对启动环境和软件包…', flush=True)
-    if boot_changed(root, image, esp):
+    if independent or boot_changed(root, image, esp):
         require(not stage, '启动文件已变化，请重新检查并确认包含内核的升级')
-        import boottrial
         boottrial.check_candidate(root, image, esp, work)
         print('本次升级包含启动文件。确认后将写入 recovery_a，保留旧系统启动项。')
         print('KERNEL=' + toolbox.token(hashes))
@@ -266,7 +353,8 @@ def plan(root, folder, work, new, hashes, stage=False):
         if name in after and not (new/name).is_symlink():
             (new/name).chmod(metadata(after[name])[0])
         verify_file(new/name,after.get(name))
-    image.unlink()
+    if stage:
+        image.unlink()
     paths = sorted(changes | {DB,SCRIPTS,TRIGGERS,RELEASE,EXTENSION,UNITS})
     print(f'{current} → {target} · {len(paths)} 个系统文件，保留本机工具箱和用户数据',flush=True)
     return dict(source=current,target=target,paths=paths,archives=hashes)

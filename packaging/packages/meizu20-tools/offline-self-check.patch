@@ -150,7 +150,7 @@ index 0000000..3fa35a5
 +                 "upgrade":tr2("确认升级", "Trust files and schedule update"),
 +                 "install":tr2("安排下次启动升级", "Schedule update"),
 +                 "rollback":tr2("安排下次启动回退", "Schedule rollback"),
-+                 "cancel":tr2("取消下次启动任务", "Cancel scheduled action")})[op] || tr2("整机自检", "Device self-check")
++                 "clear-cache":tr2("取消并清理预检缓存", "Cancel and clear checked files"), "cancel":tr2("取消下次启动任务", "Cancel scheduled action")})[op] || tr2("整机自检", "Device self-check")
 +    }
 +    Dialogs.FolderDialog {
 +        id: picker
@@ -277,8 +277,8 @@ index 0000000..3fa35a5
 +        }
 +        ActionButton {
 +            enabled: page.ready && !page.busy && !page.updating && page.phase !== "pending"
-+            visible: !page.trial && page.phase !== "resume"
-+            highlighted: true
++            visible: (!page.trial || page.phase === "trial-active") && page.phase !== "resume"
++            highlighted: true; objectName: "chooseUpdate"
 +            text: page.tr2("选择升级包并检查", "Select update folder")
 +            onClicked: { picker.action = "check"; picker.open() }
 +        }
@@ -314,10 +314,10 @@ index 0000000..3fa35a5
 +        }
 +        ActionButton {
 +            objectName: "deleteIncomplete"
-+            visible: page.phase === "trial-incomplete"
++            visible: ["checked","kernel-checked","toolbox","trial-incomplete"].includes(page.phase)
 +            enabled: !page.busy && !page.updating
-+            text: page.operationLabel("discard-incomplete")
-+            onClicked: auth.request("discard-incomplete")
++            text: page.operationLabel(page.phase === "trial-incomplete" ? "discard-incomplete" : "clear-cache")
++            onClicked: auth.request(page.phase === "trial-incomplete" ? "discard-incomplete" : "clear-cache")
 +        }
 +        ActionButton {
 +            visible: page.phase === "trial-base"
@@ -728,7 +728,7 @@ index bfd63c4..a4b80d6 100644
 +		const bool staging = op == "toolbox-update" || op == "upgrade" || op == "kernel-upgrade";
 +		const bool writeMenu = op == "kernel-resume" || op == "trial-confirm" || op == "trial-revert";
 +		const bool resume = op == "resume" && state == "resume";
-+		if (op != "status" && !preview && !resume && !(op == "toolbox-update" && state == "toolbox") && !(op == "upgrade" && state == "checked")
++		if (op != "status" && op != "clear-cache" && !preview && !resume && !(op == "toolbox-update" && state == "toolbox") && !(op == "upgrade" && state == "checked")
 +		    && !(op == "restart" && QStringList{"pending","trial-enabled","trial-return","trial-confirmed"}.contains(state))
 +		    && !(op == "kernel-upgrade" && state == "kernel-checked")
 +		    && !(op == "kernel-resume" && (state == "trial-base" || state == "trial-staged"))
@@ -799,7 +799,7 @@ index bfd63c4..a4b80d6 100644
 +				state = match.captured(1) == "TOOLBOX" ? "toolbox" : match.captured(1) == "KERNEL" || action == "trial-check" ? "kernel-checked" : "checked";
 +			} else message = QStringLiteral("无法确认预检结果，请更新工具箱。");
 +		}
-+		else if (action == "cancel") state.clear();
++		else if (action == "cancel" || action == "clear-cache") state.clear();
 +		else state = "pending";
 +		action.clear();
 +		emit changed();

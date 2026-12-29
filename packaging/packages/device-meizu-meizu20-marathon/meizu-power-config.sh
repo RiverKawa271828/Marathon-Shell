@@ -31,6 +31,24 @@ case " $(cat /proc/cmdline) " in
 		if [ -w "$usb_control" ]; then
 			echo auto > "$usb_control" && log "DWC3 runtime PM -> auto"
 		fi
+		# Release UFS votes sooner after short bursts. Keep SLEEP/HIBERN8,
+		# link wakeup and the board's s2idle policy intact.
+		for lun in /sys/block/sd*/device/power; do
+			case "$(readlink -f "$lun")" in
+				*/1d84000.ufshc/host*/target*/*/power) ;;
+				*) continue ;;
+			esac
+			[ "$(cat "$lun/control")" = auto ] || continue
+			[ "$(cat "$lun/autosuspend_delay_ms")" = 2000 ] || continue
+			echo 750 > "$lun/autosuspend_delay_ms" && log "$lun -> 750 ms"
+		done
+		# Shorten the IPA clock tail after cellular traffic. Do not touch
+		# radio modes, IMS, packet filters, GNSS ownership or wake IRQs.
+		ipa=/sys/bus/platform/devices/3f40000.ipa/power
+		if [ -w "$ipa/autosuspend_delay_ms" ] && [ "$(cat "$ipa/control")" = auto ] &&
+		   [ "$(cat "$ipa/wakeup")" = enabled ] && [ "$(cat "$ipa/autosuspend_delay_ms")" = 500 ]; then
+			echo 200 > "$ipa/autosuspend_delay_ms" && log "IPA runtime idle -> 200 ms"
+		fi
 		;;
 esac
 
