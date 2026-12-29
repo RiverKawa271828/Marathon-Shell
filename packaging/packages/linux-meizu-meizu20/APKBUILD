@@ -27,7 +27,7 @@
 # dropped (-74.3 mW idle), and build/package narrowed to single DTB + Image.
 pkgname=linux-meizu-meizu20
 pkgver=7.4
-pkgrel=210
+pkgrel=211
 _source_tag=v7.4-r193
 _flavor="meizu-meizu20"
 pkgdesc="Mainline kernel for Meizu 20 (SM8550)"
@@ -163,7 +163,7 @@ f485822dd2ea34e26a6e61b5b9e3ebd218e67f04b29114219e088548d14389bef4502cda74804eea
 ad0090e508f90a588c0f2e1dbda627bebea2d12dfe8f8c170edca4f28f1e4f378397f8a0747c65a5f00fdeade52a42e53ba5bef0e9d31c9da024e623d898ac62  0008-dw9768-report-deferred-supplies.patch
 aa9b83d5ac951e2a5023d4480e5bfe4d381d29fc97ab719403c64d6ead5da73ac375d99b3e128175127c22c9d018d4f2f8e263d0a25c0bcf07fda2bc02f86ea8  0011-firmware-qcom-legacy-qsee-rpmb-listener.patch
 10d343a1b6eb439994d770f5084d19146de1d669971a974381a0db65359cd22bea22f1aaf1c090854d6f3a7e4197525018a94fc1099fe7161f46f379d93aeb75  0012-tee-qcomtee-allow-large-inbound-shm.patch
-f0ead8ad6d1de59b934093c842773bb6b381f730f86025cc41e893bb5d66ceb5b369d317500561ed660eb5dce8fe0b9dd6b6e4e3dc817e0bfe55c9f0ea6cc8cf  0013-meizu20-qfs4008-sensor-irq-module.patch
+834ba7b5944d229833b47a2ad1ee25632a1a256a09d01ca34138a71fdc548c116a24c2cedff2bb19b8a68af4176d64c8f7f2632a4e7ed29f2b72976770c46fcc  0013-meizu20-qfs4008-sensor-irq-module.patch
 e854fa2c5b8f14239711dcab2b0d297c42b9e55198e7c8606a16ddec27f129646bd343448c5fcf79f32a29a2d5981715a37f863ec0bc9c1f86d0aa1ae98d831b  linux-meizu-meizu20-fork-v7.4-r193.tar.gz
 aae645f97f8952eaa01bf5ff10c920ea23f46880b5f9f35811bca98d6d3b66b9a904c4cfbb2ac376cfc7f17727dc7cabbcc03ac2b31da07dea961f5c6551d243  config-meizu-meizu20.aarch64
 "
