@@ -2665,4 +2665,7 @@ rawsock_release 取消发送工作后释放目标。已验证下电后卸载、�
 - r210 首次保数据升级后，系统 26122901 已启动。拔线灭屏 300.1 秒，每 5 秒采样，均值 75.3 mA、331.2 mW，计量差 4 mAh。电池起始满电，指纹 HAL 因模块加载失败每 3 秒重启。此样本不能代表正常运行的功耗，也不能与旧版短样本直接推算续航。APSS 68.9%，MMCX 空闲 100%，AOSD/CXSD 均 0，modem 71.7%，UFS 挂起 91.3%。
 - r210 模块 trial_overlay 位于 .rodata+0xa，libfdt 拒绝未对齐的头，报 Invalid overlay_fdt header。r211 显式 __aligned(8)，云端产物符号位于 +0x10。实机临时加载修复模块，保留 trace_ipc=N 和 fd_edges。若 HAL 已停止并重建了运行目录，重启 fprintd 让其 ProtectSystem=strict 命名空间重新取得 /run/marathon-fp-vdev 写权限。修复后出现 HIT、verify delivered 和两次 vdev-enroll done。
 - 调试串口为 a9c000.serial。898000.serial 是 WCN7850 蓝牙，不能当作调试串口关闭。新菜单正常项去除调试参数，救援保留。r42 仅针对自动挂起且仍使用默认延时的设备，将 UFS LUN 等待 2000→750 ms，支持唤醒的 IPA 500→200 ms。未切换到会导致复位的 deep。需要在开机稳定、相同网络、指纹正常的条件下拔线复测，比较 APSS、AOSD、CXSD、modem、IPA、蜂窝收发包、UFS 和功耗，同时检查来电、数据和蓝牙。
-- [镜像工作流](https://github.com/RiverKawa271828/Marathon-Shell/actions/runs/52601345189)使用提交 0e72c6edd。r68 的 initramfs 会核对工具箱、包记录及内核模块。过渡到 r69 时使用本次开机有效的只读文件挂载，不能直接覆盖受校验文件。详见 scripts/meizu20-update/README.md。已使用实机启动分区副本、新装 ESP 和模拟多代事务检查回退与轮换，完整新镜像的启动和功耗仍需实测。
+- [镜像工作流](https://github.com/RiverKawa271828/Marathon-Shell/actions/runs/52601345189)使用提交 0e72c6edd。r68 的 initramfs 会核对工具箱、包记录及内核模块。过渡到 r69 时使用本次开机有效的只读文件挂载，不能直接覆盖受校验文件。详见 scripts/meizu20-update/README.md。已使用实机启动分区副本、新装 ESP 和模拟多代事务检查回退与轮换。
+- 已通过工具箱从 r210 升至 26122902 / 7.4-r211 / 设备包 r42 / 工具箱 r69。实机从 sysa 启动，recovery_a 与 confirmed.img 校验一致。系统进入 running，指纹模块自动加载，HAL 无重启。调试串口已挂起，UFS 和 IPA 延时分别为 750 和 200 ms。
+- 拔线灭屏、Wi-Fi 与蜂窝开启，连续两轮各 300.1 秒。采样分别为 56.0 mA / 246.2 mW 和 60.1 mA / 263.8 mW，平均 255.0 mW。APSS 驻留 90.0% / 89.6%，modem 92.2% / 78.1%，UFS 挂起 97.1% / 96.6%，IPA 挂起 99.7% / 99.6%，调试串口两轮均挂起 100%。全程满电，计量差均为零，不能据此推算续航或将与 r210 的差异归因于单项修改。
+- 本轮到此结束。AOSD、CXSD 驻留仍为零，蓝牙串口与 Wi-Fi PCIe 控制器未进入运行时挂起。以后再排查并在非满电状态长测，当前数据不足以判定具体阻塞原因。

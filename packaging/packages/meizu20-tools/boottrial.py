@@ -423,6 +423,10 @@ def rescue_label(work):
         base.rmdir()
 
 
+def spare_proof(folder, checksum):
+    return folder + ' ' + checksum + '\n'
+
+
 def rolling(original,work,stamp):
     vol = bootmenu.Volume(original)
     name = bootmenu.spare(vol)
@@ -435,10 +439,16 @@ def rolling(original,work,stamp):
     # Only recycle our own unreferenced files. An unrelated directory
     # entry with a matching short name must never be overwritten.
     owner = SLOT.parent/folder
-    if name=='trial' and not owner.exists():
-        owner = LEGACY
     existing = {k for k in vol.files if k[:8]==name.upper().ljust(8).encode()}
-    if existing:
+    # Discard removes the new transaction, but the restored ESP still
+    # contains the previous generation's unreferenced boot files.
+    proof = SLOT/'verified-spare'
+    if existing and not os.path.lexists(owner) and proof.is_file():
+        require(not proof.is_symlink() and proof.read_text()==spare_proof(folder,digest(original)),
+                '备用启动文件已变化')
+    elif existing:
+        if name=='trial' and not os.path.lexists(owner):
+            owner = LEGACY
         require(owner.is_dir() and not mounted(owner) and owner.resolve()==owner,'备用启动文件来源不明')
         known = bootmenu.Volume((owner/'confirmed.img').read_bytes())
         require(digest(known.buf)==json.loads((owner/'hashes').read_text())['confirmed'],
@@ -479,7 +489,18 @@ def publish_record(work):
                 and not (dest/'slot').is_mount(), '旧系统目录异常')
         for line in Path('/proc/self/mountinfo').read_text().splitlines():
             require(not Path(line.split()[4]).is_relative_to(dest),'旧系统目录仍在挂载')
-        # Only a slot absent from the current and fallback menu is recycled.
+        # rolling() checked the old owner's files against this exact ESP.
+        # Persist that proof with the *current* system, outside both the
+        # recycled directory and the candidate removed on cancellation.
+        base = json.loads((work/'hashes').read_text())['base']
+        require(base==json.loads((SLOT/'hashes').read_text())['confirmed'],
+                '当前系统启动记录已变化')
+        proof = SLOT/'verified-spare'
+        with tempfile.TemporaryDirectory(dir=SLOT) as tmp:
+            pending = Path(tmp)/proof.name
+            pending.write_text(spare_proof(dest.name,base))
+            pending.replace(proof)
+            os.sync()
         shutil.rmtree(dest)
     (work/'previous').write_text(SLOT.name if SLOT.exists() else '')
     work.rename(dest)
