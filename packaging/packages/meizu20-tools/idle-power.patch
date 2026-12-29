@@ -1,0 +1,383 @@
+diff --git a/gui/main.cpp b/gui/main.cpp
+index a4b80d6..2c7a152 100644
+--- a/gui/main.cpp
++++ b/gui/main.cpp
+@@ -145,7 +145,7 @@ public:
+ 		});
+ 	}
+ 	/* shake-trigger switch: NO privilege involved — the file is
+-	 * user-writable (tmpfiles), it only gates reaction to shakes */
++	 * user-writable (tmpfiles), it controls the accelerometer subscription */
+ 	Q_INVOKABLE void sensorSet(bool on) {
+ 		QDir().mkpath(QStringLiteral("/var/lib/ringlight"));
+ 		QFile f(SENSOR_PATH);
+@@ -228,7 +228,6 @@ static const QString MM_SERVICE = QStringLiteral("org.freedesktop.ModemManager1"
+ static const QString MM_LOCATION_IFACE =
+ 	QStringLiteral("org.freedesktop.ModemManager1.Modem.Location");
+ /* ModemManager MMModemLocationSource bits */
+-static const uint MM_SRC_3GPP = 1u << 0;
+ static const uint MM_SRC_GPS_RAW = 1u << 1;
+ static const uint MM_SRC_GPS_NMEA = 1u << 2;
+ 
+@@ -340,7 +339,7 @@ class GnssCtl : public QObject {
+ public:
+ 	using QObject::QObject;
+ 	~GnssCtl() override {
+-		stopCompass();
++		pageClosed();
+ 	}
+ 	/* called once from main(): load the persisted switch (default on) */
+ 	void load_pref() {
+@@ -348,10 +347,11 @@ public:
+ 		m_gpsOn = s.value(QStringLiteral("gps/enabled"), true).toBool();
+ 		emit gpsOnChanged();
+ 	}
+-	/* page opened: assert the GPS state against ModemManager in BOTH
+-	 * directions (geoclue cannot do it — see the file header), start the
+-	 * compass and the NMEA poller; page closed: release everything. */
++	/* GPS is a foreground diagnostic. Only release sources we enabled. */
+ 	Q_INVOKABLE void pageOpened() {
++		if (m_pageActive)
++			return;
++		m_pageActive = true;
+ 		startCompass();
+ 		m_modemPath = modemPath();
+ 		applyGps(m_gpsOn);
+@@ -364,22 +364,19 @@ public:
+ 		pollPosition();
+ 	}
+ 	Q_INVOKABLE void pageClosed() {
++		m_pageActive = false;
++		applyGps(false);
+ 		stopCompass();
+ 		if (m_poll)
+ 			m_poll->stop();
+ 		clearFix();
+-		/* r51: the engine follows the switch, not the page lifecycle —
+-		 * the old applyGps(false) here forced a cold engine restart on
+-		 * every page reopen (minutes of empty sky-wait at a marginal
+-		 * window: "the page almost never shows data", measured
+-		 * 2026-12-07). Turning GPS off is the switch's job. */
+ 	}
+ 	Q_INVOKABLE void setGps(bool on) {
+ 		m_gpsOn = on;
+ 		QSettings s;
+ 		s.setValue(QStringLiteral("gps/enabled"), on);
+ 		emit gpsOnChanged();
+-		applyGps(on);
++		applyGps(on && m_pageActive);
+ 		if (!on)
+ 			clearFix();
+ 		pollPosition();
+@@ -427,6 +424,8 @@ private:
+ 	}
+ 	/* move only the GPS bits: 3GPP (cell-id) location stays as it was */
+ 	void applyGps(bool on) {
++		if (!on && !m_addedGps)
++			return;
+ 		if (m_modemPath.isEmpty())
+ 			m_modemPath = modemPath();
+ 		if (m_modemPath.isEmpty()) {
+@@ -438,20 +437,44 @@ private:
+ 			QStringLiteral("org.freedesktop.DBus.Properties"), bus);
+ 		QDBusReply<QDBusVariant> cur = props.call(QStringLiteral("Get"),
+ 			MM_LOCATION_IFACE, QStringLiteral("Enabled"));
+-		uint mask = cur.isValid() ? cur.value().variant().toUInt() : MM_SRC_3GPP;
++		if (!cur.isValid()) {
++			setNotice(cur.error().message());
++			return;
++		}
++		const uint mask = cur.value().variant().toUInt();
+ 		const uint gpsBits = MM_SRC_GPS_RAW | MM_SRC_GPS_NMEA;
+-		const uint want = on ? (mask | gpsBits) : (mask & ~gpsBits);
+-		if (want == mask && on) {
++		const uint want = on ? (mask | gpsBits) : (mask & ~m_addedGps);
++		if (want == mask && !on) {
++			m_addedGps = 0;
++			return;
++		}
++		if (want == mask) {
+ 			setNotice(tr("GPS on — a fix needs a view of the sky"));
+ 			return;
+ 		}
+ 		QDBusInterface loc(MM_SERVICE, m_modemPath, MM_LOCATION_IFACE, bus);
+-		QDBusMessage r = loc.call(QStringLiteral("Setup"), want, want != 0);
++		if (on && !m_addedGps) {
++			QDBusReply<QDBusVariant> signalsBefore = props.call(QStringLiteral("Get"),
++				MM_LOCATION_IFACE, QStringLiteral("SignalsLocation"));
++			if (!signalsBefore.isValid()) {
++				setNotice(signalsBefore.error().message());
++				return;
++			}
++			m_signalsBefore = signalsBefore.value().variant().toBool();
++			m_originalSources = mask;
++			QDBusReply<QDBusVariant> rate = props.call(QStringLiteral("Get"),
++				MM_LOCATION_IFACE, QStringLiteral("GpsRefreshRate"));
++			m_previousRate = rate.isValid() ? rate.value().variant().toUInt() : 5u;
++		}
++		const bool publish = on || (want == m_originalSources ? m_signalsBefore : want != 0);
++		QDBusMessage r = loc.call(QStringLiteral("Setup"), want, publish);
+ 		if (r.type() == QDBusMessage::ErrorMessage) {
+ 			setNotice(tr("GPS switch failed: %1").arg(r.errorMessage()));
+ 			return;
+ 		}
+-		if (on) {
++		m_addedGps = on ? (m_addedGps | (want & ~mask)) : 0;
++		if (m_previousRate != 5u && !(m_originalSources & gpsBits) &&
++		    (on || want == m_originalSources)) {
+ 			/* r51 anti-recurrence pin: MM's GPS refresh once sat at
+ 			 * 30 s against this page's 12 s staleness window — the
+ 			 * fix "flashed and vanished" in 12/18 s cycles until a
+@@ -459,7 +482,7 @@ private:
+ 			 * is 5 s). Pin the rate every switch-on; best-effort,
+ 			 * engines without the method just error silently. */
+ 			QDBusMessage rr = loc.call(
+-				QStringLiteral("SetGpsRefreshRate"), 5u);
++				QStringLiteral("SetGpsRefreshRate"), on ? 5u : m_previousRate);
+ 			if (rr.type() == QDBusMessage::ErrorMessage)
+ 				qWarning() << "gnss: SetGpsRefreshRate:"
+ 					   << rr.errorMessage();
+@@ -472,7 +495,7 @@ private:
+ 	 * second and could stall the compass render for the length of a
+ 	 * bus round trip. GPS now never blocks the compass refresh loop. */
+ 	void pollPosition() {
+-		if (!m_gpsOn) {
++		if (!m_pageActive || !m_gpsOn) {
+ 			clearFix();
+ 			return;
+ 		}
+@@ -508,7 +531,8 @@ private:
+ 					   << reply.error().message();
+ 				return;
+ 			}
+-			handleNmea(reply.value().variant());
++			if (m_pageActive && m_gpsOn)
++				handleNmea(reply.value().variant());
+ 		});
+ 	}
+ 	void handleNmea(const QVariant &v) {
+@@ -735,6 +759,11 @@ private:
+ 		m_lastSampleMs = 0;
+ 	}
+ 
++	uint m_addedGps = 0;
++	uint m_originalSources = 0;
++	uint m_previousRate = 5;
++	bool m_signalsBefore = false;
++	bool m_pageActive = false;
+ 	bool m_gpsOn = true;
+ 	bool m_compassReady = false;
+ 	double m_heading = 0.0;      /* smoothed, offset applied */
+diff --git a/gui/marathon/GnssPage.qml b/gui/marathon/GnssPage.qml
+index 52a4f88..747c34d 100644
+--- a/gui/marathon/GnssPage.qml
++++ b/gui/marathon/GnssPage.qml
+@@ -15,8 +15,17 @@ Flickable {
+ 	contentHeight: col.implicitHeight + Style.margin * 2
+ 	clip: true
+ 
+-	Component.onCompleted: gnssctl.pageOpened()
+-	Component.onDestruction: gnssctl.pageClosed()
++	property bool ready: false
++	readonly property bool tracking: ready && visible && Window.active
++		&& Window.visibility !== Window.Hidden && Window.visibility !== Window.Minimized
++	onTrackingChanged: {
++		if (tracking)
++			gnssctl.pageOpened()
++		else
++			gnssctl.pageClosed()
++	}
++	Component.onCompleted: ready = true
++	Component.onDestruction: ready = false
+ 
+ 	function outOfChina(lat, lon) {
+ 		return !(lon > 73.66 && lon < 135.05 && lat > 3.86 && lat < 53.55);
+@@ -156,8 +165,8 @@ Flickable {
+ 					Text {
+ 						Layout.fillWidth: true
+ 						text: gnssctl.gpsOn
+-							? qsTr("On — GNSS engine active")
+-							: qsTr("Off — GPS engine shut down")
++							? (Qt.locale().name.startsWith("zh") ? "仅在此页位于前台时请求定位" : qsTr("On while this page is in the foreground"))
++							: (Qt.locale().name.startsWith("zh") ? "此页不请求定位" : qsTr("Off for this page"))
+ 						color: Style.textSecondary
+ 						font.pixelSize: Style.fontBody
+ 						wrapMode: Text.Wrap
+diff --git a/gui/marathon/LightShowPage.qml b/gui/marathon/LightShowPage.qml
+index e4bbabc..b5a1a6f 100644
+--- a/gui/marathon/LightShowPage.qml
++++ b/gui/marathon/LightShowPage.qml
+@@ -345,14 +345,16 @@ Flickable {
+ 
+ 					Text {
+ 						Layout.fillWidth: true
+-						text: qsTr("Shake to play")
++						text: Qt.locale().name.startsWith("zh") ? "摇一摇" : qsTr("Shake to play")
+ 						color: Style.textPrimary
+ 						font.pixelSize: Style.fontTitle
+ 						font.bold: true
+ 					}
+ 					Text {
+ 						Layout.fillWidth: true
+-						text: qsTr("Shake the phone to play the armed mode once")
++						text: Qt.locale().name.startsWith("zh")
++							? "摇一摇播放一次已选灯效。开启后会持续检测动作，增加待机耗电。"
++							: qsTr("Shake to play the selected effect once. Continuous motion detection increases standby power use.")
+ 						color: Style.textSecondary
+ 						font.pixelSize: Style.fontBody
+ 						wrapMode: Text.Wrap
+diff --git a/src/ringlight-sensor.c b/src/ringlight-sensor.c
+index 60f75b7..b915da8 100644
+--- a/src/ringlight-sensor.c
++++ b/src/ringlight-sensor.c
+@@ -6,7 +6,7 @@
+  * ringlight-live.service via systemctl — password-free by the
+  * caller-scoped polkit rule in 50-ringlight.rules. Guards, in order:
+  *   1. /var/lib/ringlight/sensor == "on"  (user switch, no privilege;
+- *      cached 1s, one small file read per second)
++ *      watch for changes and subscribe only while enabled)
+  *   2. 2.5s cooldown (one throw per shake)
+  *   3. boot unit ACTIVE -> stand down (preview/boot animation in
+  *      progress; the Conflicts= restart would kill it mid-play, r12)
+@@ -62,19 +62,6 @@ static gboolean debug_enabled(void) {
+ 	return g_file_test(DEBUG_FLAG_PATH, G_FILE_TEST_EXISTS);
+ }
+ 
+-static gboolean refresh_switch(gpointer user_data) {
+-	(void) user_data;
+-	gchar *c = NULL;
+-	gboolean on = FALSE;
+-	if (g_file_get_contents(SWITCH_PATH, &c, NULL, NULL)) {
+-		g_strstrip(c);
+-		on = strcmp(c, "on") == 0;
+-	}
+-	g_free(c);
+-	g_switch_cache = on;
+-	return G_SOURCE_CONTINUE;
+-}
+-
+ /* armed = boot unit enabled; exit status decides (no string match —
+  * "disabled" contains "enabled"). Capture the child's stdout: leaving it
+  * attached leaks an "enabled" line into the unit journal on every probe. */
+@@ -164,42 +151,93 @@ static gboolean quit_cb(gpointer loop) {
+ 	return G_SOURCE_REMOVE;
+ }
+ 
+-int main(int argc, char **argv) {
+-	(void) argc;
+-	(void) argv;
+-	g_autoptr(GError) error = NULL;
+-	SSCSensorAccelerometer *sensor = NULL;
+-
+-	/* early boot: sensorspd session may lag; retry up to ~150s */
+-	for (int t = 0; t < 30 && !sensor; t++) {
+-		sensor = ssc_sensor_accelerometer_new_sync(NULL, &error);
+-		if (!sensor) {
+-			g_debug("accel not ready (retry %d): %s", t, error->message);
+-			g_clear_pointer(&error, g_error_free);
+-			sleep(5);
+-		}
++static SSCSensorAccelerometer *accel;
++static guint retry_id;
++static gboolean updating;
++static gboolean pending;
++
++static void close_accel(void) {
++	g_switch_cache = FALSE;
++	g_have_last = FALSE;
++	g_hit_len = 0;
++	if (accel) {
++		g_signal_handlers_disconnect_by_func(accel, measurement_cb, NULL);
++		ssc_sensor_accelerometer_close_sync(accel, NULL, NULL);
++		g_clear_object(&accel);
+ 	}
+-	if (!sensor) {
+-		g_warning("no SSC accelerometer: %s", error ? error->message : "?");
+-		return 1;
++}
++
++static gboolean update_accel(void) {
++	g_autofree gchar *value = NULL;
++	if (!g_file_get_contents(SWITCH_PATH, &value, NULL, NULL) ||
++	    strcmp(g_strstrip(value), "on") != 0) {
++		close_accel();
++		return G_SOURCE_REMOVE;
+ 	}
+-	if (!ssc_sensor_accelerometer_open_sync(sensor, NULL, &error)) {
+-		g_warning("open failed: %s", error->message);
+-		g_object_unref(sensor);
+-		return 1;
++	if (accel)
++		return G_SOURCE_REMOVE;
++
++	g_autoptr(GError) error = NULL;
++	accel = ssc_sensor_accelerometer_new_sync(NULL, &error);
++	if (!accel || !ssc_sensor_accelerometer_open_sync(accel, NULL, &error)) {
++		g_warning("accelerometer unavailable: %s", error ? error->message : "?");
++		g_clear_object(&accel);
++		return G_SOURCE_CONTINUE;
+ 	}
+-	g_signal_connect(sensor, "measurement", G_CALLBACK(measurement_cb), NULL);
++	g_signal_connect(accel, "measurement", G_CALLBACK(measurement_cb), NULL);
++	g_switch_cache = TRUE;
++	return G_SOURCE_REMOVE;
++}
+ 
+-	refresh_switch(NULL);
+-	g_timeout_add_seconds(1, refresh_switch, NULL);
++/* libssc sync calls iterate this same main context. Coalesce writes
++ * arriving while opening or closing instead of re-entering the driver. */
++static gboolean retry_open(gpointer unused) {
++	(void) unused;
++	gboolean retry;
++	updating = TRUE;
++	do {
++		pending = FALSE;
++		retry = update_accel();
++	} while (pending);
++	updating = FALSE;
++	if (retry)
++		return G_SOURCE_CONTINUE;
++	retry_id = 0;
++	return G_SOURCE_REMOVE;
++}
+ 
++static void switch_changed(GFileMonitor *monitor, GFile *file, GFile *other,
++                           GFileMonitorEvent event, gpointer unused) {
++	(void) monitor;
++	(void) file;
++	(void) other;
++	(void) event;
++	if (updating) {
++		pending = TRUE;
++		return;
++	}
++	g_clear_handle_id(&retry_id, g_source_remove);
++	if (retry_open(unused))
++		retry_id = g_timeout_add_seconds(5, retry_open, NULL);
++}
++
++int main(void) {
++	g_autoptr(GError) error = NULL;
++	g_autoptr(GFile) file = g_file_new_for_path(SWITCH_PATH);
++	g_autoptr(GFileMonitor) monitor = g_file_monitor_file(file, G_FILE_MONITOR_NONE, NULL, &error);
++	if (!monitor) {
++		g_warning("cannot watch sensor switch: %s", error->message);
++		return 1;
++	}
++	g_signal_connect(monitor, "changed", G_CALLBACK(switch_changed), NULL);
++	switch_changed(monitor, file, NULL, G_FILE_MONITOR_EVENT_CHANGED, NULL);
+ 	GMainLoop *loop = g_main_loop_new(NULL, FALSE);
+ 	g_unix_signal_add(SIGTERM, quit_cb, loop);
+ 	g_unix_signal_add(SIGINT, quit_cb, loop);
+-	g_info("ringlight-sensor: armed (shake to play)");
+ 	g_main_loop_run(loop);
+-
+-	ssc_sensor_accelerometer_close_sync(sensor, NULL, NULL);
+-	g_object_unref(sensor);
++	g_file_monitor_cancel(monitor);
++	g_clear_handle_id(&retry_id, g_source_remove);
++	close_accel();
++	g_main_loop_unref(loop);
+ 	return 0;
+ }

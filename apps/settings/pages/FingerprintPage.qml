@@ -15,7 +15,7 @@ Page {
     function openRemoveDialog(finger) {
         const dialog = pageStack.push(Qt.resolvedUrl("RemotePinDialog.qml"), {
             title: Logic.fingerName(finger),
-            message: Security.fingerprintSensorSize() > 0 ? qsTr("Enter your quick PIN to disable unlock with this finger. Its sensor template will remain on the phone.") : qsTr("Enter your quick PIN to remove this fingerprint."),
+            message: qsTr("Enter your quick PIN to remove this fingerprint."),
             acceptText: qsTr("Remove")
         });
         dialog.accepted.connect(() => {
@@ -31,7 +31,7 @@ Page {
             if (finger !== page.removing)
                 return;
             page.removing = "";
-            Notices.show(Security.fingerprintSensorSize() > 0 ? qsTr("Unlock disabled for this finger") : qsTr("Fingerprint removed"));
+            Notices.show(qsTr("Fingerprint removed"));
         }
         function onFingerprintFailed(reason) {
             if (page.removing === "")

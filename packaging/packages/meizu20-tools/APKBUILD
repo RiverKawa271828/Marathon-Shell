@@ -24,7 +24,7 @@
 #
 pkgname=meizu20-tools
 pkgver=0.2.0
-pkgrel=66
+pkgrel=67
 _commit=9cc900800c04e0233f08075b0c1b0251897a09dc
 pkgdesc="Meizu 20 toolbox for Marathon: LED ring effects + shake trigger + boot animation + GNSS/compass GUI"
 url="https://github.com/RiverKawa271828/meizu20-tools"
@@ -41,6 +41,7 @@ source="$pkgname-$_commit.tar.gz::https://github.com/RiverKawa271828/meizu20-too
 	marathon-launcher-size.patch
 	meizu20-tools.trigger
 	offline-self-check.patch
+	idle-power.patch
 	__main__.py
 	build.py
 	planner.py
@@ -67,7 +68,7 @@ build() {
 		$(pkg-config --cflags --libs Qt6Quick Qt6Qml Qt6DBus libssc)
 	# shake trigger (glib + libssc)
 	gcc $CFLAGS -o "$builddir"/ringlight-sensor "$builddir"/src/ringlight-sensor.c \
-		$(pkg-config --cflags --libs libssc) -lm
+		$(pkg-config --cflags --libs libssc gio-2.0) -lm
 	# headless SV harness (pure C, zero deps)
 	gcc $CFLAGS -o "$builddir"/svqmi-test \
 		"$builddir"/gui/svqmi.c "$builddir"/gui/svqmi-test.c
@@ -145,6 +146,7 @@ fcdf809ac75ca32b77030b88f08f963ec832ddd8199766ea5a7665b0b36d71a474115bbf1dcbd1fd
 a49fc8006ae56d0634ac1175e0b8df5325555c3611942ce4150e4104d995dad3ce9bd924e6dfeec20f7c4c2a1aec2481f91d993656ae9238d70f6ab91b776238  marathon-launcher-size.patch
 9eb6b8e6ad9f2697a5996248d446861f9d574e56c755c1f0523d29416a425293696d03dcb6ad76e6a7e59c9961acc779339e71313c625018ed093f8834cd4e66  meizu20-tools.trigger
 60d9ee2f420db44dd95b8ef6ef7535bcee606ae18dafabadf2e128ef6a0bf58ea662537649da0496190763af50884b4268c9adf66f727694cdde120824d6bce3  offline-self-check.patch
+97b63e587906ccb771dbce91da6a660de76f86c8dbd9b35e07bf11386b9a1f3b66a95a41c8760cc048c81f34a41ec7fee6ae01b8961a2a488dfa7c53caff8e17  idle-power.patch
 c430f77d97295ea9a48fa289dd579a1c9391cbdfe137035a8a1dc12cafba9bbadde1effab4b724fde75c6a7a929c735e304bdff94d19aeeacec771cf2e98cd07  __main__.py
 209a3d83dd94ebbf3106cce6803f51bfdf0abefa24481b491dcddfe36489ef61f4f2c7120592bcf835de56e6dfee4ccc169fa72fac4d10dbec1e8b1d043b936a  build.py
 001c191e8277e6d5ce3a6d0737386425d0c2fac5c7633a4cf505df28fe8b3ba1969e831573cc6b7c8e588ef055e3941e0e2e5339f73d8a7ff83574411f3226a7  planner.py

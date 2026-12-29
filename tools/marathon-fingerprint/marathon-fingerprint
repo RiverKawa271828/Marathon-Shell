@@ -122,18 +122,18 @@ enroll)
 	;;
 delete)
 	[ $# -le 2 ] || die 2 "usage: delete [FINGER]"
-	if [ $# = 2 ]; then
-		finger "$2"
+	[ $# != 2 ] || finger "$2"
+	# The QFS supervisor needs the original FP3 record to resolve the
+	# template ID. It owns the whole operation, including fprintd-delete.
+	# Never fall through to deleting the stub after a failed HAL request.
+	if [ -f "$hal_conf" ]; then
+		[ -x "$hal" ] || die 1 "fingerprint supervisor unavailable"
+		"$hal" --config "$hal_conf" --delete "$user" "${2:-all}" >/dev/null ||
+			die 1 "cannot complete fingerprint removal"
+	elif [ $# = 2 ]; then
 		fprintd-delete "$user" -f "$2" > /dev/null || die 1 "cannot delete $2"
 	else
 		fprintd-delete "$user" > /dev/null || die 1 "cannot delete the fingerprints"
-	fi
-	# Only the supervisor can rewrite the slot map. It reads the surviving
-	# fprintd keys and checks the requested record is really gone first.
-	if [ -f "$hal_conf" ]; then
-		[ -x "$hal" ] || die 1 "fingerprint supervisor unavailable"
-		"$hal" --config "$hal_conf" --reconcile-delete "$user" "${2:-all}" >/dev/null ||
-			die 1 "cannot reconcile fingerprint removal"
 	fi
 	;;
 *)

@@ -1,0 +1,153 @@
+Subject: [PATCH] usb: typec: nb7vpq904m: release the Meizu 20 VCC vote on detach
+
+Keep switch and retimer registration even if the part NACKs, since
+the Type-C topology depends on them. Defer the shared 1.8 V vote to
+attachment, replay the selected mode, and avoid programming SAFE or
+USB lanes while detached. A failed standby read must not prevent
+releasing our own vote. Never force the shared regulator off.
+
+diff --git a/drivers/usb/typec/mux/nb7vpq904m.c b/drivers/usb/typec/mux/nb7vpq904m.c
+--- a/drivers/usb/typec/mux/nb7vpq904m.c
++++ b/drivers/usb/typec/mux/nb7vpq904m.c
+@@ -4,6 +4,8 @@
+  *
+  * Copyright (C) 2023 Dmitry Baryshkov <dmitry.baryshkov@linaro.org>
+  */
++#include <linux/delay.h>
++#include <linux/of.h>
+ #include <linux/i2c.h>
+ #include <linux/mutex.h>
+ #include <linux/kernel.h>
+@@ -67,6 +69,8 @@
+ 	struct typec_switch_dev *sw;
+ 	struct typec_retimer *retimer;
+ 
++	bool gate_on_detach;
++	bool powered;
+ 	bool swap_data_lanes;
+ 	struct typec_switch *typec_switch;
+ 	struct typec_mux *typec_mux;
+@@ -104,9 +108,59 @@
+ 			   LOSS_MATCH_MASK, FIELD_PREP(LOSS_MATCH_MASK, loss_match));
+ }
+ 
++static void nb7vpq904m_power_down(struct nb7vpq904m *nb7)
++{
++	struct device *dev = &nb7->client->dev;
++	int ret;
++
++	if (!nb7->powered) {
++		if (!nb7->gate_on_detach)
++			gpiod_set_value(nb7->enable_gpio, 0);
++		return;
++	}
++
++	/* VCC is shared. Ask a responding chip to stop driving lanes first. */
++	if (nb7->gate_on_detach) {
++		ret = regmap_update_bits(nb7->regmap, GEN_DEV_SET_REG,
++					 GEN_DEV_SET_CHIP_EN, 0);
++		if (ret)
++			dev_dbg(dev, "standby unavailable: %d\n", ret);
++	}
++
++	gpiod_set_value_cansleep(nb7->enable_gpio, 0);
++	ret = regulator_disable(nb7->vcc_supply);
++	if (ret) {
++		dev_warn_ratelimited(dev, "Cannot release vcc: %d\n", ret);
++		gpiod_set_value_cansleep(nb7->enable_gpio, 1);
++		return;
++	}
++	nb7->powered = false;
++}
++
+ static int nb7vpq904m_set(struct nb7vpq904m *nb7)
+ {
+ 	bool reverse = (nb7->orientation == TYPEC_ORIENTATION_REVERSE);
++
++	/*
++	 * A SAFE mux notification alone does not imply a cable removal.
++	 * Cache changes in either callback order until orientation is known.
++	 */
++	if (nb7->gate_on_detach) {
++		if (nb7->orientation == TYPEC_ORIENTATION_NONE) {
++			nb7vpq904m_power_down(nb7);
++			return 0;
++		}
++
++		if (!nb7->powered) {
++			int ret = regulator_enable(nb7->vcc_supply);
++
++			if (ret)
++				return ret;
++			nb7->powered = true;
++			gpiod_set_value_cansleep(nb7->enable_gpio, 1);
++			usleep_range(1000, 1500);
++		}
++	}
+ 
+ 	switch (nb7->mode) {
+ 	case TYPEC_STATE_SAFE:
+@@ -262,7 +316,8 @@
+ 
+ 	mutex_lock(&nb7->lock);
+ 
+-	if (nb7->orientation != orientation) {
++	if (nb7->orientation != orientation ||
++	    (nb7->gate_on_detach && !nb7->powered && orientation != TYPEC_ORIENTATION_NONE)) {
+ 		nb7->orientation = orientation;
+ 
+ 		ret = nb7vpq904m_set(nb7);
+@@ -281,7 +336,9 @@
+ 
+ 	mutex_lock(&nb7->lock);
+ 
+-	if (nb7->mode != state->mode) {
++	if (nb7->mode != state->mode ||
++	    (nb7->gate_on_detach && !nb7->powered &&
++	     nb7->orientation != TYPEC_ORIENTATION_NONE)) {
+ 		nb7->mode = state->mode;
+ 
+ 		if (state->alt)
+@@ -434,11 +491,16 @@
+ 	if (ret)
+ 		goto err_mux_put;
+ 
+-	ret = regulator_enable(nb7->vcc_supply);
+-	if (ret)
+-		dev_warn(dev, "Failed to enable vcc: %d\n", ret);
+-
+-	gpiod_set_value(nb7->enable_gpio, 1);
++	nb7->gate_on_detach = of_machine_is_compatible("meizu,meizu-20");
++	if (!nb7->gate_on_detach) {
++		ret = regulator_enable(nb7->vcc_supply);
++		if (ret)
++			dev_warn(dev, "Failed to enable vcc: %d\n", ret);
++		else
++			nb7->powered = true;
++
++		gpiod_set_value(nb7->enable_gpio, 1);
++	}
+ 
+ 	ret = drm_aux_bridge_register(dev);
+ 	if (ret)
+@@ -472,8 +534,7 @@
+ 	typec_switch_unregister(nb7->sw);
+ 
+ err_disable_gpio:
+-	gpiod_set_value(nb7->enable_gpio, 0);
+-	regulator_disable(nb7->vcc_supply);
++	nb7vpq904m_power_down(nb7);
+ 
+ err_mux_put:
+ 	typec_mux_put(nb7->typec_mux);
+@@ -491,9 +552,7 @@
+ 	typec_retimer_unregister(nb7->retimer);
+ 	typec_switch_unregister(nb7->sw);
+ 
+-	gpiod_set_value(nb7->enable_gpio, 0);
+-
+-	regulator_disable(nb7->vcc_supply);
++	nb7vpq904m_power_down(nb7);
+ 
+ 	typec_mux_put(nb7->typec_mux);
+ 	typec_switch_put(nb7->typec_switch);

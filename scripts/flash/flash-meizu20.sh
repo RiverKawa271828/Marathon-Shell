@@ -129,5 +129,5 @@ Diagnostics:
     rescue entry boots the kernel's built-in cmdline (root=/dev/sda22).
   - Slot trouble (reboots fall to fastboot): qbootctl marks the slot
     from inside Marathon; the first successful boot arms it.
-  - Serial console: ttyMSM0 115200 8N1 (CONFIG_CMDLINE carries it).
+  - Normal boot uses tty1. Rescue retains ttyMSM0 at 115200 8N1.
 EOF

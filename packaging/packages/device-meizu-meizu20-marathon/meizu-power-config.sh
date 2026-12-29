@@ -22,6 +22,18 @@
 LOG=/var/log/meizu-power-config.log
 log() { echo "$(date '+%m-%d %H:%M:%S') $*" >> "$LOG"; }
 
+# Let the Meizu DWC3 driver gate the idle PHY and its clocks after
+# unplug. Keep the driver's delay and cable/role handling. The rescue
+# entry has no marathon.entry and retains the original USB policy.
+case " $(cat /proc/cmdline) " in
+	*" marathon.entry=0 "*|*" marathon.entry=2 "*)
+		usb_control=/sys/bus/platform/devices/a600000.usb/power/control
+		if [ -w "$usb_control" ]; then
+			echo auto > "$usb_control" && log "DWC3 runtime PM -> auto"
+		fi
+		;;
+esac
+
 # --- THP ---
 if [ -w /sys/kernel/mm/transparent_hugepage/enabled ]; then
 	echo madvise > /sys/kernel/mm/transparent_hugepage/enabled && log "THP -> madvise"

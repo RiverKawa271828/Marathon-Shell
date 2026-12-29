@@ -27,7 +27,7 @@
 # dropped (-74.3 mW idle), and build/package narrowed to single DTB + Image.
 pkgname=linux-meizu-meizu20
 pkgver=7.4
-pkgrel=207
+pkgrel=210
 _source_tag=v7.4-r193
 _flavor="meizu-meizu20"
 pkgdesc="Mainline kernel for Meizu 20 (SM8550)"
@@ -77,6 +77,11 @@ source="linux-meizu-meizu20-fork-$_source_tag.tar.gz::https://github.com/RiverKa
 	0014-nxp-nci-mifare-and-remove.patch
 	0015-meizu20-voice-calibration-and-clock.patch
 	0016-meizu20-gp2-ir.patch
+	0017-ath12k-handle-station-ps-in-vif-config.patch
+	0018-meizu20-dsi-phy-release-idle-iface.patch
+	0019-meizu20-gt9916-panel-gesture.patch
+	0020-meizu20-qfs4008-skip-diagnostic-irq.patch
+	0021-meizu20-nb7-release-vcc-on-detach.patch
 	config-$_flavor.$arch
 	"
 builddir="$srcdir/linux-meizu-meizu20-fork-v$pkgver"
@@ -134,7 +139,12 @@ package() {
 }
 
 sha512sums="
+bed4ecc04540add8eba2788df08cd97d98fa53a1643931ebf48bd8c3893f7235fe1151ac8fcde69f5c81996d7828cf2356114725cfe1c48a9b1e187c86e93869  0021-meizu20-nb7-release-vcc-on-detach.patch
+0f3467ad43d7c539f70ce898d370af2748969dee612f482d9fe04ca94a99e1e0432819bb84ff45714d990475de16dc58fa7ef38806399de1bc0b54cd1cc98a63  0020-meizu20-qfs4008-skip-diagnostic-irq.patch
+6671be593559ff185b711a28f9215d69ba661d32e4400a5d11b5613edb08640f9448bda7e66f53afa84cc7311e7a220f6922c6c4ad673e0990f1d0bf85936e4a  0019-meizu20-gt9916-panel-gesture.patch
 24f8cd4e3a33658c20f34082f0859f7116c7f35e2c84edc6580e94c353e5087723937c624f69a93e92affdc276303575f6719ee1af4e5022b41c394fc81d19e2  0016-meizu20-gp2-ir.patch
+dd95406a2cfbd24fdeed30c964b50c364f292f2ade3f72655cc556128f813cfc22f19a36f6c8dcd0c58a11ffaa052222ffed3fb2f89d948b2a4baff1b9a02941  0017-ath12k-handle-station-ps-in-vif-config.patch
+ecaa32f49c7f04d4dc533f2765e0b58f97ce7396a385a482a9d17ca96fa71b6b5bc85d5191dc5ebc4fc76f563c2f07d2bfce9b56971115da294a7883981b544b  0018-meizu20-dsi-phy-release-idle-iface.patch
 57f39ada6282de9bd3330a00f7eef922869d60bd402812e0b7c65336240a3e48996f9ab8db832a229b51805a7a808da8f51c5b4e3e7d5703dd735e1b464d9add  0000b-meizu20-apm-retry.patch
 0dd51d2d61baf66158394e23eefb0aea4fbf2783279f638a72ebd23be571514feb6ce19dc9f0c5ffadcd27fc7f5abb76d9697623addf79815b4c980302f7f306  0000a-meizu20-panel-recovery.patch
 17d545de433cd3599fa5751751c9c3b122d465468d6ed81473ce482ddc53a6d40ac7ec1f222f137b0590cba9a0e13e3efff75d806ec12e12bb6e68f2b59d9120  0014-nxp-nci-mifare-and-remove.patch

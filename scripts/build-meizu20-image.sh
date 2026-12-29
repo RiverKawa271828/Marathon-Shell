@@ -10,7 +10,8 @@
 #     \EFI\BOOT\BOOTAA64.EFI   the kernel apk's boot/vmlinuz-efi (zboot PE;
 #                              MsBootPolicy only tries the standard path)
 #     \nura\boot.conf          main entry: the kernel's CONFIG_CMDLINE with
-#                              root=UUID=<this root>, plus initramfs and ESP DTB;
+#                              root=UUID=<this root> and no serial console,
+#                              plus initramfs and ESP DTB;
 #                              rescue entry: no initrd, no command line
 #                              (the kernel's built-in root=/dev/sda22 wins)
 #     \nura\initramfs.img      the root image's /boot/initramfs (mkinitfs)

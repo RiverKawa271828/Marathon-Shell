@@ -1,0 +1,298 @@
+Subject: [PATCH] Input: goodix-berlin - use gesture scanning on Meizu 20 panel blank
+
+Use the M2381 gesture-only command after validating the IC info.
+Keep system suspend on the normal power-off path. Emit a wake key
+only for a checked double tap. Reset on unblank or ambiguous ACK.
+Do not change wake IRQ policy or feed coordinates into fingerprint
+verification while blanked.
+
+diff --git a/drivers/input/touchscreen/goodix_berlin_core.c b/drivers/input/touchscreen/goodix_berlin_core.c
+--- a/drivers/input/touchscreen/goodix_berlin_core.c
++++ b/drivers/input/touchscreen/goodix_berlin_core.c
+@@ -19,16 +19,20 @@
+  * - Firmware update/flashing
+  * - "Config" update/flashing
+  * - Stylus Events
+- * - Gesture Events
++ * - Gesture Events outside Meizu 20 panel blanking
+  * - Support for revision B
+  */
+ 
++#include <drm/drm_panel.h>
+ #include <linux/bitfield.h>
+ #include <linux/export.h>
+ #include <linux/gpio/consumer.h>
+ #include <linux/input.h>
+ #include <linux/input/mt.h>
+ #include <linux/input/touchscreen.h>
++#include <linux/module.h>
++#include <linux/mutex.h>
++#include <linux/of.h>
+ #include <linux/property.h>
+ #include <linux/regmap.h>
+ #include <linux/regulator/consumer.h>
+@@ -36,6 +40,14 @@
+ #include <linux/unaligned.h>
+ 
+ #include "goodix_berlin.h"
++
++static bool meizu_gestures = true;
++module_param(meizu_gestures, bool, 0644);
++MODULE_PARM_DESC(meizu_gestures, "Use GT9916 gesture scan at next Meizu 20 panel blank");
++
++#define MEIZU_CMD_ADDR			0x10174
++#define MEIZU_GESTURE_EVENT		BIT(5)
++#define MEIZU_DOUBLE_TAP		0xcc
+ 
+ #define GOODIX_BERLIN_MAX_TOUCH			10
+ 
+@@ -177,6 +189,14 @@
+ 
+ 	const struct goodix_berlin_ic_data *ic_data;
+ 
++	struct drm_panel_follower follower;
++	struct input_dev *wake_input;
++	struct mutex mode_lock; /* panel transitions and system sleep */
++	bool panel_off;
++	bool suspended;
++	bool gesture_mode;
++	bool meizu_cmd;
++
+ 	struct goodix_berlin_event event;
+ };
+ 
+@@ -348,6 +368,12 @@
+ #undef ADVANCE_LE16_PARAMS
+ 
+ 	misc = (struct goodix_berlin_ic_info_misc *)&data[offset];
++	if (offset + offsetofend(struct goodix_berlin_ic_info_misc, touch_data_addr) >
++	    length - GOODIX_BERLIN_CHECKSUM_SIZE)
++		goto invalid_offset;
++
++	cd->meizu_cmd = le32_to_cpu(misc->cmd_addr) == MEIZU_CMD_ADDR &&
++			le16_to_cpu(misc->cmd_max_len) >= 8;
+ 	cd->touch_data_addr = le32_to_cpu(misc->touch_data_addr);
+ 
+ 	return 0;
+@@ -577,6 +603,18 @@
+ 		goto out_clear;
+ 	}
+ 
++	/* The display callbacks change mode only with the threaded IRQ drained. */
++	if (cd->gesture_mode) {
++		if ((cd->event.hdr.status & MEIZU_GESTURE_EVENT) &&
++		    cd->event.hdr.reserved2[1] == MEIZU_DOUBLE_TAP) {
++			input_report_key(cd->wake_input, KEY_WAKEUP, 1);
++			input_sync(cd->wake_input);
++			input_report_key(cd->wake_input, KEY_WAKEUP, 0);
++			input_sync(cd->wake_input);
++		}
++		goto out_clear;
++	}
++
+ 	if (cd->event.hdr.status & GOODIX_BERLIN_TOUCH_EVENT)
+ 		goodix_berlin_touch_handler(cd);
+ 
+@@ -648,12 +686,110 @@
+ 	return 0;
+ }
+ 
++/* Caller holds mode_lock with IRQ disabled. No wake IRQ during system sleep. */
++static void goodix_meizu_enter_gesture(struct goodix_berlin_core *cd)
++{
++	/* M2381 gesture-only mask, without fingerprint-on-display events. */
++	static const u8 cmd[] = { 0, 0, 6, 0xa6, 0, 0x20, 0xcc, 0 };
++	unsigned int ack;
++	int ret;
++
++	if (!cd->wake_input || !READ_ONCE(meizu_gestures))
++		return;
++
++	goodix_berlin_report_state(cd, 0);
++	ret = regmap_raw_write(cd->regmap, MEIZU_CMD_ADDR, cmd, sizeof(cmd));
++	if (!ret) {
++		msleep(20);
++		ret = regmap_read(cd->regmap, MEIZU_CMD_ADDR + 1, &ack);
++		if (!ret && ack == 0x80) {
++			cd->gesture_mode = true;
++			return;
++		}
++	}
++
++	/* An ambiguous write may still have changed the controller mode. */
++	dev_warn_once(cd->dev, "Gesture scan unconfirmed, restoring normal scan\n");
++	goodix_berlin_request_handle_reset(cd);
++}
++
++static int goodix_meizu_blank(struct drm_panel_follower *follower)
++{
++	struct goodix_berlin_core *cd = container_of(follower, struct goodix_berlin_core,
++						     follower);
++
++	mutex_lock(&cd->mode_lock);
++	if (!cd->suspended && !cd->panel_off) {
++		disable_irq(cd->irq);
++		goodix_meizu_enter_gesture(cd);
++		enable_irq(cd->irq);
++	}
++	cd->panel_off = true;
++	mutex_unlock(&cd->mode_lock);
++	return 0;
++}
++
++static int goodix_meizu_unblank(struct drm_panel_follower *follower)
++{
++	struct goodix_berlin_core *cd = container_of(follower, struct goodix_berlin_core,
++						     follower);
++
++	mutex_lock(&cd->mode_lock);
++	if (cd->gesture_mode) {
++		disable_irq(cd->irq);
++		goodix_berlin_request_handle_reset(cd);
++		cd->gesture_mode = false;
++		enable_irq(cd->irq);
++	}
++	cd->panel_off = false;
++	mutex_unlock(&cd->mode_lock);
++	return 0;
++}
++
++static const struct drm_panel_follower_funcs goodix_meizu_panel_ops = {
++	.panel_prepared = goodix_meizu_unblank,
++	.panel_unpreparing = goodix_meizu_blank,
++};
++
++static int goodix_meizu_setup(struct goodix_berlin_core *cd)
++{
++	struct input_dev *wake;
++	int ret;
++
++	if (!cd->meizu_cmd || !cd->reset_gpio ||
++	    !of_machine_is_compatible("meizu,meizu-20") ||
++	    !of_device_is_compatible(cd->dev->of_node, "goodix,gt9916") ||
++	    !drm_is_panel_follower(cd->dev))
++		return 0;
++
++	/* Marathon recognizes a dedicated wake-only input device. */
++	wake = devm_input_allocate_device(cd->dev);
++	if (!wake)
++		return -ENOMEM;
++
++	wake->name = "Goodix Berlin Double Tap";
++	wake->phys = "input/gesture";
++	wake->id = cd->input_dev->id;
++	input_set_capability(wake, EV_KEY, KEY_WAKEUP);
++	ret = input_register_device(wake);
++	if (ret)
++		return ret;
++
++	cd->wake_input = wake;
++	cd->follower.funcs = &goodix_meizu_panel_ops;
++	return 0;
++}
++
+ static int goodix_berlin_suspend(struct device *dev)
+ {
+ 	struct goodix_berlin_core *cd = dev_get_drvdata(dev);
+ 
++	mutex_lock(&cd->mode_lock);
+ 	disable_irq(cd->irq);
++	cd->gesture_mode = false;
++	cd->suspended = true;
+ 	goodix_berlin_power_off(cd);
++	mutex_unlock(&cd->mode_lock);
+ 
+ 	return 0;
+ }
+@@ -663,13 +799,17 @@
+ 	struct goodix_berlin_core *cd = dev_get_drvdata(dev);
+ 	int error;
+ 
++	mutex_lock(&cd->mode_lock);
+ 	error = goodix_berlin_power_on(cd);
+-	if (error)
+-		return error;
+-
+-	enable_irq(cd->irq);
+-
+-	return 0;
++	if (!error) {
++		cd->suspended = false;
++		if (cd->panel_off)
++			goodix_meizu_enter_gesture(cd);
++		enable_irq(cd->irq);
++	}
++	mutex_unlock(&cd->mode_lock);
++
++	return error;
+ }
+ 
+ EXPORT_GPL_SIMPLE_DEV_PM_OPS(goodix_berlin_pm_ops,
+@@ -715,7 +855,26 @@
+ 	NULL,
+ };
+ 
++static ssize_t gesture_mode_show(struct device *dev, struct device_attribute *attr, char *buf)
++{
++	struct goodix_berlin_core *cd = dev_get_drvdata(dev);
++	bool enabled;
++
++	mutex_lock(&cd->mode_lock);
++	enabled = cd->gesture_mode;
++	mutex_unlock(&cd->mode_lock);
++
++	return sysfs_emit(buf, "%u\n", enabled);
++}
++static DEVICE_ATTR_RO(gesture_mode);
++
++static struct attribute *goodix_berlin_attrs[] = {
++	&dev_attr_gesture_mode.attr,
++	NULL,
++};
++
+ static const struct attribute_group goodix_berlin_attr_group = {
++	.attrs = goodix_berlin_attrs,
+ 	.bin_attrs = goodix_berlin_bin_attrs,
+ };
+ 
+@@ -743,6 +902,7 @@
+ 
+ 	cd->dev = dev;
+ 	cd->regmap = regmap;
++	mutex_init(&cd->mode_lock);
+ 	cd->irq = irq;
+ 	cd->ic_data = ic_data;
+ 
+@@ -789,11 +949,21 @@
+ 		return error;
+ 	}
+ 
++	error = goodix_meizu_setup(cd);
++	if (error)
++		return error;
++
+ 	error = devm_request_threaded_irq(dev, cd->irq, NULL, goodix_berlin_irq,
+ 					  IRQF_ONESHOT, "goodix-berlin", cd);
+ 	if (error) {
+ 		dev_err(dev, "request threaded irq failed: %d\n", error);
+ 		return error;
++	}
++
++	if (cd->wake_input) {
++		error = devm_drm_panel_add_follower(dev, &cd->follower);
++		if (error)
++			return error;
+ 	}
+ 
+ 	dev_set_drvdata(dev, cd);
+diff --git a/arch/arm64/boot/dts/qcom/sm8550-meizu-20.dts b/arch/arm64/boot/dts/qcom/sm8550-meizu-20.dts
+--- a/arch/arm64/boot/dts/qcom/sm8550-meizu-20.dts
++++ b/arch/arm64/boot/dts/qcom/sm8550-meizu-20.dts
+@@ -1316,6 +1316,7 @@
+ 	status = "okay";
+ 
+ 	touchscreen@5d {
++		panel = <&display_panel>;
+ 		compatible = "goodix,gt9916";
+ 		reg = <0x5d>;
+ 
