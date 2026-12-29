@@ -82,6 +82,10 @@ class Reachability(unittest.TestCase):
     def test_reached_tree_is_clean(self):
         self.assertEqual(self.problems(), [])
 
+    def test_only_root_temp_is_ignored(self):
+        self.assertEqual(self.problems({"temp/src/test_copy.py": ""}), [])
+        self.assertFlags({"tools/temp/test_real.py": ""}, "tools/temp/test_real.py")
+
     def test_source_not_built(self):
         self.assertFlags({"tests/core/test_c.cpp": "QTEST_APPLESS_MAIN(C)\n"}, "tests/core/test_c.cpp")
 

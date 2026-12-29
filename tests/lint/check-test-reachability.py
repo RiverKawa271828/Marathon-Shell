@@ -171,6 +171,8 @@ def files(root):
         if (d / "CMakeCache.txt").exists():
             continue
         for p in sorted(d.iterdir()):
+            if p == root / "temp":  # Local image fixtures and unpacked source trees
+                continue
             if p.is_dir():
                 if not p.name.startswith(".") and p.name not in PRUNE:
                     stack.append(p)
