@@ -60,11 +60,15 @@ TestCase {
     function test_actions() {
         verify(page.ready)
         for (let [phase, action] of [["toolbox","toolbox-update"],["resume","resume"],["checked","upgrade"], ["prepared","install"],
-                ["installed","rollback"], ["restored","install"], ["pending","cancel"], ["trial-checked","trial-stage"], ["trial-base","trial-enable"], ["trial-running","trial-confirm"]]) {
+                ["installed","rollback"], ["restored","install"], ["pending","cancel"], ["kernel-checked","kernel-upgrade"], ["trial-base","kernel-resume"], ["trial-running","trial-confirm"]]) {
             localUpdate.state = phase
             compare(page.nextAction, action)
             verify(page.operationLabel(action).length > 0)
         }
+        localUpdate.state = "trial-incomplete"
+        verify(findChild(page, "deleteIncomplete").visible)
+        localUpdate.state = "trial-active"
+        verify(!findChild(page, "deleteIncomplete").visible)
         localUpdate.busy = true
         verify(page.updating)
         localUpdate.busy = false

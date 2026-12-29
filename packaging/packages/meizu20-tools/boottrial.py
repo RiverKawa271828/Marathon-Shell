@@ -26,7 +26,7 @@ BLOCK = 4096
 DIRECTORY = 1626 * 512
 PUBLISH = DIRECTORY // BLOCK * BLOCK
 ROOT_ID = '43cf0f82-ba48-43c5-846a-43bdb95d64c9'
-ACTIONS = ('trial-check','trial-stage','trial-enable','trial-confirm','trial-revert','trial-discard')
+ACTIONS = ('discard-incomplete','kernel-upgrade','kernel-resume','trial-check','trial-stage','trial-enable','trial-confirm','trial-revert','trial-discard')
 
 
 def digest(data):
@@ -60,7 +60,7 @@ def data_offset(cluster):
     return 1620*512 + (cluster-2)*1024
 
 
-def layouts(original, kernel, dtb, initrd, target):
+def iter_layouts(original, kernel, dtb, initrd, target):
     require(digest(original)==BASE and re.fullmatch('[0-9]{8}',target), '仅支持已备份的原始启动布局')
     buf = bytearray(original)
     offset = data_offset(8815)
@@ -95,15 +95,19 @@ def layouts(original, kernel, dtb, initrd, target):
         struct.pack_into('<HI',buf,pos+26,first&65535,len(data))
         first += count
     struct.pack_into('<II',buf,512+488,77987-(first-23608),first-1)
-    result = {'base':original,'staged':bytes(buf)}
+    yield 'base', original
+    yield 'staged', bytes(buf)
     # Swap the menu's cluster and length with an already verified file.
     for label,index in [('enabled',3),('confirmed',4)]:
         a,b = DIRECTORY+96,DIRECTORY+288+32*index
         for off,n in ((20,2),(26,6)):
             x,y = slice(a+off,a+off+n),slice(b+off,b+off+n)
             buf[x],buf[y] = buf[y],buf[x]
-        result[label] = bytes(buf)
-    return result
+        yield label, bytes(buf)
+
+
+def layouts(*args):
+    return dict(iter_layouts(*args))
 
 
 def ramdisk(payload, stamp):
@@ -198,6 +202,49 @@ def recoverable(actual, images):
         for i in range(0,SIZE,BLOCK))
 
 
+def interrupted():
+    # Called under the updater lock. Never treat a rollback archive or a
+    # userspace transaction as scratch space. r67 used unnamed tmp dirs.
+    for path in sorted(SLOT.parent.iterdir()):
+        if not path.is_dir() or path.is_symlink():
+            continue
+        if re.fullmatch(r'(kernel-stage-|tmp)[a-z0-9_]{8}', path.name):
+            names = {p.name for p in path.iterdir()}
+            if names - {'slot','source','boot','usr','var','root.ext4','base.img',
+                        'staged.img','enabled.img','confirmed.img','target','source-db','stamp','hashes'}:
+                continue
+            if path.name.startswith('kernel-stage-'):
+                return path
+            if ({'slot','source','boot','usr','var'} <= names and
+                    (path/'slot/usr').is_dir() and (path/'slot/boot').is_dir()):
+                return path
+    return None
+
+
+def incomplete_message(path):
+    kib = int(subprocess.check_output(['du','-skx',path]).split()[0])
+    return (f'上次升级准备中断，临时文件占用 {kib / 1024**2:.2f} GiB。'
+            '删除后可重新检查升级包。原始 ZIP、回退备份和个人数据会保留。')
+
+
+def discard_interrupted(path):
+    require(not running() and not os.path.lexists(SLOT) and path == interrupted(),
+            '升级状态已改变，请重新查询')
+    require(path.resolve() == path and path.stat().st_uid == 0 and
+            not path.stat().st_mode & 0o077, '临时目录权限异常')
+    with device() as stream:
+        require(digest(stream.read(SIZE)) == BASE, '启动分区已变化，保留现场，请勿重启')
+    for line in Path('/proc/self/mountinfo').read_text().splitlines():
+        require(not Path(line.split()[4]).is_relative_to(path), '准备目录仍被挂载，请稍后重试')
+    # Give a legacy scratch tree a stable, recognizable name before
+    # deleting it so an interrupted deletion can be retried.
+    if path.name.startswith('tmp'):
+        renamed = path.with_name('kernel-stage-' + path.name[3:])
+        require(not os.path.lexists(renamed), '清理目录冲突')
+        path = path.rename(renamed)
+    shutil.rmtree(path)
+
+
 def status():
     with device() as stream:
         actual = stream.read(SIZE)
@@ -207,13 +254,15 @@ def status():
     target = (SLOT/'target').read_text()
     if state=='unknown' and recoverable(actual,read_layouts()):
         return 'trial-partial','上次菜单写入中断。请先恢复原启动菜单，暂勿重启。'
+    if state=='confirmed' and running():
+        return 'trial-active', '已启动新版系统 ' + target + '，旧系统仍可回退。'
     if state=='base' and running():
         return 'trial-return', '旧启动项已恢复。请重启回原系统后再清理。'
     if state=='enabled' and running():
         return 'trial-running', f'正在试用 {target}。请先验证解锁、网络和自检，再设为默认。'
-    labels = {'base':'准备完成，尚未启用试启动菜单。', 'staged':'文件已写入，尚未启用菜单。',
+    labels = {'base':'准备完成，请继续安装或清理暂存文件。', 'staged':'启动文件已写入，请继续安装或恢复原启动菜单。',
               'enabled':'重启时按住音量上，选择 Marathon trial。普通启动仍进原系统。',
-              'confirmed':'新版已设为默认，原系统仍保留。',
+              'confirmed':'新版已设为默认，重启进入新系统。原系统仍保留。',
               'unknown':'启动分区与已知布局不一致，请勿重启或重复操作，保留备份。'}
     return 'trial-'+state, target+' · '+labels[state]
 
@@ -284,18 +333,32 @@ def populate(root, source, slot, keep, shipped, preserve):
     return file_hash(slot/'checks')
 
 
-def preview(folder, expected, preserve, stage):
-    require(not running() and not SLOT.exists(),'请先查询并处理上一次试启动')
-    require(shutil.disk_usage(SLOT.parent).free>=12*GIB,'试启动需要至少 12 GiB 可用空间')
+def original_boot():
+    require(not running() and not os.path.lexists(SLOT),'请先查询并处理上一次升级')
+    require(interrupted() is None, '上次准备中断，请查询升级状态并清理未完成的文件')
+    require(shutil.disk_usage(SLOT.parent).free>=12*GIB,'内核升级需要至少 12 GiB 可用空间')
     with device() as stream:
         original = stream.read(SIZE)
     require(digest(original)==BASE,'当前启动分区与已备份的测试布局不一致')
     require(all((Path('/')/name).read_bytes() in original for name in BOOT),
             '本机启动文件与救援镜像不匹配')
+    return original
+
+
+def check_candidate(root, image, esp, work):
+    original = original_boot()
+    target, _, _ = validate_image(root, image, esp, work)
+    kernel, dtb, init = [(work/p).read_bytes() for p in BOOT]
+    # First yield follows all geometry and capacity checks.
+    next(iter_layouts(original, kernel, dtb, ramdisk(init,'0'*64), target))
+
+
+def preview(folder, expected, preserve, stage):
+    original = original_boot()
     hashes = archives(folder)
     token = digest(json.dumps(hashes,sort_keys=True).encode())
     require((not stage and expected is None) or token==expected,'三件套已变化，请重新检查')
-    with tempfile.TemporaryDirectory(dir=SLOT.parent) as tmp:
+    with tempfile.TemporaryDirectory(dir=SLOT.parent, prefix='kernel-stage-' if stage else 'check-') as tmp:
         work = Path(tmp)
         esp = unpack(folder,hashes,work)
         image = work/'root.ext4'
@@ -324,12 +387,22 @@ def preview(folder, expected, preserve, stage):
         require(file_hash(Path('/')/DB)==before,'准备期间本机软件有变化')
         for p in BOOT:
             require((work/'slot'/p).read_bytes()==(work/p).read_bytes(),'启动文件复制失败')
-        images = layouts(original,kernel,dtb,ramdisk(init,stamp),target)
-        for key,data in images.items():
+        # Flush the copied system before allocating the boot images. Emit
+        # one layout at a time instead of keeping four 100 MiB copies.
+        print('正在保存系统文件，请勿关机…', flush=True)
+        os.sync()
+        sums = {}
+        for key,data in iter_layouts(original,kernel,dtb,ramdisk(init,stamp),target):
             path = work/(key+'.img')
-            path.write_bytes(data)
+            with path.open('xb') as f:
+                f.write(data)
+                f.flush()
+                os.fsync(f.fileno())
+            sums[key] = digest(data)
+            del data
+            require(file_hash(path) == sums[key], '启动文件暂存校验失败')
             subprocess.run(['fsck.fat','-n',path],check=True,stdout=subprocess.DEVNULL)
-        (work/'hashes').write_text(json.dumps({k:digest(v) for k,v in images.items()}))
+        (work/'hashes').write_text(json.dumps(sums))
         (work/'target').write_text(target)
         (work/'source-db').write_text(before)
         (work/'stamp').write_text(stamp)
@@ -346,7 +419,10 @@ def transition(stream, images, action):
         write_layout(stream,actual,images['base'])
         return
     require(phase,'启动区已变化，请勿重启，请保留备份并检查')
-    if action=='trial-enable':
+    if action=='kernel-resume':
+        require(phase in ('base','staged'), '启动区已变更，请重新检查')
+        route = ['staged','confirmed'] if phase=='base' else ['confirmed']
+    elif action=='trial-enable':
         require(phase in ('base','staged'),'当前无法启用试启动')
         route = ['staged','enabled'] if phase=='base' else ['enabled']
     elif action=='trial-confirm':
@@ -364,7 +440,17 @@ def manage(action,folder,expected,preserve):
     if action in ('trial-stage','trial-check'):
         preview(folder,expected,preserve,action=='trial-stage')
         return
-    require(SLOT.is_dir() and SLOT.resolve()==SLOT,'尚未准备试启动')
+    if action=='kernel-upgrade':
+        require(expected, '请先检查升级包')
+        preview(folder,expected,preserve,True)
+        print('正在校验并设置新版启动项，请勿断电…', flush=True)
+        action='kernel-resume'
+    if action=='discard-incomplete':
+        pending = interrupted()
+        require(pending is not None, '没有可清理的升级文件')
+        discard_interrupted(pending)
+        return
+    require(SLOT.is_dir() and SLOT.resolve()==SLOT,'尚未准备系统升级')
     phase,_ = status()
     if action=='trial-discard':
         require(phase=='trial-base' and not running(),'请先恢复旧菜单并重启回原系统')
@@ -374,9 +460,9 @@ def manage(action,folder,expected,preserve):
         require(phase=='trial-running' and version(Path('/usr/lib/os-release').read_text())==(SLOT/'target').read_text()
                 and all(os.path.samefile(Path('/')/p,SLOT/'slot'/p) for p in ('usr','boot')),
                 '只能在已启动的候选系统中确认')
-    if action=='trial-enable':
+    if action in ('trial-enable','kernel-resume'):
         require(not running() and file_hash(Path('/')/DB)==(SLOT/'source-db').read_text(),'本机软件已变化，请重新准备')
-    if action in ('trial-enable','trial-confirm'):
+    if action in ('trial-enable','trial-confirm','kernel-resume'):
         require(file_hash(SLOT/'slot/checks')==(SLOT/'stamp').read_text(),'候选清单已变化')
         subprocess.run(['sha256sum','-c','checks'],cwd=SLOT/'slot',check=True,stdout=subprocess.DEVNULL)
     images = read_layouts()

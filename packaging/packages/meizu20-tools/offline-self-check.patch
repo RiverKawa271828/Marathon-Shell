@@ -46,7 +46,7 @@ new file mode 100644
 index 0000000..3fa35a5
 --- /dev/null
 +++ b/gui/SelfCheckView.qml
-@@ -0,0 +1,403 @@
+@@ -0,0 +1,393 @@
 +// SPDX-License-Identifier: GPL-3.0-or-later
 +pragma ComponentBehavior: Bound
 +import QtQuick
@@ -130,25 +130,24 @@ index 0000000..3fa35a5
 +    readonly property string phase: ready ? localUpdate.state : ""
 +    readonly property bool trial: phase.startsWith("trial-")
 +    readonly property var info: ready && localUpdate.systemInfo ? localUpdate.systemInfo : ({})
-+    property bool advanced: false
 +    readonly property string nextAction: phase === "toolbox" ? "toolbox-update"
 +                                         : phase === "resume" ? "resume"
-+                                         : phase === "trial-checked" ? "trial-stage"
++                                         : phase === "kernel-checked" ? "kernel-upgrade"
 +                                         : phase === "trial-running" ? "trial-confirm"
-+                                         : trial ? "trial-enable" : phase === "pending" ? "cancel" : phase === "installed" ? "rollback"
++                                         : trial ? "kernel-resume" : phase === "pending" ? "cancel" : phase === "installed" ? "rollback"
 +                                         : phase === "checked" ? "upgrade" : "install"
 +    function operationLabel(op) {
-+        return ({"toolbox-update":tr2("信任此来源并更新工具箱", "Trust source and update toolbox"),
++        return ({"toolbox-update":tr2("确认更新工具箱", "Trust source and update toolbox"),
 +                 "resume":tr2("继续检查原三件套", "Resume checking the same files"),
-+                 "check":tr2("检查三件套兼容性", "Verify update files"), "status":tr2("查询升级状态", "Check update status"),
++                 "check":tr2("检查升级包", "Verify update files"), "status":tr2("查询升级状态", "Check update status"),
 +                 "restart":tr2("保存工作后确认立即重启", "Save work and confirm restart"),
-+                 "trial-check":tr2("检查试启动兼容性", "Check trial compatibility"),
-+                 "trial-stage":tr2("准备试用系统（不改启动区）", "Stage trial without changing boot"),
-+                 "trial-enable":tr2("写入启动区并启用试用菜单", "Write boot area and enable trial"),
++                 "kernel-upgrade":tr2("确认升级（含内核，写入启动区）", "Upgrade system and write boot area"),
++                 "kernel-resume":tr2("继续安装新版并设为默认", "Finish installing and make default"),
++                 "discard-incomplete":tr2("删除未完成的升级文件", "Delete incomplete update files"),
 +                 "trial-confirm":tr2("将试用系统设为默认", "Make trial the default"),
 +                 "trial-revert":tr2("恢复原启动菜单", "Restore original boot menu"),
-+                 "trial-discard":tr2("清理试用文件", "Discard staged files"),
-+                 "upgrade":tr2("确认来源可信并安排升级", "Trust files and schedule update"),
++                 "trial-discard":tr2("删除已暂存的系统文件", "Discard staged files"),
++                 "upgrade":tr2("确认升级", "Trust files and schedule update"),
 +                 "install":tr2("安排下次启动升级", "Schedule update"),
 +                 "rollback":tr2("安排下次启动回退", "Schedule rollback"),
 +                 "cancel":tr2("取消下次启动任务", "Cancel scheduled action")})[op] || tr2("整机自检", "Device self-check")
@@ -273,14 +272,14 @@ index 0000000..3fa35a5
 +        Line { text: page.tr2("保数据升级", "Keep-data update"); font.bold: true; font.pixelSize: 19 }
 +        Line {
 +            color: page.faint
-+            text: page.tr2("选择同一构建的 Mu、ESP、root 三个原版 ZIP 所在目录。仅使用可信来源，离线检查不能验证发布者。请先备份，接通电源并留出至少 6 GiB。镜像内工具箱更新时，先更新工具箱再检查系统。",
++            text: page.tr2("先备份重要数据并接电。选择同一可信构建的三个原版 ZIP 所在目录，工具箱会自动检查是否需要更新内核。",
 +                           "Select one matching Mu, ESP and root ZIP set. Use trusted originals only. Offline checks cannot verify the publisher. Back up, plug in and keep at least 6 GiB free. A newer bundled toolbox is offered first.")
 +        }
 +        ActionButton {
 +            enabled: page.ready && !page.busy && !page.updating && page.phase !== "pending"
-+            visible: !page.trial
++            visible: !page.trial && page.phase !== "resume"
 +            highlighted: true
-+            text: page.tr2("常规升级 · 选择目录并检查", "Standard update · Select folder")
++            text: page.tr2("选择升级包并检查", "Select update folder")
 +            onClicked: { picker.action = "check"; picker.open() }
 +        }
 +        ActionButton {
@@ -295,22 +294,30 @@ index 0000000..3fa35a5
 +                  "idle":page.tr2("尚未准备", "No staged update"), "prepared":page.tr2("已准备，尚未安排", "Prepared"),
 +                  "installed":page.tr2("已升级", "Installed"), "restored":page.tr2("已回退", "Restored"),
 +                  "pending":page.tr2("请手动重启，重启前可以取消。", "Restart manually or cancel before restarting."),
-+                  "trial-checked":page.tr2("试启动检查通过，尚未暂存。", "Compatible. No files staged."),
++                  "kernel-checked":page.tr2("需要更新内核或启动文件。接电并保持电量至少 60%。写入期间断电可能导致无法启动。升级后默认进入新版，按住音量上可选择旧系统。回退不会撤销个人数据变化。", "Boot files will change. Keep power connected with at least 60% charge. Power loss can prevent startup. Hold Volume Up to select the old system. Shared data changes persist."),
++                  "trial-incomplete":page.tr2("升级未完成", "Update interrupted"),
 +                  "checked":page.tr2("检查通过，尚未安排升级。", "Checks passed. No update scheduled.")})[page.phase] || page.phase,
 +                  localUpdate.message].filter(s => s).join("\n")
 +        }
 +        ActionButton {
 +            highlighted: true
-+            visible: ["toolbox", "checked", "prepared", "restored", "installed", "pending", "trial-checked", "trial-base", "trial-staged", "trial-running"].includes(page.phase)
++            visible: ["toolbox", "checked", "prepared", "restored", "installed", "pending", "kernel-checked", "trial-base", "trial-staged", "trial-running"].includes(page.phase)
 +            enabled: !page.busy && !page.updating
 +            text: page.operationLabel(page.nextAction)
 +            onClicked: auth.request(page.nextAction)
 +        }
 +        ActionButton {
-+            visible: ["trial-partial","trial-staged","trial-enabled","trial-running","trial-confirmed"].includes(page.phase)
++            visible: ["trial-partial","trial-staged","trial-enabled","trial-running","trial-confirmed","trial-active"].includes(page.phase)
 +            enabled: !page.busy && !page.updating
 +            text: page.operationLabel("trial-revert")
 +            onClicked: auth.request("trial-revert")
++        }
++        ActionButton {
++            objectName: "deleteIncomplete"
++            visible: page.phase === "trial-incomplete"
++            enabled: !page.busy && !page.updating
++            text: page.operationLabel("discard-incomplete")
++            onClicked: auth.request("discard-incomplete")
 +        }
 +        ActionButton {
 +            visible: page.phase === "trial-base"
@@ -323,23 +330,6 @@ index 0000000..3fa35a5
 +            enabled: !page.busy && !page.updating
 +            text: page.tr2("重启手机…", "Restart phone…")
 +            onClicked: auth.request("restart")
-+        }
-+        ActionButton {
-+            text: (page.advanced || page.trial ? "−  " : "+  ") + page.tr2("试启动 · 内核和设备树", "Trial boot · Kernel and device tree")
-+            enabled: !page.trial && !page.updating && !page.busy
-+            onClicked: page.advanced = !page.advanced
-+        }
-+        Line {
-+            visible: page.advanced || page.trial
-+            color: "#e7aa4c"
-+            text: page.tr2("实验功能，需 12 GiB。准备阶段只暂存系统。启用菜单会写 recovery_a，断电可能导致无法启动。首次重启按住音量上，选择 Marathon trial。试用共用个人数据，回退不会撤销应用写入。",
-+                            "Experimental, 12 GiB required. Staging leaves boot unchanged. Enabling writes recovery_a. Power loss may prevent boot. Hold Volume Up at restart and select Marathon trial. Rollback cannot undo changes to shared user data.")
-+        }
-+        ActionButton {
-+            visible: (page.advanced && !page.trial) || page.phase === "trial-checked"
-+            enabled: page.ready && !page.busy && !page.updating && page.phase !== "pending"
-+            text: page.tr2("试启动 · 选择目录并检查", "Trial boot · Select folder")
-+            onClicked: { picker.action = "trial-check"; picker.open() }
 +        }
 +        Rectangle { Layout.fillWidth: true; Layout.topMargin: 10; implicitHeight: 1; color: Qt.alpha(page.ink, 0.15) }
 +        Line { text: page.tr2("整机自检", "Device self-check"); font.bold: true; font.pixelSize: 19 }
@@ -651,7 +641,7 @@ index bfd63c4..a4b80d6 100644
  };
  
  #include "morse.h"
-@@ -1218,23 +1270,283 @@ private:
+@@ -1218,23 +1270,286 @@ private:
  	bool m_failed = false;
  };
  
@@ -735,21 +725,21 @@ index bfd63c4..a4b80d6 100644
 +		if (busy() || password.isEmpty() || password.contains('\n') || password.contains('\r'))
 +			return;
 +		const bool preview = op == "check" || op == "trial-check";
-+		const bool staging = op == "toolbox-update" || op == "upgrade" || op == "trial-stage";
-+		const bool writeMenu = op == "trial-enable" || op == "trial-confirm" || op == "trial-revert";
++		const bool staging = op == "toolbox-update" || op == "upgrade" || op == "kernel-upgrade";
++		const bool writeMenu = op == "kernel-resume" || op == "trial-confirm" || op == "trial-revert";
 +		const bool resume = op == "resume" && state == "resume";
 +		if (op != "status" && !preview && !resume && !(op == "toolbox-update" && state == "toolbox") && !(op == "upgrade" && state == "checked")
 +		    && !(op == "restart" && QStringList{"pending","trial-enabled","trial-return","trial-confirmed"}.contains(state))
-+		    && !(op == "trial-stage" && state == "trial-checked")
-+		    && !(op == "trial-enable" && (state == "trial-base" || state == "trial-staged"))
++		    && !(op == "kernel-upgrade" && state == "kernel-checked")
++		    && !(op == "kernel-resume" && (state == "trial-base" || state == "trial-staged"))
 +		    && !(op == "trial-confirm" && state == "trial-running")
-+		    && !(op == "trial-discard" && state == "trial-base")
-+		    && !(op == "trial-revert" && QStringList{"trial-partial","trial-staged","trial-enabled","trial-running","trial-confirmed"}.contains(state))
++		    && !(op == "trial-discard" && state == "trial-base") && !(op == "discard-incomplete" && state == "trial-incomplete")
++		    && !(op == "trial-revert" && QStringList{"trial-partial","trial-staged","trial-enabled","trial-running","trial-confirmed","trial-active"}.contains(state))
 +		    && !(op == "install" && (state == "prepared" || state == "restored"))
 +		    && !(op == "rollback" && state == "installed") && !(op == "cancel" && state == "pending"))
 +			return;
 +		QStringList args{"-k", "-S", "-p", "", "--"};
-+		if (writeMenu || op == "trial-stage" || op == "toolbox-update")
++		if (writeMenu || staging || op == "discard-incomplete")
 +			args << "/usr/bin/systemd-run" << "--quiet" << "--wait" << "--pipe" << "--collect"
 +			     << "--property=PrivateMounts=yes" << "/usr/bin/systemd-inhibit"
 +			     << "--what=shutdown:sleep" << "--mode=block" << "--why=Meizu 20 system update";
@@ -789,7 +779,7 @@ index bfd63c4..a4b80d6 100644
 +			execl("/usr/bin/ringlight-gui", "ringlight-gui", "--resume-update",
 +			      qPrintable(resumeAction), qPrintable(checked), qPrintable(folder), (char *)nullptr);
 +			message = QStringLiteral("工具箱已更新，请重新打开并再次检查原目录。");
-+		} else if (action == "status" || (action.startsWith("trial-") && action != "trial-check")) {
++		} else if (action == "status" || action == "discard-incomplete" || action.startsWith("kernel-") || (action.startsWith("trial-") && action != "trial-check")) {
 +			const auto data = QJsonDocument::fromJson(output.trimmed().split('\n').last()).object();
 +			state = data.value("state").toString();
 +			const auto pending = data.value("pending").toString();
@@ -799,11 +789,14 @@ index bfd63c4..a4b80d6 100644
 +				message = pending == "new" ? QStringLiteral("等待重启升级") : QStringLiteral("等待重启回退");
 +			}
 +		} else if (action == "check" || action == "trial-check") {
-+			const auto match = QRegularExpression("\\n(CHECKED|TOOLBOX)=([0-9a-f]{64})$").match(message);
-+			if (match.hasMatch()) {
++			const auto match = QRegularExpression("\\n(CHECKED|TOOLBOX|KERNEL)=([0-9a-f]{64})$").match(message);
++			if (message.endsWith("\nINTERRUPTED")) {
++				state = "trial-incomplete";
++				message.chop(12);
++			} else if (match.hasMatch()) {
 +				checked = match.captured(2);
 +				message.truncate(match.capturedStart());
-+				state = match.captured(1) == "TOOLBOX" ? "toolbox" : action == "check" ? "checked" : "trial-checked";
++				state = match.captured(1) == "TOOLBOX" ? "toolbox" : match.captured(1) == "KERNEL" || action == "trial-check" ? "kernel-checked" : "checked";
 +			} else message = QStringLiteral("无法确认预检结果，请更新工具箱。");
 +		}
 +		else if (action == "cancel") state.clear();

@@ -109,7 +109,8 @@ def init_contents(data):
     raise ValueError('无法识别启动归档')
 
 
-def check_boot(root, image, esp):
+def boot_changed(root, image, esp):
+    changed = False
     with image.open('rb') as stream:
         stream.seek(1024 + 104)
         ident = str(uuid.UUID(bytes=stream.read(16))).encode()
@@ -118,9 +119,9 @@ def check_boot(root, image, esp):
     for path in BOOT:
         old, new = (root/path).read_bytes(), image_read(image,path)
         require(new in esp, 'ESP 与根镜像不配套 ' + path)
-        if old != new:
-            require(path == 'boot/initramfs' and init_contents(old) == init_contents(new),
-                    '启动文件变化，请改用试启动兼容性检查：' + path)
+        if old != new and (path != 'boot/initramfs' or init_contents(old) != init_contents(new)):
+            changed = True
+    return changed
 
 
 def inventory(data):
@@ -218,7 +219,13 @@ def plan(root, folder, work, new, hashes, stage=False):
     current, target = [version((d/RELEASE).read_text()) for d in (root,new)]
     require(target > current, f'当前 {current}，目标 {target}，请选择更新的系统')
     print(f'{current} → {target}，正在核对启动环境和软件包…', flush=True)
-    check_boot(root, image, esp)
+    if boot_changed(root, image, esp):
+        require(not stage, '启动文件已变化，请重新检查并确认包含内核的升级')
+        import boottrial
+        boottrial.check_candidate(root, image, esp, work)
+        print('本次升级包含启动文件。确认后将写入 recovery_a，保留旧系统启动项。')
+        print('KERNEL=' + toolbox.token(hashes))
+        return None
     old, before, keep = inventory((root/DB).read_bytes())
     packages, after, shipped = inventory((new/DB).read_bytes())
     toolbox_compatibility(old[TOOL],packages)

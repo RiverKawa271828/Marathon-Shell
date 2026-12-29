@@ -291,11 +291,6 @@ def main():
     tx = STATE/'transaction'
     require(os.geteuid() == 0, '需要管理员权限')
     version((root/'usr/lib/os-release').read_text())
-    if args.action not in (*boottrial.ACTIONS, 'status','restart'):
-        require(not boottrial.SLOT.exists() and not boottrial.running(), '请先查询或撤回试启动')
-    if args.action == 'check':
-        inspect_or_prepare(root,args.folder or Path.cwd(),False,args.checked)
-        return
     if args.gui and args.action == 'upgrade':
         require(args.checked, '请先检查三件套')
     STATE.mkdir(mode=0o700, exist_ok=True)
@@ -303,6 +298,25 @@ def main():
             '状态目录权限异常')
     with (STATE/'lock').open('a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        if args.action not in (*boottrial.ACTIONS, 'status','restart'):
+            require(not os.path.lexists(boottrial.SLOT) and not boottrial.running(),
+                    '已有独立启动系统，请先查询升级状态')
+        if (args.action in ('status','check') and not os.path.lexists(boottrial.SLOT)
+                and not boottrial.running() and not os.path.lexists(MARK)
+                and not os.path.lexists('/etc/system-update')
+                and (not tx.exists() or (tx/'state').read_text() in ('installed','restored'))):
+            pending = boottrial.interrupted()
+            if pending:
+                detail = boottrial.incomplete_message(pending)
+                if args.action == 'check':
+                    print(detail)
+                    print('INTERRUPTED')
+                else:
+                    print(json.dumps(dict(state='trial-incomplete',error=detail)) if args.gui else detail)
+                return
+        if args.action == 'check':
+            inspect_or_prepare(root,args.folder or Path.cwd(),False,args.checked)
+            return
         if args.action=='toolbox-update':
             with (root/DB).with_name('lock').open('a') as db_lock:
                 fcntl.flock(db_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -324,7 +338,7 @@ def main():
             if boottrial.SLOT.exists():
                 state,detail = boottrial.status()
             else:
-                state,detail = 'idle','试启动材料已清理'
+                state,detail = 'idle','升级临时文件已清理，请重新选择升级包。'
             print(json.dumps(dict(state=state,error=detail)))
             return
         if args.action=='status' and boottrial.SLOT.exists():
