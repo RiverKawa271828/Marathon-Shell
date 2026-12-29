@@ -27,7 +27,7 @@
 # dropped (-74.3 mW idle), and build/package narrowed to single DTB + Image.
 pkgname=linux-meizu-meizu20
 pkgver=7.4
-pkgrel=211
+pkgrel=212
 _source_tag=v7.4-r193
 _flavor="meizu-meizu20"
 pkgdesc="Mainline kernel for Meizu 20 (SM8550)"
@@ -82,6 +82,7 @@ source="linux-meizu-meizu20-fork-$_source_tag.tar.gz::https://github.com/RiverKa
 	0019-meizu20-gt9916-panel-gesture.patch
 	0020-meizu20-qfs4008-skip-diagnostic-irq.patch
 	0021-meizu20-nb7-release-vcc-on-detach.patch
+	0022-meizu20-refresh-wifi-pcie-link-opp.patch
 	config-$_flavor.$arch
 	"
 builddir="$srcdir/linux-meizu-meizu20-fork-v$pkgver"
@@ -139,6 +140,7 @@ package() {
 }
 
 sha512sums="
+4246a6095f2b4e1cf24a74c97978de7a7ac0d65a64149c86af12accbd4b76bfc8f5069ed67ffed92032758e9941f5e350a4815d225d607c081f4a0927e795da5  0022-meizu20-refresh-wifi-pcie-link-opp.patch
 bed4ecc04540add8eba2788df08cd97d98fa53a1643931ebf48bd8c3893f7235fe1151ac8fcde69f5c81996d7828cf2356114725cfe1c48a9b1e187c86e93869  0021-meizu20-nb7-release-vcc-on-detach.patch
 0f3467ad43d7c539f70ce898d370af2748969dee612f482d9fe04ca94a99e1e0432819bb84ff45714d990475de16dc58fa7ef38806399de1bc0b54cd1cc98a63  0020-meizu20-qfs4008-skip-diagnostic-irq.patch
 6671be593559ff185b711a28f9215d69ba661d32e4400a5d11b5613edb08640f9448bda7e66f53afa84cc7311e7a220f6922c6c4ad673e0990f1d0bf85936e4a  0019-meizu20-gt9916-panel-gesture.patch

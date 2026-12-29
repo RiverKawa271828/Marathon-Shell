@@ -1,0 +1,130 @@
+Subject: PCI: qcom: refresh the Meizu 20 WLAN OPP after firmware startup
+
+On Meizu 20, the WCN7850 trains at Gen2 x2 and narrows to x1 during
+firmware initialization without another PCI bandwidth notification.
+The host keeps the original 1000000 kB/s ICC peak after the link
+becomes x1, whose OPP requests 500000 kB/s.
+
+Refresh the existing link-based OPP when ath12k starts its PCI HIF.
+Run only for the Meizu 20 WCN7850. The host keeps its initial vote
+until the firmware has started, ignores an inactive controller, and
+serializes against system sleep and root-port reset. This neither
+retrains the link nor changes the OPP table or wakeup policy.
+
+diff --git a/MAINTAINERS b/MAINTAINERS
+index 108f16c465a4..f16050456cc9 100644
+--- a/MAINTAINERS
++++ b/MAINTAINERS
+@@ -21843,6 +21843,7 @@ S:	Maintained
+ F:	Documentation/devicetree/bindings/pci/qcom,*.yaml
+ F:	drivers/pci/controller/dwc/pcie-qcom-common.c
+ F:	drivers/pci/controller/dwc/pcie-qcom.c
++F:	include/linux/pcie-qcom.h
+ 
+ PCIE DRIVER FOR RENESAS RZ/G3S SERIES
+ M:	Claudiu Beznea <claudiu.beznea.uj@bp.renesas.com>
+diff --git a/drivers/net/wireless/ath/ath12k/pci.c b/drivers/net/wireless/ath/ath12k/pci.c
+index 049850a5e6a5..26e4569f2fe9 100644
+--- a/drivers/net/wireless/ath/ath12k/pci.c
++++ b/drivers/net/wireless/ath/ath12k/pci.c
+@@ -9,6 +9,7 @@
+ #include <linux/msi.h>
+ #include <linux/of.h>
+ #include <linux/pci.h>
++#include <linux/pcie-qcom.h>
+ #include <linux/suspend.h>
+ #include <linux/time.h>
+ #include <linux/vmalloc.h>
+@@ -1165,6 +1166,11 @@ int ath12k_pci_start(struct ath12k_base *ab)
+ 	else
+ 		ath12k_info(ab, "leaving PCI ASPM disabled to avoid MHI M2 problems\n");
+ 
++	/* WCN7850 on Meizu 20 may narrow its link during firmware startup. */
++	if (ab->hw_rev == ATH12K_HW_WCN7850_HW20 &&
++	    of_machine_is_compatible("meizu,meizu-20"))
++		qcom_pcie_refresh_link_opp(ab_pci->pdev);
++
+ 	ath12k_pci_ce_irqs_enable(ab);
+ 	ath12k_ce_rx_post_buf(ab);
+ 
+diff --git a/drivers/pci/controller/dwc/pcie-qcom.c b/drivers/pci/controller/dwc/pcie-qcom.c
+index efad7c8d1579..fafe366c6533 100644
+--- a/drivers/pci/controller/dwc/pcie-qcom.c
++++ b/drivers/pci/controller/dwc/pcie-qcom.c
+@@ -26,6 +26,7 @@
+ #include <linux/pci.h>
+ #include <linux/pci-ecam.h>
+ #include <linux/pci-pwrctrl.h>
++#include <linux/pcie-qcom.h>
+ #include <linux/pm_opp.h>
+ #include <linux/pm_runtime.h>
+ #include <linux/platform_device.h>
+@@ -34,6 +35,7 @@
+ #include <linux/regulator/consumer.h>
+ #include <linux/reset.h>
+ #include <linux/slab.h>
++#include <linux/suspend.h>
+ #include <linux/types.h>
+ #include <linux/units.h>
+ 
+@@ -1839,6 +1841,39 @@ static void qcom_pcie_icc_opp_update(struct qcom_pcie *pcie)
+ 	}
+ }
+ 
++/*
++ * Refresh the negotiated-link vote when an endpoint has finished starting.
++ * Its firmware may change the negotiated width after root-port probe.
++ */
++void qcom_pcie_refresh_link_opp(struct pci_dev *endpoint)
++{
++	struct pci_host_bridge *bridge = pci_find_host_bridge(endpoint->bus);
++	struct qcom_pcie *pcie;
++	struct device *dev;
++
++	if (!bridge || bridge->reset_root_port != qcom_pcie_reset_root_port)
++		return;
++
++	dev = bridge->dev.parent;
++	pcie = dev_get_drvdata(dev);
++	if (!pcie || !pcie->use_pm_opp)
++		return;
++
++	/* Firmware startup must not wait for a system sleep transition. */
++	if (!mutex_trylock(&system_transition_mutex))
++		return;
++
++	if (pm_runtime_get_if_active(dev) > 0) {
++		mutex_lock(&pcie->reset_lock);
++		qcom_pcie_icc_opp_update(pcie);
++		mutex_unlock(&pcie->reset_lock);
++		pm_runtime_put_noidle(dev);
++	}
++
++	mutex_unlock(&system_transition_mutex);
++}
++EXPORT_SYMBOL_GPL(qcom_pcie_refresh_link_opp);
++
+ static int qcom_pcie_set_max_opp(struct device *dev)
+ {
+ 	unsigned long max_freq = ULONG_MAX;
+diff --git a/include/linux/pcie-qcom.h b/include/linux/pcie-qcom.h
+new file mode 100644
+index 000000000000..372cebf11908
+--- /dev/null
++++ b/include/linux/pcie-qcom.h
+@@ -0,0 +1,15 @@
++/* SPDX-License-Identifier: GPL-2.0 */
++#ifndef _LINUX_PCIE_QCOM_H
++#define _LINUX_PCIE_QCOM_H
++
++#include <linux/kconfig.h>
++
++struct pci_dev;
++
++#if IS_ENABLED(CONFIG_PCIE_QCOM)
++void qcom_pcie_refresh_link_opp(struct pci_dev *endpoint);
++#else
++static inline void qcom_pcie_refresh_link_opp(struct pci_dev *endpoint) { }
++#endif
++
++#endif /* _LINUX_PCIE_QCOM_H */
