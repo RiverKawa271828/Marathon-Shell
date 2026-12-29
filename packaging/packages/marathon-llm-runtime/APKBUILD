@@ -63,11 +63,12 @@ _build_server() {
 meizu20() {
 	pkgdesc="Pilot I8MM server for Meizu 20"
 	install_if="$pkgname=$pkgver-r$pkgrel device-meizu-meizu20-marathon"
-	install -Dm755 build-meizu20/bin/llama-server "$subpkgdir"/usr/libexec/marathon-llm/llama-server-pilot-meizu20
+	amove usr/libexec/marathon-llm/llama-server-pilot-meizu20
 }
 
 package() {
 	install -Dm755 build/bin/llama-server "$pkgdir"/usr/libexec/marathon-llm/llama-server-pilot
+	install -Dm755 build-meizu20/bin/llama-server "$pkgdir"/usr/libexec/marathon-llm/llama-server-pilot-meizu20
 	install -Dm755 gguf_recut "$pkgdir"/usr/libexec/marathon-llm/gguf_recut
 	install -Dm644 "$srcdir"/head-ids-pilot.txt "$pkgdir"/usr/share/marathon-llm/head-ids-pilot.txt
 	install -Dm644 LICENSE "$pkgdir"/usr/share/licenses/$pkgname/LICENSE.llama.cpp
