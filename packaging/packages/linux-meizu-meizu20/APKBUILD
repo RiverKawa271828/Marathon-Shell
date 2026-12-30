@@ -27,7 +27,7 @@
 # dropped (-74.3 mW idle), and build/package narrowed to single DTB + Image.
 pkgname=linux-meizu-meizu20
 pkgver=7.4
-pkgrel=216
+pkgrel=217
 _source_tag=v7.4-r193
 _flavor="meizu-meizu20"
 pkgdesc="Mainline kernel for Meizu 20 (SM8550)"
@@ -88,6 +88,9 @@ source="linux-meizu-meizu20-fork-$_source_tag.tar.gz::https://github.com/RiverKa
 	0025-meizu20-camera-default-crop.patch
 	0026-meizu20-camera-digital-gain.patch
 	0027-meizu20-m68-pressure.patch
+	0028-dt-bindings-qcom-ufs-qref.patch
+	0029-phy-qcom-ufs-qref.patch
+	0030-meizu20-ufs-qref-supply.patch
 	config-$_flavor.$arch
 	"
 builddir="$srcdir/linux-meizu-meizu20-fork-v$pkgver"
@@ -146,6 +149,9 @@ package() {
 
 sha512sums="
 f0e43287b6272bf15049d0e98d5d8f8e6fd3cb0bed51a6b53d89368ce18a2be0802cd4a0cf7dfe38d89a19f52a1d088dc82b16742b61bdaf50655a16612a1b21  0027-meizu20-m68-pressure.patch
+1257faa1b030086a632071fdcfa30f5269630330e50b7d78bc1e007950c25737fad5bf3201f540b384a3deeee07f35c2a9b6eb6ae66e8f9385846966582d1175  0028-dt-bindings-qcom-ufs-qref.patch
+38699b8b2e52d556a5a72155012cec522a78f5ad3e548604c1fdec97e4dbeb89ee4e9441bf7c0a5856d102770a95225ca242c517976609272f4aa42abcac00c2  0029-phy-qcom-ufs-qref.patch
+2c8a2f6117deeea14ee87f4809892613a4c34fd26de68e58ad6bb43b36d7c98e251384241b73662d5806aaa6b686bca5259d57fca46af588f33fdc1a2850c2bc  0030-meizu20-ufs-qref-supply.patch
 793bfdfa28ea89eba4acb01d2343b6c441479e98cf656ad7a73181f233285abe8de16ea4038075b123337dade0547e94c3a4f2fe9501278de83cd196462fae36  0026-meizu20-camera-digital-gain.patch
 0593901d5e3a77b565517a4092454a6d794f828cf329da9f968db89f64f37d8dfc684d0ddb84cd40f6e064371c4eac3dcda2d1d11596cc18aab7c98fbf14ad41  0025-meizu20-camera-default-crop.patch
 dfcd9403d79aaee021a737f69fc8964861d6af352efecdac96fc52daa9a0202f5576caf2c3f74a88a3b9f074a283fd05a153ca03650448350b544388d1e4b102  0024-meizu20-pcie-qcom-idle-release.patch

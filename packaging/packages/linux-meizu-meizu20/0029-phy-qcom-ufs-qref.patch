@@ -1,0 +1,104 @@
+Subject: phy: qcom: power the SM8550 UFS QREF circuit on Meizu 20
+
+M2381 factory DTBO fragment 17 specifies L1E for QREF
+with a 30000 uA load. L1D supplies the PHY and L3E supplies the PLL.
+With display and USB off, PCIe otherwise holds the last L1E vote.
+
+Acquire a declared QREF supply separately to sequence it around the
+existing bulk supplies and clocks. Keep the original sequence on DTs
+without this property. The load is accounted only while enabled.
+
+diff --git a/drivers/phy/qualcomm/phy-qcom-qmp-ufs.c b/drivers/phy/qualcomm/phy-qcom-qmp-ufs.c
+--- a/drivers/phy/qualcomm/phy-qcom-qmp-ufs.c
++++ b/drivers/phy/qualcomm/phy-qcom-qmp-ufs.c
+@@ -1204,6 +1204,8 @@
+ 	struct clk_bulk_data *clks;
+ 	int num_clks;
+ 	struct regulator_bulk_data *vregs;
++	struct regulator *vdda_qref;
++	bool qref_enabled;
+ 	struct reset_control *ufs_reset;
+ 
+ 	struct phy *phy;
+@@ -2034,6 +2036,23 @@
+ 		qmp_ufs_init_all(qmp, &cfg->tbls_hs_b);
+ }
+ 
++static void qmp_ufs_disable_qref(struct qmp_ufs *qmp)
++{
++	int ret;
++
++	if (!qmp->qref_enabled)
++		return;
++
++	ret = regulator_disable(qmp->vdda_qref);
++	if (ret) {
++		/* Keep ownership so the next power-on does not leak a vote. */
++		dev_err_ratelimited(qmp->dev, "failed to disable QREF: %d\n", ret);
++		return;
++	}
++
++	qmp->qref_enabled = false;
++}
++
+ static int qmp_ufs_power_on(struct phy *phy)
+ {
+ 	struct qmp_ufs *qmp = phy_get_drvdata(phy);
+@@ -2041,10 +2060,19 @@
+ 	void __iomem *pcs = qmp->pcs;
+ 	int ret;
+ 
++	/* QREF must be powered before the PHY supplies and clocks. */
++	if (qmp->vdda_qref && !qmp->qref_enabled) {
++		ret = regulator_enable(qmp->vdda_qref);
++		if (ret)
++			return ret;
++
++		qmp->qref_enabled = true;
++	}
++
+ 	ret = regulator_bulk_enable(cfg->num_vregs, qmp->vregs);
+ 	if (ret) {
+ 		dev_err(qmp->dev, "failed to enable regulators, err=%d\n", ret);
+-		return ret;
++		goto err_disable_qref;
+ 	}
+ 
+ 	ret = clk_bulk_prepare_enable(qmp->num_clks, qmp->clks);
+@@ -2056,6 +2084,8 @@
+ 
+ err_disable_regulators:
+ 	regulator_bulk_disable(cfg->num_vregs, qmp->vregs);
++err_disable_qref:
++	qmp_ufs_disable_qref(qmp);
+ 	return ret;
+ }
+ 
+@@ -2108,6 +2138,7 @@
+ 	clk_bulk_disable_unprepare(qmp->num_clks, qmp->clks);
+ 
+ 	regulator_bulk_disable(cfg->num_vregs, qmp->vregs);
++	qmp_ufs_disable_qref(qmp);
+ 
+ 	return 0;
+ }
+@@ -2322,6 +2353,19 @@
+ 	qmp->cfg = of_device_get_match_data(dev);
+ 	if (!qmp->cfg)
+ 		return -EINVAL;
++
++	/* A declared supply must resolve, including during deferred probe. */
++	if (qmp->cfg == &sm8550_ufsphy_cfg &&
++	    of_property_present(dev->of_node, "vdda-qref-supply")) {
++		qmp->vdda_qref = devm_regulator_get_optional(dev, "vdda-qref");
++		if (IS_ERR(qmp->vdda_qref))
++			return dev_err_probe(dev, PTR_ERR(qmp->vdda_qref),
++					     "failed to get QREF supply\n");
++
++		ret = regulator_set_load(qmp->vdda_qref, 30000);
++		if (ret)
++			return dev_err_probe(dev, ret, "failed to set QREF load\n");
++	}
+ 
+ 	ret = qmp_ufs_clk_init(qmp);
+ 	if (ret)
