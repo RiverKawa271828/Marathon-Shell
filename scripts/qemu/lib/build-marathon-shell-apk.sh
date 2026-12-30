@@ -135,11 +135,13 @@ if ! apk add --no-cache --quiet qt6-qttools-dev 2>/tmp/qttools.err; then
         apk verify ./*.apk
         apk extract ./*.apk
         cp -a usr/lib/cmake/Qt6LinguistTools /usr/lib/cmake/
-        find usr -type f | grep -E '/(linguist|lprodump|lrelease|lupdate|lconvert)(-pro)?$' | while read -r tool; do
+        # Qt checks all imported targets, even tools unused by this build.
+        # Include new Linguist executables such as lcheck automatically.
+        for tool in usr/lib/qt6/bin/l* usr/lib/qt6/libexec/l*; do
+            [ -f "$tool" ] || continue
             install -Dm755 "$tool" "/$tool"
         done
-        lrelease=$(find /usr -type f -name lrelease -print -quit)
-        "$lrelease" -version
+        /usr/lib/qt6/bin/lrelease -version
     )
 fi
 [ -z "${RUSTC_WRAPPER:-}" ] || apk add --no-cache --quiet sccache
