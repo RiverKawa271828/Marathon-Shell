@@ -32,7 +32,7 @@
 # modprobe config to allow both the PAS remoteprocs and IPA to probe.
 pkgname=device-meizu-meizu20-marathon
 pkgver=1.0.0
-pkgrel=43
+pkgrel=44
 pkgdesc="Meizu 20 Marathon session, UI profile and hardware services"
 url="https://github.com/RiverKawa271828/Marathon-Shell"
 arch="aarch64"
@@ -97,6 +97,12 @@ source="device-profile.conf meizu20-shell-session meizu20-eglfs-kms.json
  73-meizu20-dma-heap.rules meizu20-dma-heap.conf 60-meizu20-uinput.rules meizu20-uinput.conf
  meizu20-remoteproc.conf
  nm-initrd-generator.sh
+ meizu-cell-health
+ meizu-cell-resume.service
+ meizu-cell-check.service
+ meizu-sim-watch
+ meizu-sim-watch.service
+ meizu-sleep-probe
  cell-keeper.sh cell-keeper.service cell-mm-rescue.sh cell-mm-rescue.service
  cell-switch.sh mm-dial.sh mm-dial.service 10-unlimited-retry.conf
  00-meizu20-net-unmanaged.conf meizu20-resolved-fallback.conf
@@ -252,6 +258,16 @@ package() {
 	# Cellular: keeper = registration self-heal; mm-rescue = boot-time
 	# MM failed-state rescue; data plane = NM standard form (the gsm
 	# profiles autoconnect), mm-dial ships for manual rescue only.
+	for tool in meizu-cell-health meizu-sim-watch meizu-sleep-probe; do
+		install -Dm755 "$srcdir/$tool" "$pkgdir/usr/lib/meizu20/$tool"
+	done
+	for unit in meizu-cell-resume meizu-cell-check meizu-sim-watch; do
+		install -Dm644 "$srcdir/$unit.service" "$pkgdir/usr/lib/systemd/system/$unit.service"
+	done
+	local units="$pkgdir/usr/lib/systemd/system"
+	mkdir -p "$units/sleep.target.wants" "$units/multi-user.target.wants"
+	ln -s ../meizu-cell-resume.service "$units/sleep.target.wants/"
+	ln -s ../meizu-sim-watch.service "$units/multi-user.target.wants/"
 	install -Dm755 "$srcdir/cell-keeper.sh" "$pkgdir/usr/lib/meizu20/cell-keeper.sh"
 	install -Dm755 "$srcdir/cell-mm-rescue.sh" "$pkgdir/usr/lib/meizu20/cell-mm-rescue.sh"
 	install -Dm755 "$srcdir/mm-dial.sh" "$pkgdir/usr/lib/meizu20/mm-dial.sh"
@@ -352,6 +368,12 @@ package() {
 }
 
 sha512sums="
+bad350191d8e906844ed571bb68b9e36f9e820a49e66ed50740bb5a56a21c2407ec6424997a54826224d17d8fe782625ec882d8abca507da0d64bc4372d5364b  meizu-sleep-probe
+9fbee4495a0a6069663a12ef2450325e90724cc93950a29814c111fa14665d096a50c69ca6395e0f8cfad3aedebbb4926a4a791f8463ae3eb339fd801b8deb5e  meizu-sim-watch.service
+7b47df4381c5ab8e1e7844858d5ba796ab6f1ba460eb245a124264d01039201f02f6b977b196992695f6955b736bcb232651ed97e0fb3aa378bf8b67b32b2e22  meizu-sim-watch
+7cf061b6a01c16b5b99952a97aa82821337e47fd0eb35fbb56570b57ee090f0c1fe9b94214f2957301d98a65a748ba0276db122f4ddfe2a8e07b88f0e7083eb4  meizu-cell-check.service
+cafabd6a41539551542df30ffbaab7beacd718809df445640ad97c5c5f8a7d63e94b2d2297a59ec999f96d1eb26f9f19b8618a3899f496ddba3009ec7c6f7f17  meizu-cell-resume.service
+5d7ca84bda0b2730ba2098d9de9a1b242415444b3ac60157a16ca2ef22ecb353cede06036b9fd336e02fc7a0257cfb2ab324494a5de334ae9a261d65ec86156f  meizu-cell-health
 e218f4122c739bf5b4554e73f3d6b25d421d846ae3e60c31ce155690c192705a587f28f3c509fac5b725bb20f7494e31cb03c933bee398698688603df8f7ef2f  75-meizu20-idle-pm.rules
 dead2c8dcb7063c1d54fde1b9ecdc9db65a438acff9e79e57e317be9c83534f4d608b1822904b0f8273ce0ead75461253923043f460570d4e84fb087085f2566  60-meizu20-ir.rules
 e6d96e677a1544fb9396af78e1447e2dfae42ff1ac40842e5ab449985484f6b3020bbcf15efeb49d15c100d92872ac2d635684239a26690e90f3cd76852176bc  voice-earpiece.mzv

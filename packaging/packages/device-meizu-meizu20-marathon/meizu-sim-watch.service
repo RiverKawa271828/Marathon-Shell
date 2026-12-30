@@ -1,0 +1,9 @@
+[Unit]
+Description=Record Meizu SIM changes
+After=ModemManager.service
+ConditionPathExists=/etc/meizu20/enable-sim-watch
+
+[Service]
+ExecStart=/usr/lib/meizu20/meizu-sim-watch
+Restart=on-failure
+RestartSec=30

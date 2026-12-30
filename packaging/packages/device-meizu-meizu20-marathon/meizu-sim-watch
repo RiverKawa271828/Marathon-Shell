@@ -1,0 +1,24 @@
+#!/usr/bin/python3
+"""Coalesce SIM object changes without a polling timer."""
+import json
+import subprocess
+import time
+
+manager = "org.freedesktop.ModemManager1"
+match = "type='signal',sender='" + manager + "',interface='org.freedesktop.DBus.ObjectManager'"
+with subprocess.Popen(["busctl", "--system", "--json=short", "monitor", "--match=" + match],
+                      stdout=subprocess.PIPE, text=True) as monitor:
+    last = -60
+    for line in monitor.stdout:
+        try:
+            message = json.loads(line)
+            path = message["payload"]["data"][0]
+        except (ValueError, IndexError, KeyError, TypeError):
+            continue
+        if not isinstance(path, str) or not path.startswith("/org/freedesktop/ModemManager1/SIM/"):
+            continue
+        if time.monotonic() - last >= 60:
+            last = time.monotonic()
+            time.sleep(2)
+            subprocess.run(["/usr/lib/meizu20/meizu-cell-health", "sim"], check=False)
+raise SystemExit(1)

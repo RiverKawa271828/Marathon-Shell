@@ -1,0 +1,8 @@
+[Unit]
+Description=Check Meizu cellular registration after sleep
+After=sleep.target ModemManager.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/meizu20/meizu-cell-health post
+TimeoutStartSec=55

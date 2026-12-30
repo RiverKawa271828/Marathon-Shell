@@ -1,0 +1,88 @@
+#!/usr/bin/python3
+"""One manual s2idle trial, preserving existing alarms and idle policy."""
+import argparse
+import fcntl
+import json
+import os
+from pathlib import Path
+import signal
+import subprocess
+import tempfile
+import time
+
+CPU = Path("/sys/devices/system/cpu")
+RTC = Path("/sys/class/rtc/rtc0/wakealarm")
+
+
+def snapshot():
+    data = {"time": time.time()}
+    for name in ("/proc/sys/kernel/random/boot_id", "/sys/power/mem_sleep",
+                 "/sys/power/pm_wakeup_irq", "/sys/power/suspend_stats/success",
+                 "/sys/power/suspend_stats/fail", "/sys/kernel/debug/wakeup_sources",
+                 "/sys/class/power_supply/qcom-battmgr-bat/charge_now",
+                 "/sys/kernel/debug/qcom_stats/aosd", "/sys/kernel/debug/qcom_stats/cxsd"):
+        try:
+            data[name] = Path(name).read_text().strip()
+        except OSError:
+            data[name] = None
+    return data
+
+
+def interrupted(signum, frame):
+    raise SystemExit(128 + signum)
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("seconds", type=int, choices=(30, 90, 600, 28800))
+    parser.add_argument("--wfi-only", action="store_true")
+    args = parser.parse_args()
+    if os.geteuid() or "[s2idle]" not in Path("/sys/power/mem_sleep").read_text():
+        parser.error("requires root and an already selected s2idle mode")
+    with open("/run/meizu-sleep-probe.lock", "a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        if RTC.read_text().strip():
+            parser.error("RTC alarm already in use")
+        out = Path(tempfile.mkdtemp(prefix="meizu-sleep-", dir="/var/tmp"))
+        print(out, flush=True)
+        states = {}
+        if args.wfi_only:
+            for state in CPU.glob("cpu[0-9]*/cpuidle/state*"):
+                name = (state / "name").read_text().strip()
+                if name != "WFI":
+                    if (state.parent / "state0/name").read_text().strip() != "WFI":
+                        parser.error("unrecognised CPU idle layout")
+                    states[state / "disable"] = (state / "disable").read_text().strip()
+            if not states:
+                parser.error("no deep states found")
+        for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+            signal.signal(sig, interrupted)
+        changed = []
+        alarm = str(int(Path("/sys/class/rtc/rtc0/since_epoch").read_text()) + args.seconds)
+        (out / "before.json").write_text(json.dumps(dict(snapshot(), idle={str(p):v for p,v in states.items()})))
+        os.sync()
+        try:
+            for path, old in states.items():
+                if old == "0":
+                    changed.append(path)
+                    path.write_text("1")
+            RTC.write_text(alarm)
+            subprocess.run(["systemctl", "suspend"], check=True)
+        finally:
+            failures = []
+            for path in reversed(changed):
+                try:
+                    path.write_text(states[path])
+                    if path.read_text().strip() != states[path]:
+                        failures.append(str(path))
+                except OSError:
+                    failures.append(str(path))
+            if RTC.read_text().strip() == alarm:
+                RTC.write_text("0")
+            (out / "after.json").write_text(json.dumps(dict(snapshot(), restore_errors=failures)))
+            if failures:
+                raise SystemExit("idle restore failed: " + str(failures))
+
+
+if __name__ == "__main__":
+    main()
