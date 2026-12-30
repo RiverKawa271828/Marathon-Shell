@@ -3,10 +3,11 @@ new file mode 100644
 index 0000000..cbab217
 --- /dev/null
 +++ b/gui/SelfCheckText.js
-@@ -0,0 +1,37 @@
+@@ -0,0 +1,38 @@
 +// SPDX-License-Identifier: GPL-3.0-or-later
 +.pragma library
 +const english = {
++    "移动数据":"Mobile data", "核对 SIM、飞行模式和网络设置":"Check SIM, airplane mode and network settings",
 +    "Cirrus 固件件数":"Cirrus firmware files", "libqmi 定位接口":"libqmi location API",
 +    "不匹配":"Mismatch", "匹配":"Match", "不可用":"Unavailable", "可用":"Available",
 +    "不同文件":"Different files", "同一文件":"Same file", "传感器进程与磁盘文件":"IIO executable",
@@ -1032,7 +1033,7 @@ new file mode 100755
 index 0000000..a48aa88
 --- /dev/null
 +++ b/meizu20-self-check
-@@ -0,0 +1,264 @@
+@@ -0,0 +1,279 @@
 +#!/usr/bin/python3
 +# SPDX-License-Identifier: GPL-3.0-or-later
 +"""Offline, unprivileged Plasma acceptance checks. No raw command output in reports."""
@@ -1272,6 +1273,21 @@ index 0000000..a48aa88
 +        "未见记录或日志受限，不代表音频实测结果")
 +    group = 3
 +    hardware(path, run, add)
++    if marathon and path("/usr/lib/meizu20/meizu-cell-health").is_file():
++        try:
++            cell = json.loads(run("/usr/lib/meizu20/meizu-cell-health", "status") or "{}")
++        except ValueError:
++            cell = {}
++        for key, label in (("qrtr", "QRTR NAS"), ("modem", "ModemManager"),
++                           ("sim", "SIM"), ("registration", "3GPP"),
++                           ("ims", "IMS"), ("data", "移动数据")):
++            value = cell.get(key)
++            if key == "registration":
++                value = {1: "home", 5: "roaming"}.get(value, value)
++            ok = value is True or value in ("home", "roaming", "present")
++            actual = str(value) if value is not None and value != "unknown" else None
++            add("cell." + key, label, "online", actual, "核对 SIM、飞行模式和网络设置",
++                "pass" if ok else "unknown")
 +    states = {row["status"] for row in rows}
 +    report["state"] = "fail" if "fail" in states else "unknown" if "unknown" in states else "pass"
 +    return report

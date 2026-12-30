@@ -1,5 +1,8 @@
 """Local Meizu 20 userspace updates from original image archives."""
 import argparse
+from contextlib import contextmanager
+import time
+import zipfile
 import fcntl
 import hashlib
 import json
@@ -113,6 +116,7 @@ def inspect_or_prepare(root, folder, stage, expected=None):
     if tx.exists():
         require((tx/'state').read_text() in ('installed','restored'), '已有未完成事务，请查询升级状态')
     require(shutil.disk_usage(root).free >= 6 * GIB, '根分区需要至少 6 GiB 空闲空间')
+    boottrial.progress("check")
     hashes = archives(folder,expected)
     token = hashlib.sha256(json.dumps(hashes,sort_keys=True).encode()).hexdigest()
     require(expected is None or token == expected, '预检后升级文件已变化，请重新检查')
@@ -137,6 +141,7 @@ def inspect_or_prepare(root, folder, stage, expected=None):
         updated = {name:identity(new/name) for name in FILES}
         save(work/'plan',json.dumps(report).encode())
         save(work/'updated',json.dumps(updated).encode())
+        boottrial.progress("backup")
         for name, val in original.items():
             if val is not None:
                 clone_file(root/name, work/'old'/name)
@@ -183,6 +188,7 @@ def apply(root, tx, side):
     # Install new library targets before changing links. Drop obsolete files last.
     order = sorted(FILES, key=lambda p: (4 if p == DB else 3 if dst[p] is None else
                                         2 if dst[p].startswith('link:') else 1, p))
+    boottrial.progress("apply")
     save(tx/'state', ('applying-' + side).encode())
     changed = []
     try:
@@ -225,6 +231,7 @@ def queue(tx, side):
         WANT.parent.chmod(0o755)
     if not WANT.is_symlink():
         WANT.symlink_to(UNIT)
+    boottrial.progress("schedule")
     save(tx/'next', side.encode())
     os.sync()
     MARK.symlink_to(STATE)
@@ -281,14 +288,75 @@ def update_toolbox(root, folder, checked):
         print('工具箱已更新至 ' + info[3] + '，尚未安排系统升级。')
 
 
+def dry_run(folder, action):
+    base = planner.archive_base(folder)
+    sizes = {}
+    for suffix in ("mu.img", "esp.img", "root.ext4.zst"):
+        member = base + "." + suffix
+        archive = folder / (member + ".zip")
+        require(archive.is_file() and not archive.is_symlink(), "缺少 " + archive.name)
+        with zipfile.ZipFile(archive) as z:
+            require(z.namelist() == [member], "ZIP 内容与文件名不匹配")
+            size = z.getinfo(member).file_size
+            require(size > 0, "空镜像")
+            if suffix == "esp.img":
+                require(size == 100 * 1024**2, "ESP 大小异常")
+            if suffix == "mu.img":
+                require(size <= 128 * 1024**2, "Mu 大小异常")
+            sizes[member] = size
+    steps = ["verify hashes", "unpack", "check compatibility and space"]
+    if action == "kernel-upgrade":
+        steps += ["stage system and modules", "verify boot layouts", "select trial boot"]
+    elif action == "upgrade":
+        steps += ["back up changed files", "stage changes", "schedule offline install"]
+    elif action == "trial-check":
+        steps += ["validate trial boot layouts"]
+    print(json.dumps(dict(mode="archive-metadata-only", action=action, sizes=sizes,
+                          free_bytes=shutil.disk_usage("/").free, steps=steps)))
+
+
+@contextmanager
+def action_report(action):
+    if action in ("status", "expire-cache", "restart"):
+        yield
+        return
+    report = dict(action=action, boot=Path("/proc/sys/kernel/random/boot_id").read_text().strip(),
+                  started=time.time(), events=[])
+
+    def record(stage):
+        report["events"].append(dict(stage=stage, time=time.time()))
+        try:
+            save(STATE / "last-action.json", json.dumps(report).encode())
+        except OSError as error:
+            print("无法记录升级进度", error.errno, file=sys.stderr)
+
+    boottrial.progress = record
+    record("start")
+    try:
+        yield
+    except BaseException:
+        record("failed")
+        raise
+    else:
+        record("complete")
+    finally:
+        boottrial.progress = lambda stage: None
+
+
 def main():
     parser = argparse.ArgumentParser(description='魅族 20 本地保数据升级',
         epilog='check 只检查，upgrade 准备并安排下次启动升级，status 查看结果，cancel 取消，rollback 安排回退。')
     parser.add_argument('action', choices=['expire-cache','clear-cache','toolbox-update','check','upgrade','prepare','install','rollback','cancel','status','offline','restart',*boottrial.ACTIONS])
+    parser.add_argument('--dry-run', action='store_true', help='只读核对三件套目录和 ZIP 元数据，列出后续步骤')
     parser.add_argument('--checked')
     parser.add_argument('--gui', action='store_true')
     parser.add_argument('folder', type=Path, nargs='?')
     args = parser.parse_args()
+    if args.dry_run:
+        require(args.action in ("check", "trial-check", "upgrade", "kernel-upgrade")
+                and not args.gui and not args.checked, "只支持独立检查或升级演练")
+        dry_run(args.folder or Path.cwd(), args.action)
+        return
     os.umask(0o077)
     os.environ['PATH'] = '/usr/bin:/usr/sbin:/bin:/sbin'
     root = Path('/')
@@ -302,107 +370,112 @@ def main():
             '状态目录权限异常')
     with (STATE/'lock').open('a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        planner.expire_cache()
-        if args.action=='expire-cache':
+        with action_report(args.action):
+            execute(args, root, tx)
+
+
+def execute(args, root, tx):
+    planner.expire_cache()
+    if args.action=='expire-cache':
+        return
+    if args.action in ('clear-cache','cancel'):
+        planner.clear_cache()
+        if args.action=='clear-cache':
             return
-        if args.action in ('clear-cache','cancel'):
-            planner.clear_cache()
-            if args.action=='clear-cache':
-                return
-        boottrial.select_slot()
-        if args.action not in (*boottrial.ACTIONS, 'status','restart','check'):
-            require(not os.path.lexists(boottrial.SLOT) and not boottrial.running(),
-                    '已有独立启动系统，请先查询升级状态')
-        if (args.action in ('status','check') and not os.path.lexists(MARK)
-                and not os.path.lexists('/etc/system-update')
-                and (not tx.exists() or (tx/'state').read_text() in ('installed','restored'))):
-            pending = boottrial.interrupted()
-            if pending and (not boottrial.SLOT.exists() or boottrial.status()[0]=='trial-active'):
-                detail = boottrial.incomplete_message(pending)
-                if args.action == 'check':
-                    print(detail)
-                    print('INTERRUPTED')
-                else:
-                    print(json.dumps(dict(state='trial-incomplete',error=detail)) if args.gui else detail)
-                return
-        if args.action == 'check':
-            if boottrial.SLOT.exists() or boottrial.running():
-                require(boottrial.status()[0]=='trial-active','请先处理当前升级任务或从默认系统启动')
-            inspect_or_prepare(root,args.folder or Path.cwd(),False,args.checked)
-            return
-        if args.action=='toolbox-update':
-            with (root/DB).with_name('lock').open('a') as db_lock:
-                fcntl.flock(db_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                update_toolbox(root,args.folder or Path.cwd(),args.checked)
-            return
-        if args.action=='restart':
-            if boottrial.SLOT.exists():
-                require(boottrial.status()[0] in ('trial-enabled','trial-return','trial-confirmed'), '当前不应重启')
+    boottrial.select_slot()
+    if args.action not in (*boottrial.ACTIONS, 'status','restart','check'):
+        require(not os.path.lexists(boottrial.SLOT) and not boottrial.running(),
+                '已有独立启动系统，请先查询升级状态')
+    if (args.action in ('status','check') and not os.path.lexists(MARK)
+            and not os.path.lexists('/etc/system-update')
+            and (not tx.exists() or (tx/'state').read_text() in ('installed','restored'))):
+        pending = boottrial.interrupted()
+        if pending and (not boottrial.SLOT.exists() or boottrial.status()[0]=='trial-active'):
+            detail = boottrial.incomplete_message(pending)
+            if args.action == 'check':
+                print(detail)
+                print('INTERRUPTED')
             else:
-                require(ours() and (tx/'next').is_file(),'没有等待重启的升级任务')
-            subprocess.run(['/usr/bin/systemctl','reboot'],check=True)
+                print(json.dumps(dict(state='trial-incomplete',error=detail)) if args.gui else detail)
             return
-        if args.action in boottrial.ACTIONS:
-            require(not os.path.lexists(MARK) and not os.path.lexists('/etc/system-update'), '已有离线任务')
-            require(not tx.exists() or (tx/'state').read_text() in ('installed','restored'), '请先处理常规升级事务')
-            boottrial.manage(args.action,args.folder,args.checked,preserve_toolbox)
-            if args.action=='trial-check':
-                return
-            if boottrial.SLOT.exists():
-                state,detail = boottrial.status()
-            else:
-                state,detail = 'idle','升级临时文件已清理，请重新选择升级包。'
-            print(json.dumps(dict(state=state,error=detail)))
+    if args.action == 'check':
+        if boottrial.SLOT.exists() or boottrial.running():
+            require(boottrial.status()[0]=='trial-active','请先处理当前升级任务或从默认系统启动')
+        inspect_or_prepare(root,args.folder or Path.cwd(),False,args.checked)
+        return
+    if args.action=='toolbox-update':
+        with (root/DB).with_name('lock').open('a') as db_lock:
+            fcntl.flock(db_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            update_toolbox(root,args.folder or Path.cwd(),args.checked)
+        return
+    if args.action=='restart':
+        if boottrial.SLOT.exists():
+            require(boottrial.status()[0] in ('trial-enabled','trial-return','trial-confirmed'), '当前不应重启')
+        else:
+            require(ours() and (tx/'next').is_file(),'没有等待重启的升级任务')
+        subprocess.run(['/usr/bin/systemctl','reboot'],check=True)
+        return
+    if args.action in boottrial.ACTIONS:
+        require(not os.path.lexists(MARK) and not os.path.lexists('/etc/system-update'), '已有离线任务')
+        require(not tx.exists() or (tx/'state').read_text() in ('installed','restored'), '请先处理常规升级事务')
+        boottrial.manage(args.action,args.folder,args.checked,preserve_toolbox)
+        if args.action=='trial-check':
             return
-        if args.action=='status' and boottrial.SLOT.exists():
+        if boottrial.SLOT.exists():
             state,detail = boottrial.status()
-            print(json.dumps(dict(state=state,error=detail)) if args.gui else detail)
+        else:
+            state,detail = 'idle','升级临时文件已清理，请重新选择升级包。'
+        print(json.dumps(dict(state=state,error=detail)))
+        return
+    if args.action=='status' and boottrial.SLOT.exists():
+        state,detail = boottrial.status()
+        print(json.dumps(dict(state=state,error=detail)) if args.gui else detail)
+        return
+    if tx.exists() and args.action not in ('prepare','upgrade'):
+        FILES[:] = json.loads((tx/'plan').read_text())['paths']
+    if args.action == 'status':
+        if args.gui:
+            print(json.dumps(dict(state=(tx/'state').read_text() if tx.exists() else 'idle',
+                                  pending=(tx/'next').read_text() if ours() else '',
+                                  error=(STATE/'error').read_text() if (STATE/'error').exists() else '')))
             return
-        if tx.exists() and args.action not in ('prepare','upgrade'):
-            FILES[:] = json.loads((tx/'plan').read_text())['paths']
-        if args.action == 'status':
-            if args.gui:
-                print(json.dumps(dict(state=(tx/'state').read_text() if tx.exists() else 'idle',
-                                      pending=(tx/'next').read_text() if ours() else '',
-                                      error=(STATE/'error').read_text() if (STATE/'error').exists() else '')))
-                return
-            print((tx/'state').read_text() if tx.exists() else '尚未准备')
-            if ours():
-                print('等待重启', (tx/'next').read_text())
-            if (STATE/'error').exists():
-                print((STATE/'error').read_text())
-        elif args.action in ('prepare','upgrade'):
-            inspect_or_prepare(root,args.folder or Path.cwd(),True,args.checked)
-            if args.action == 'upgrade':
-                queue(tx, 'new')
-            else:
-                print('准备完成。执行 install 安排升级。')
-        elif args.action in ('install','rollback'):
-            queue(tx, 'new' if args.action == 'install' else 'old')
-        elif args.action == 'cancel':
-            require(ours(), '没有本工具安排的更新')
-            MARK.unlink()
-            (tx/'next').unlink(missing_ok=True)
-            os.sync()
-            print('已取消下次启动任务，保留暂存及备份')
-        elif args.action == 'offline':
-            if not ours():
-                return
-            require(os.getppid() == 1 and os.environ.get('INVOCATION_ID') and SELF == APP,
-                    '只能由离线更新服务执行')
-            MARK.unlink()
-            os.sync()
-            try:
-                side = (tx/'next').read_text()
-                (tx/'next').unlink()
-                require(side in ('old','new'), '非法方向')
-                allowed = ('prepared','restored') if side == 'new' else ('installed',)
-                require((tx/'state').read_text() in allowed, '事务已变化')
-                apply(root, tx, side)
-                (STATE/'error').unlink(missing_ok=True)
-            except Exception as exc:
-                save(STATE/'error', str(exc).encode())
-                raise
+        print((tx/'state').read_text() if tx.exists() else '尚未准备')
+        if ours():
+            print('等待重启', (tx/'next').read_text())
+        if (STATE/'error').exists():
+            print((STATE/'error').read_text())
+    elif args.action in ('prepare','upgrade'):
+        inspect_or_prepare(root,args.folder or Path.cwd(),True,args.checked)
+        if args.action == 'upgrade':
+            queue(tx, 'new')
+        else:
+            print('准备完成。执行 install 安排升级。')
+    elif args.action in ('install','rollback'):
+        queue(tx, 'new' if args.action == 'install' else 'old')
+    elif args.action == 'cancel':
+        require(ours(), '没有本工具安排的更新')
+        MARK.unlink()
+        (tx/'next').unlink(missing_ok=True)
+        os.sync()
+        print('已取消下次启动任务，保留暂存及备份')
+    elif args.action == 'offline':
+        if not ours():
+            return
+        require(os.getppid() == 1 and os.environ.get('INVOCATION_ID') and SELF == APP,
+                '只能由离线更新服务执行')
+        MARK.unlink()
+        os.sync()
+        try:
+            side = (tx/'next').read_text()
+            (tx/'next').unlink()
+            require(side in ('old','new'), '非法方向')
+            allowed = ('prepared','restored') if side == 'new' else ('installed',)
+            require((tx/'state').read_text() in allowed, '事务已变化')
+            apply(root, tx, side)
+            (STATE/'error').unlink(missing_ok=True)
+        except Exception as exc:
+            save(STATE/'error', str(exc).encode())
+            raise
 
 
 if __name__ == '__main__':
