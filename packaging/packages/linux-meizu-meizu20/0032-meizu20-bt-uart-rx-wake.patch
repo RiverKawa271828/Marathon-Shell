@@ -1,0 +1,119 @@
+Subject: arm64: dts: qcom: meizu-20: wire the Bluetooth UART RX wake IRQ
+
+The WCN7850 RX line is TLMM 79 (PDC 140). Use the falling edge of
+the UART start bit, as on other mainline GENI Bluetooth ports. Keep
+the idle line high. A level-high interrupt would fire at idle without
+the vendor wake-byte handling. Leave TX and flow control on QUP.
+
+Requesting the GPIO IRQ muxes RX away from GENI. Select the sleep
+state first, so the first runtime resume actually reapplies default
+instead of hitting the pinctrl same-state shortcut. Unwind the wake
+IRQ if the subsequent resume or UART registration fails. Do not drop
+the open-port runtime reference on an IBS sleep indication.
+
+diff --git a/arch/arm64/boot/dts/qcom/sm8550-meizu-20.dts b/arch/arm64/boot/dts/qcom/sm8550-meizu-20.dts
+--- a/arch/arm64/boot/dts/qcom/sm8550-meizu-20.dts
++++ b/arch/arm64/boot/dts/qcom/sm8550-meizu-20.dts
+@@ -1381,6 +1381,11 @@
+ 
+ /* 【A：RT BT = uart14 + gpio81 enable；主线 wcn7850-bt 形态，BT 战役现役】 */
+ &uart14 {
++	/delete-property/ interrupts;
++	interrupts-extended = <&intc GIC_SPI 461 IRQ_TYPE_LEVEL_HIGH 0>,
++			      <&tlmm 79 IRQ_TYPE_EDGE_FALLING>;
++	pinctrl-names = "default", "sleep";
++	pinctrl-1 = <&qup_uart14_cts_rts>, <&uart14_sleep_tx>, <&uart14_sleep_rx>;
+ 	status = "okay";
+ 
+ 	bluetooth {
+@@ -1688,6 +1693,21 @@
+  * 半率 795.43MHz（bin 内嵌 fps 15/30/60 双精度浮点逐模吻合 ≤0.3% 定谳）。】
+  */
+ &tlmm {
++	uart14_sleep_tx: uart14-sleep-tx-state {
++		pins = "gpio78";
++		function = "qup2_se6";
++		drive-strength = <2>;
++		bias-pull-up;
++	};
++
++	uart14_sleep_rx: uart14-sleep-rx-state {
++		pins = "gpio79";
++		function = "gpio";
++		drive-strength = <2>;
++		bias-pull-up;
++		input-enable;
++	};
++
+ 	ir_idle: ir-idle-state {
+ 		pins = "gpio87";
+ 		function = "gpio";
+diff --git a/drivers/tty/serial/qcom_geni_serial.c b/drivers/tty/serial/qcom_geni_serial.c
+--- a/drivers/tty/serial/qcom_geni_serial.c
++++ b/drivers/tty/serial/qcom_geni_serial.c
+@@ -20,6 +20,7 @@
+ #include <linux/module.h>
+ #include <linux/of.h>
+ #include <linux/panic_notifier.h>
++#include <linux/pinctrl/consumer.h>
+ #include <linux/pm_opp.h>
+ #include <linux/platform_device.h>
+ #include <linux/pm_runtime.h>
+@@ -1987,7 +1988,21 @@
+ 		goto error;
+ 
+ 	if (port->wakeup_irq > 0) {
+-		device_init_wakeup(&pdev->dev, true);
++		/*
++		 * TLMM switches RX to GPIO when requesting the IRQ. Make
++		 * the first runtime resume restore the UART mux as well.
++		 */
++		if (of_machine_is_compatible("meizu,meizu-20")) {
++			ret = pinctrl_pm_select_sleep_state(&pdev->dev);
++			if (ret)
++				goto error;
++		}
++
++		ret = device_init_wakeup(&pdev->dev, true);
++		if (ret) {
++			device_init_wakeup(&pdev->dev, false);
++			goto error;
++		}
+ 		ret = dev_pm_set_dedicated_wake_irq(&pdev->dev,
+ 						port->wakeup_irq);
+ 		if (ret) {
+@@ -1996,24 +2011,31 @@
+ 		}
+ 	}
+ 
+-	devm_pm_runtime_enable(port->se.dev);
++	ret = devm_pm_runtime_enable(port->se.dev);
++	if (ret)
++		goto clear_wake_irq;
+ 
+ 	ret = pm_runtime_resume_and_get(uport->dev);
+ 	if (ret < 0) {
+ 		dev_err(uport->dev, "Failed to resume and get %d\n", ret);
+-		goto error;
++		goto clear_wake_irq;
+ 	}
+ 
+ 	ret = uart_add_one_port(drv, uport);
+ 	pm_runtime_put(uport->dev);
+ 	if (ret)
+-		goto error;
++		goto clear_wake_irq;
+ 
+ 	port->panic_nb.notifier_call = qcom_geni_serial_panic_notifier;
+ 	atomic_notifier_chain_register(&panic_notifier_list, &port->panic_nb);
+ 
+ 	return 0;
+ 
++clear_wake_irq:
++	if (port->wakeup_irq > 0) {
++		dev_pm_clear_wake_irq(&pdev->dev);
++		device_init_wakeup(&pdev->dev, false);
++	}
+ error:
+ 	if (!data->console)
+ 		ida_free(&port_ida, uport->line);
