@@ -27,7 +27,7 @@
 # dropped (-74.3 mW idle), and build/package narrowed to single DTB + Image.
 pkgname=linux-meizu-meizu20
 pkgver=7.4
-pkgrel=221
+pkgrel=222
 _source_tag=v7.4-r193
 _flavor="meizu-meizu20"
 pkgdesc="Mainline kernel for Meizu 20 (SM8550)"
@@ -97,6 +97,8 @@ source="linux-meizu-meizu20-fork-$_source_tag.tar.gz::https://github.com/RiverKa
 	0034-meizu20-wlan-rescan-aspm.patch
 	0035-meizu20-ibs-gate-tx.patch
 	0036-meizu20-sta-idle.patch
+	0037-meizu20-qfs-resolve-supplies.patch
+	0038-meizu20-cx-active-tests.patch
 	config-$_flavor.$arch
 	"
 builddir="$srcdir/linux-meizu-meizu20-fork-v$pkgver"
@@ -154,6 +156,8 @@ package() {
 }
 
 sha512sums="
+03f49b792f1b65e440503a772a9da81601ddb64a877f55e461c5d616de3b8b66b8835bfbd3631479ecf0cc94fa4eb66ee0e7cffae4a8f68940240006e8b4dfca  0037-meizu20-qfs-resolve-supplies.patch
+8a3c04ef7c084cf4b41cf2cd7b3e7506c3c07e0b3ac3111304f4ef3b9d4396ac57c8323d1cfc4cbebd92eca76ad2d10dd06846cc29c2343a6cb9348292466d8b  0038-meizu20-cx-active-tests.patch
 81f03f4c5a40b709d49b4634b8a512dab1aa94025030e6a1491074f75a4e0367a54da7112e756495a81d1a520da0a193e3c1679fdb1c0df81c2be51856056723  0035-meizu20-ibs-gate-tx.patch
 3908bd4b235183816ea926f0f50f9fa285cebf84abc6b4a23a3fca4a9feaf821fac00fdcab6568c08c0c84c9c031650f2870770c8cdbf2cecbdd9da7566084c3  0036-meizu20-sta-idle.patch
 e8c239d7d3cfe498c666a9f41dc4c9d43f93f04728a55853db227a8a2abfa3b1134fd8cb34e815c1debb8391f7fa62c0e2c86a343d81c941edc07563bbdeec39  0032-meizu20-bt-uart-rx-wake.patch

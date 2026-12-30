@@ -30,3 +30,20 @@
 2. 蓝牙分别测完全静置、间歇操作、连续音频。对比 1000 和 2000 ms，记录 IBS sleep、wake、ack 差值与 UART 时钟。用外设主动发起输入，检查第一次按键、断线重连与锁屏唤醒。若握手增多、延迟或丢包，先回退 0033。若 GPIO 唤醒异常，撤回 0032 的驱动和 DT 改动。串口未进入挂起时不能判定 GPIO 唤醒通过。
 3. 在已有独立接入和恢复条件的维护窗口，对比正常启动和端点重扫后的联网状态。核对 PCI 核心 link 属性及硬件 L1.2 增量、首包、双向传输、重连和 AER。不要在唯一的 Wi-Fi 控制通道上移除端点。若重扫后异常，先回退 0034。无需操作 idle_release。
 4. 在相同屏幕操作顺序和网络下复测 900 秒，区分 Shell 周期唤醒和外设持有 CX。比较电量计、平均电流、S1、APSS、AOSD、CXSD 与 modem，接线样本只做功能参照。若 AOSD/CXSD 仍为零，继续核对两路 CX 64 和 tag 7 请求，不能只凭 L1.2 增量推定主控已下电。
+
+## r222 指纹修复与 CX 分组验证
+
+r221 的 0032 新增 pinctrl 节点后，vreg_bob2 从 0x6f 变为 0x71。0013 的二进制覆盖层仍把 0x6f 当作电源，实际指向 endpoint。指纹供电等待探测，HAL 约每 3.75 秒重启。只检查 fprintd 或 systemd 的 running 状态会漏报。0037 用板级 DTS 标签引用 BOB2、L4B 和 TLMM，不再动态插拔供电覆盖层。检查 HAL 的 NRestarts、控制套接字、GPIO40 IRQ、L4B 及传感器绑定。核对首次识别需实际按压。内核、设备树和模块须成套更换。
+
+0038 额外提供三份手动选择的设备树。标准版的两路 CX 请求不变。下表中 AO 表示 RPMHPD_CX_AO，保留活动和唤醒请求，去除该消费者对 RPMh 睡眠档位的要求。普通 CX、其他消费者和 ICC 的睡眠请求仍可阻止降档。低功耗期间 UART 收包或 PCIe 端点发起 DMA 可能受影响，未通过单项前不默认启用。
+
+| 设备树后缀 | UART14 性能请求 | PCIe0 性能请求 |
+| --- | --- | --- |
+| 无 | CX | 原 GDSC 路径 |
+| -cx-uart | AO | 原 GDSC 路径 |
+| -cx-pcie | CX | AO |
+| -cx-both | AO | AO |
+
+PCIe 仍通过设备链接持有原 GDSC，另用一个域接收链路 OPP 的 required-opp。频率、带宽、ASPM 和 PHY 设置不变，不对整个 GCC 切换供电域。UART 不停 RX，不改 IBS 或串口速率。两路保留原有互连标签，以便单独观察性能档位。比较 pm_genpd_summary 的 cx、cx_ao、pcie_0_gdsc 和虚拟 genpd 设备。检查活动时 OPP 未丢失，并比较 AOSD、CXSD 和电流，记录首包、重连、AER 和控制器错误。
+
+本地额外构建目标为 qcom/sm8550-meizu-20-cx-{uart,pcie,both}.dtb。把标准 DTB 放在包的 boot 目录，其余三份放在 experiments 目录。运行 python3 scripts/power/check-meizu20-cx.py 包目录。只部署选中的一份到目标槽，保留已知可启动的回退槽。
