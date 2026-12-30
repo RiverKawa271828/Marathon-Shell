@@ -183,7 +183,7 @@ class CameraSession : public QObject {
     std::atomic<bool>   m_reconcilePosted{false};
 
     // A photo: its buffers, and the frames left until its own.
-    std::unique_ptr<libcamera::FrameBufferAllocator> m_stillAllocator;
+    std::shared_ptr<libcamera::FrameBufferAllocator> m_stillAllocator;
     std::vector<std::unique_ptr<libcamera::Request>> m_stillRequests;
     std::atomic<int>                                 m_stillFrames{0};
     bool                                             m_stillFirst = false;

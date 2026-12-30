@@ -1,0 +1,177 @@
+Subject: input: add on-demand M2381 pressure sampling
+
+M2381 factory forcetouch@72 wiring and the snapshot layout described
+by typarcx/m2381-linux 7545ff17. No IRQ, navigation key or background
+polling. The enable GPIO is driven high only for a bounded read.
+
+diff --git a/arch/arm64/boot/dts/qcom/sm8550-meizu-20.dts b/arch/arm64/boot/dts/qcom/sm8550-meizu-20.dts
+--- a/arch/arm64/boot/dts/qcom/sm8550-meizu-20.dts
++++ b/arch/arm64/boot/dts/qcom/sm8550-meizu-20.dts
+@@ -1283,6 +1283,18 @@
+ 	};
+ };
+ 
++&i2c_hub_4 {
++	clock-frequency = <100000>;
++	status = "okay";
++
++	pressure@72 {
++		compatible = "meizu,cs-m68";
++		reg = <0x72>;
++		enable-gpios = <&tlmm 97 GPIO_ACTIVE_HIGH>;
++		vdd-supply = <&vreg_bob1>;
++	};
++};
++
+ /* 【D：震动判型+落地合并轮（r55，2026-10-04 设备日用户拍板「现在 mini 轮」）：
+  * 994000 DT 未使能 = 判型本身被挡 ⇒ hub_5 开 + haptics@5a 节点同轮落地。
+  * irq tlmm99 / reset tlmm109 = stock haptic_hv@5A 资源翻译（原桩）。
+diff --git a/drivers/input/misc/Makefile b/drivers/input/misc/Makefile
+--- a/drivers/input/misc/Makefile
++++ b/drivers/input/misc/Makefile
+@@ -98,3 +98,4 @@
+ obj-$(CONFIG_INPUT_XEN_KBDDEV_FRONTEND)	+= xen-kbdfront.o
+ obj-$(CONFIG_INPUT_YEALINK)		+= yealink.o
+ obj-$(CONFIG_INPUT_IDEAPAD_SLIDEBAR)	+= ideapad_slidebar.o
++obj-$(CONFIG_INPUT_MEIZU_M68)		+= meizu-cs-m68.o
+diff --git a/drivers/input/misc/Kconfig b/drivers/input/misc/Kconfig
+--- a/drivers/input/misc/Kconfig
++++ b/drivers/input/misc/Kconfig
+@@ -348,6 +348,15 @@
+ 
+ 	 To compile this driver as a module, choose M here: the module will
+ 	 be called apanel.
++
++config INPUT_MEIZU_M68
++	tristate "Meizu 20 M68 pressure sensor"
++	depends on I2C && GPIOLIB && REGULATOR
++	help
++	  Expose the peak of a short sample window through the pressure
++	  attribute of the Meizu 20 navigation pressure sensor. The sensor
++	  is powered only when explicitly read. No interrupt is requested.
++	  The module is called meizu-cs-m68.
+ 
+ config INPUT_GPIO_BEEPER
+ 	tristate "Generic GPIO Beeper support"
+diff --git a/drivers/input/misc/meizu-cs-m68.c b/drivers/input/misc/meizu-cs-m68.c
+new file mode 100644
+--- /dev/null
++++ b/drivers/input/misc/meizu-cs-m68.c
+@@ -0,0 +1,117 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/* Meizu M2381 force sensor. One bounded sample window per explicit read. */
++#include <linux/delay.h>
++#include <linux/gpio/consumer.h>
++#include <linux/i2c.h>
++#include <linux/limits.h>
++#include <linux/module.h>
++#include <linux/of.h>
++#include <linux/slab.h>
++#include <linux/mutex.h>
++#include <linux/regulator/consumer.h>
++#include <linux/unaligned.h>
++
++struct m68 {
++	struct gpio_desc *enable;
++	struct regulator *vdd;
++	struct mutex lock;
++};
++
++static int m68_sample(struct i2c_client *client, int *pressure)
++{
++	u8 offset = 0, data[32];
++	struct i2c_msg msgs[] = {
++		{ .addr = client->addr, .len = 1, .buf = &offset },
++		{ .addr = client->addr, .flags = I2C_M_RD,
++		  .len = sizeof(data), .buf = data },
++	};
++	int ret;
++
++	ret = i2c_transfer(client->adapter, msgs, ARRAY_SIZE(msgs));
++	if (ret != ARRAY_SIZE(msgs))
++		return ret < 0 ? ret : -EIO;
++	if (data[0] != 0x68 && data[0] != 0x66)
++		return -ENODEV;
++
++	*pressure = (s16)get_unaligned_le16(data + 22);
++	return 0;
++}
++
++static ssize_t pressure_show(struct device *dev, struct device_attribute *attr,
++			     char *buf)
++{
++	struct m68 *sensor = dev_get_drvdata(dev);
++	int ret, sample, peak = S16_MIN;
++
++	if (!mutex_trylock(&sensor->lock))
++		return -EBUSY;
++
++	ret = regulator_enable(sensor->vdd);
++	if (ret)
++		goto unlock;
++
++	gpiod_set_value_cansleep(sensor->enable, 1);
++	msleep(160);
++	for (int i = 0; i < 4; i++) {
++		ret = m68_sample(to_i2c_client(dev), &sample);
++		if (ret)
++			break;
++		peak = max(peak, sample);
++		if (i < 3)
++			usleep_range(8000, 10000);
++	}
++	gpiod_set_value_cansleep(sensor->enable, 0);
++	if (regulator_disable(sensor->vdd))
++		dev_warn_ratelimited(dev, "Cannot release pressure sensor supply\\n");
++unlock:
++	mutex_unlock(&sensor->lock);
++	return ret ? ret : sysfs_emit(buf, "%d\\n", peak);
++}
++static DEVICE_ATTR_RO(pressure);
++
++static struct attribute *m68_attrs[] = {
++	&dev_attr_pressure.attr,
++	NULL,
++};
++ATTRIBUTE_GROUPS(m68);
++
++static int m68_probe(struct i2c_client *client)
++{
++	struct device *dev = &client->dev;
++	struct m68 *sensor;
++
++	if (!i2c_check_functionality(client->adapter, I2C_FUNC_I2C))
++		return -EOPNOTSUPP;
++
++	sensor = devm_kzalloc(dev, sizeof(*sensor), GFP_KERNEL);
++	if (!sensor)
++		return -ENOMEM;
++	sensor->enable = devm_gpiod_get(dev, "enable", GPIOD_OUT_LOW);
++	if (IS_ERR(sensor->enable))
++		return dev_err_probe(dev, PTR_ERR(sensor->enable), "enable GPIO\\n");
++	sensor->vdd = devm_regulator_get(dev, "vdd");
++	if (IS_ERR(sensor->vdd))
++		return dev_err_probe(dev, PTR_ERR(sensor->vdd), "sensor supply\\n");
++	mutex_init(&sensor->lock);
++	i2c_set_clientdata(client, sensor);
++	return 0;
++}
++
++static const struct of_device_id m68_match[] = {
++	{ .compatible = "meizu,cs-m68" },
++	{}
++};
++MODULE_DEVICE_TABLE(of, m68_match);
++
++static struct i2c_driver m68_driver = {
++	.driver = {
++		.name = "meizu-cs-m68",
++		.of_match_table = m68_match,
++		.dev_groups = m68_groups,
++	},
++	.probe = m68_probe,
++};
++module_i2c_driver(m68_driver);
++
++MODULE_DESCRIPTION("Meizu 20 on-demand M68 pressure samples");
++MODULE_LICENSE("GPL");

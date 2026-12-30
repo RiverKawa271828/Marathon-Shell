@@ -1,0 +1,90 @@
+Subject: media: opt in to per-channel gain on GN5 and GD2
+
+Register mapping and 1024-to-unity scale from typarcx/m2381-linux
+7545ff17 and 5d8d7812. Select independently at module load so a switch
+back to analogue gain starts with a sensor reset.
+
+diff --git a/drivers/media/i2c/s5kgn5sp.c b/drivers/media/i2c/s5kgn5sp.c
+--- a/drivers/media/i2c/s5kgn5sp.c
++++ b/drivers/media/i2c/s5kgn5sp.c
+@@ -2158,6 +2158,28 @@
+ 
+ static inline u64 s5kgn5sp_freq_to_pixel_rate(const u64 freq);
+ 
++static bool digital_gain;
++module_param(digital_gain, bool, 0444);
++MODULE_PARM_DESC(digital_gain, "Use four-channel digital gain instead of analogue gain");
++
++static int s5kgn5sp_set_gain(struct s5kgn5sp *sensor, unsigned int code)
++{
++	struct regmap *map = sensor->regmap;
++	int ret = 0, release;
++
++	if (!digital_gain)
++		return cci_write(map, S5KGN5SP_REG_ANALOG_GAIN, code, NULL);
++
++	/* Group the four colour channels and always release the hold. */
++	cci_write(map, CCI_REG8(0x0104), 1, &ret);
++	cci_write(map, S5KGN5SP_REG_ANALOG_GAIN, S5KGN5SP_ANALOG_GAIN_MIN, &ret);
++	for (unsigned int reg = 0x020e; reg <= 0x0214; reg += 2)
++		cci_write(map, CCI_REG16(reg), code / 4, &ret);
++	release = cci_write(map, CCI_REG8(0x0104), 0, NULL);
++
++	return ret ?: release;
++}
++
+ static int s5kgn5sp_set_ctrl(struct v4l2_ctrl *ctrl)
+ {
+ 	struct s5kgn5sp *s5kgn5sp = container_of(ctrl->handler, struct s5kgn5sp,
+@@ -2194,8 +2216,7 @@
+ 				ctrl->val, NULL);
+ 		break;
+ 	case V4L2_CID_ANALOGUE_GAIN:
+-		ret = cci_write(s5kgn5sp->regmap, S5KGN5SP_REG_ANALOG_GAIN,
+-				ctrl->val, NULL);
++		ret = s5kgn5sp_set_gain(s5kgn5sp, ctrl->val);
+ 		break;
+ 	case V4L2_CID_VBLANK:
+ 		ret = cci_write(s5kgn5sp->regmap, S5KGN5SP_REG_VTS,
+diff --git a/drivers/media/i2c/s5kgd2sp03.c b/drivers/media/i2c/s5kgd2sp03.c
+--- a/drivers/media/i2c/s5kgd2sp03.c
++++ b/drivers/media/i2c/s5kgd2sp03.c
+@@ -2111,6 +2111,28 @@
+ 
+ static inline u64 s5kgd2_freq_to_pixel_rate(const u64 freq);
+ 
++static bool digital_gain;
++module_param(digital_gain, bool, 0444);
++MODULE_PARM_DESC(digital_gain, "Use four-channel digital gain instead of analogue gain");
++
++static int s5kgd2_set_gain(struct s5kgd2 *sensor, unsigned int code)
++{
++	struct regmap *map = sensor->regmap;
++	int ret = 0, release;
++
++	if (!digital_gain)
++		return cci_write(map, S5KGD2_REG_ANALOG_GAIN, code, NULL);
++
++	/* Group the four colour channels and always release the hold. */
++	cci_write(map, CCI_REG8(0x0104), 1, &ret);
++	cci_write(map, S5KGD2_REG_ANALOG_GAIN, S5KGD2_ANALOG_GAIN_MIN, &ret);
++	for (unsigned int reg = 0x020e; reg <= 0x0214; reg += 2)
++		cci_write(map, CCI_REG16(reg), code / 4, &ret);
++	release = cci_write(map, CCI_REG8(0x0104), 0, NULL);
++
++	return ret ?: release;
++}
++
+ static int s5kgd2_set_ctrl(struct v4l2_ctrl *ctrl)
+ {
+ 	struct s5kgd2 *s5kgd2 = container_of(ctrl->handler, struct s5kgd2,
+@@ -2146,8 +2168,7 @@
+ 				ctrl->val, NULL);
+ 		break;
+ 	case V4L2_CID_ANALOGUE_GAIN:
+-		ret = cci_write(s5kgd2->regmap, S5KGD2_REG_ANALOG_GAIN,
+-				ctrl->val, NULL);
++		ret = s5kgd2_set_gain(s5kgd2, ctrl->val);
+ 		break;
+ 	case V4L2_CID_VBLANK:
+ 		ret = cci_write(s5kgd2->regmap, S5KGD2_REG_VTS,

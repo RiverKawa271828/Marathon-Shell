@@ -234,18 +234,11 @@ namespace {
         const int width = int(stream.size.width), height = int(stream.size.height),
                   stride = int(stream.stride);
         if (stream.pixelFormat != formats::NV12) {
-            return [frames, width, height, stride]() -> QImage {
-                if (frames->count() == 0)
-                    return {};
-                return {
-                    frames->pixels(0),
-                    width,
-                    height,
-                    stride,
-                    QImage::Format_RGBX8888,
-                    [](void *held) { delete static_cast<std::shared_ptr<StillFrames> *>(held); },
-                    new std::shared_ptr<StillFrames>(frames)};
-            };
+            // Release the software ISP's DMA heap before restarting preview.
+            QImage copy;
+            if (frames->count())
+                copy = QImage(frames->pixels(0), width, height, stride, QImage::Format_RGBX8888).copy();
+            return [copy] { return copy; };
         }
         return [frames, width, height, stride]() mutable -> QImage {
             if (frames->count() == 0)

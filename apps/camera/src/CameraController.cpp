@@ -531,6 +531,11 @@ QVariantList CameraController::cameras() const {
 // The first camera on the back, else the first.
 QString CameraController::defaultCameraId() const {
     for (const CameraInfo &camera : m_cameras) {
+        if (camera.id == QStringLiteral("/base/soc@0/cci@ac15000/i2c-bus@1/camera-sensor@3d") &&
+            positionOf(camera) == BackFace)
+            return camera.id;
+    }
+    for (const CameraInfo &camera : m_cameras) {
         if (positionOf(camera) == BackFace)
             return camera.id;
     }

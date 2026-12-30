@@ -1,3 +1,4 @@
+#include "MeizuPressure.h"
 #include <cmath>
 #include <QClipboard>
 #include <QMimeData>
@@ -931,6 +932,7 @@ int main(int argc, char *argv[]) {
     engine.addImageProvider("wallpaper", new WallpaperImageProvider());
 
     auto *ctx = engine.rootContext();
+    ctx->setContextProperty(QStringLiteral("MeizuPressure"), new MeizuPressure(&app));
 
     auto *screenMetrics           = new ScreenMetrics(&app);
     shellSingleton<ScreenMetrics> = screenMetrics;

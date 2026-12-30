@@ -1,5 +1,6 @@
 set(SOURCES
     main.cpp
+    MeizuPressure.h
     src/diag/fpsmonitor.h
     src/diag/fpsmonitor.cpp
     src/components/svgimageprovider.h
