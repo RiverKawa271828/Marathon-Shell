@@ -1,0 +1,251 @@
+Subject: Bluetooth: gate Meizu 20 GENI TX after both IBS votes drop
+
+Defer past the asynchronous sleep byte and skip busy ports. Restore
+the main serial clock under the port lock before any DMA submission,
+including wake acknowledgements. Keep RX and the open PM references.
+Expose an IBS debugfs switch and count gate requests for comparison.
+
+diff --git a/include/linux/soc/qcom/geni-se.h b/include/linux/soc/qcom/geni-se.h
+--- a/include/linux/soc/qcom/geni-se.h
++++ b/include/linux/soc/qcom/geni-se.h
+@@ -362,6 +362,15 @@
+ 
+ #define GENI_DEFAULT_BW			Bps_to_icc(1000)
+ 
++#if IS_REACHABLE(CONFIG_SERIAL_QCOM_GENI)
++bool qcom_geni_serial_idle_tx(struct device *dev);
++#else
++static inline bool qcom_geni_serial_idle_tx(struct device *dev)
++{
++	return false;
++}
++#endif
++
+ #if IS_ENABLED(CONFIG_QCOM_GENI_SE)
+ 
+ u32 geni_se_get_qup_hw_version(struct geni_se *se);
+diff --git a/drivers/tty/serial/qcom_geni_serial.c b/drivers/tty/serial/qcom_geni_serial.c
+--- a/drivers/tty/serial/qcom_geni_serial.c
++++ b/drivers/tty/serial/qcom_geni_serial.c
+@@ -153,6 +153,7 @@
+ 	bool rx_tx_swap;
+ 	bool cts_rts_swap;
+ 	bool manual_flow;
++	bool tx_clk_gated;
+ 	bool tx_kick_enabled;
+ 	struct irq_work tx_kick;
+ 	struct qcom_geni_private_data private_data;
+@@ -793,6 +794,56 @@
+ 	return !readl(uport->membase + SE_GENI_TX_FIFO_STATUS);
+ }
+ 
++/* Called by the serdev client after both directions have entered IBS sleep. */
++bool qcom_geni_serial_idle_tx(struct device *dev)
++{
++	struct qcom_geni_serial_port *port;
++	struct uart_port *uport;
++	unsigned long flags;
++	bool gated = false;
++	u32 cfg;
++
++	if (!of_device_is_compatible(dev->of_node, "qcom,geni-uart") ||
++	    pm_runtime_get_if_active(dev) <= 0)
++		return false;
++
++	port = dev_get_drvdata(dev);
++	if (!port || port->dev_data->mode != GENI_SE_DMA || port->wakeup_irq <= 0)
++		goto put;
++
++	uport = &port->uport;
++	uart_port_lock_irqsave(uport, &flags);
++	if (!READ_ONCE(port->tx_kick_enabled) || !uport->state || uport->suspended ||
++	    port->tx_clk_gated || port->tx_dma_addr || port->tx_remaining ||
++	    uport->x_char || !kfifo_is_empty(&uport->state->port.xmit_fifo) ||
++	    qcom_geni_serial_main_active(uport) || !qcom_geni_serial_tx_empty(uport))
++		goto unlock;
++
++	/* Leave the secondary sequencer and RX DMA listening for WAKE_IND. */
++	cfg = readl(uport->membase + GENI_SER_M_CLK_CFG);
++	if (cfg & SER_CLK_EN) {
++		writel(cfg & ~SER_CLK_EN, uport->membase + GENI_SER_M_CLK_CFG);
++		port->tx_clk_gated = true;
++		gated = true;
++	}
++unlock:
++	uart_port_unlock_irqrestore(uport, flags);
++put:
++	pm_runtime_put(dev);
++	return gated;
++}
++EXPORT_SYMBOL_GPL(qcom_geni_serial_idle_tx);
++
++static void qcom_geni_serial_ungate_tx(struct qcom_geni_serial_port *port)
++{
++	void __iomem *reg = port->uport.membase + GENI_SER_M_CLK_CFG;
++
++	if (port->tx_clk_gated) {
++		writel(readl(reg) | SER_CLK_EN, reg);
++		port->tx_clk_gated = false;
++	}
++}
++
+ static void qcom_geni_serial_flush_buffer_dma(struct uart_port *uport)
+ {
+ 	struct qcom_geni_serial_port *port = to_dev_port(uport);
+@@ -837,6 +888,7 @@
+ 	if (kfifo_is_empty(&tport->xmit_fifo))
+ 		return;
+ 
++	qcom_geni_serial_ungate_tx(port);
+ 	xmit_size = kfifo_out_linear_ptr(&tport->xmit_fifo, &tail,
+ 			UART_XMIT_SIZE);
+ 
+@@ -1315,6 +1367,7 @@
+ 	disable_irq(uport->irq);
+ 
+ 	uart_port_lock_irq(uport);
++	qcom_geni_serial_ungate_tx(port);
+ 	qcom_geni_serial_stop_tx(uport);
+ 	qcom_geni_serial_stop_rx(uport);
+ 
+@@ -1475,7 +1528,16 @@
+ 	port->se.icc_paths[CPU_TO_GENI].avg_bw = Bps_to_icc(baud);
+ 	geni_icc_set_bw(&port->se);
+ 
+-	writel(ser_clk_cfg, uport->membase + GENI_SER_M_CLK_CFG);
++	if (port->dev_data->console) {
++		writel(ser_clk_cfg, uport->membase + GENI_SER_M_CLK_CFG);
++	} else {
++		unsigned long flags;
++
++		uart_port_lock_irqsave(uport, &flags);
++		writel(ser_clk_cfg, uport->membase + GENI_SER_M_CLK_CFG);
++		port->tx_clk_gated = false;
++		uart_port_unlock_irqrestore(uport, flags);
++	}
+ 	writel(ser_clk_cfg, uport->membase + GENI_SER_S_CLK_CFG);
+ 	/* Configure clock selection register with the selected clock index */
+ 	writel(clk_idx & CLK_SEL_MSK, uport->membase + SE_GENI_CLK_SEL);
+diff --git a/drivers/bluetooth/hci_qca.c b/drivers/bluetooth/hci_qca.c
+--- a/drivers/bluetooth/hci_qca.c
++++ b/drivers/bluetooth/hci_qca.c
+@@ -23,6 +23,7 @@
+ #include <linux/devcoredump.h>
+ #include <linux/device.h>
+ #include <linux/gpio/consumer.h>
++#include <linux/io.h>
+ #include <linux/module.h>
+ #include <linux/of.h>
+ #include <linux/acpi.h>
+@@ -30,6 +31,7 @@
+ #include <linux/pwrseq/consumer.h>
+ #include <linux/regulator/consumer.h>
+ #include <linux/serdev.h>
++#include <linux/soc/qcom/geni-se.h>
+ #include <linux/soc/qcom/socinfo.h>
+ #include <linux/string_choices.h>
+ #include <linux/mutex.h>
+@@ -160,6 +162,10 @@
+ 	struct work_struct ws_rx_vote_off;
+ 	struct work_struct ws_tx_vote_off;
+ 	struct work_struct ctrl_memdump_evt;
++	struct delayed_work idle_tx;
++	bool idle_tx_supported;
++	bool idle_tx_enabled;
++	u64 idle_tx_gates;
+ 	struct delayed_work ctrl_memdump_timeout;
+ 	struct qca_memdump_info *qca_memdump;
+ 	unsigned long flags;
+@@ -319,6 +325,34 @@
+ 	 */
+ }
+ 
++static void qca_idle_tx(struct work_struct *work)
++{
++	struct qca_data *qca = container_of(to_delayed_work(work), struct qca_data, idle_tx);
++	struct hci_uart *hu = qca->hu;
++	unsigned long flags;
++	bool idle;
++
++	spin_lock_irqsave(&qca->hci_ibs_lock, flags);
++	idle = READ_ONCE(qca->idle_tx_enabled) &&
++	       test_bit(HCI_UART_PROTO_READY, &hu->flags) &&
++	       !test_bit(QCA_IBS_DISABLED, &qca->flags) &&
++	       !test_bit(QCA_BT_OFF, &qca->flags) &&
++	       !test_bit(QCA_SUSPENDING, &qca->flags) &&
++	       !test_bit(QCA_SSR_TRIGGERED, &qca->flags) &&
++	       !test_bit(QCA_ROM_FW, &qca->flags) &&
++	       !qca->tx_vote && !qca->rx_vote &&
++	       qca->tx_ibs_state == HCI_IBS_TX_ASLEEP &&
++	       qca->rx_ibs_state == HCI_IBS_RX_ASLEEP &&
++	       !work_pending(&qca->ws_awake_rx) &&
++	       !test_bit(HCI_UART_SENDING, &hu->tx_state) && !READ_ONCE(hu->tx_skb) &&
++	       skb_queue_empty(&qca->txq) && skb_queue_empty(&qca->tx_wait_q);
++	spin_unlock_irqrestore(&qca->hci_ibs_lock, flags);
++
++	/* GENI serializes the final drain check and every restart with TX. */
++	if (idle && qcom_geni_serial_idle_tx(hu->serdev->ctrl->host))
++		qca->idle_tx_gates++;
++}
++
+ /* serial_clock_vote needs to be called with the ibs lock held */
+ static void serial_clock_vote(unsigned long vote, struct hci_uart *hu)
+ {
+@@ -370,6 +404,14 @@
+ 			__serial_clock_on(hu->tty);
+ 		else
+ 			__serial_clock_off(hu->tty);
++
++		if (qca->idle_tx_supported) {
++			if (new_vote)
++				cancel_delayed_work(&qca->idle_tx);
++			else if (READ_ONCE(qca->idle_tx_enabled))
++				mod_delayed_work(qca->workqueue, &qca->idle_tx,
++						 msecs_to_jiffies(100));
++		}
+ 
+ 		BT_DBG("Vote serial clock %s(%s)", str_true_false(new_vote),
+ 		       str_true_false(vote));
+@@ -626,6 +668,7 @@
+ 		return -ENOMEM;
+ 	}
+ 
++	INIT_DELAYED_WORK(&qca->idle_tx, qca_idle_tx);
+ 	INIT_WORK(&qca->ws_awake_rx, qca_wq_awake_rx);
+ 	INIT_WORK(&qca->ws_awake_device, qca_wq_awake_device);
+ 	INIT_WORK(&qca->ws_rx_vote_off, qca_wq_serial_rx_clock_vote_off);
+@@ -694,6 +737,11 @@
+ 
+ 	ibs_dir = debugfs_create_dir("ibs", hdev->debugfs);
+ 	qca->debugfs_ibs_dir = ibs_dir;
++
++	if (qca->idle_tx_supported) {
++		debugfs_create_bool("idle_tx_enabled", 0644, ibs_dir, &qca->idle_tx_enabled);
++		debugfs_create_u64("idle_tx_gates", 0444, ibs_dir, &qca->idle_tx_gates);
++	}
+ 
+ 	/* read only */
+ 	mode = 0444;
+@@ -748,6 +796,8 @@
+ 	struct qca_data *qca = hu->priv;
+ 
+ 	BT_DBG("hu %p qca close", hu);
++
++	disable_delayed_work_sync(&qca->idle_tx);
+ 
+ 	/* BT core skips qca_hci_shutdown() which calls qca_power_off() on rmmod */
+ 	if (!test_bit(QCA_BT_OFF, &qca->flags))
+@@ -2096,8 +2146,12 @@
+ 		if (soc_type == QCA_WCN7850 &&
+ 		    of_machine_is_compatible("meizu,meizu-20") &&
+ 		    hci_test_quirk(hdev, HCI_QUIRK_NON_PERSISTENT_SETUP) &&
+-		    !test_bit(QCA_DEBUGFS_CREATED, &qca->flags))
++		    !test_bit(QCA_DEBUGFS_CREATED, &qca->flags)) {
+ 			qca->tx_idle_delay = MEIZU20_TX_IDLE_TIMEOUT_MS;
++			qca->idle_tx_supported = hu->serdev &&
++						 IS_REACHABLE(CONFIG_SERIAL_QCOM_GENI);
++			qca->idle_tx_enabled = qca->idle_tx_supported;
++		}
+ 
+ 		clear_bit(QCA_IBS_DISABLED, &qca->flags);
+ 		qca_debugfs_init(hdev);
