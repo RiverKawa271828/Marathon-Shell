@@ -1,0 +1,23 @@
+Subject: PCI/PM: Ignore failed PMCSR reads when checking PME status
+
+Polling a suspended root port can encounter an inaccessible config
+space. A failed read returns all ones, so both PME_Status and PME_En
+appear set. This queues a spurious runtime resume and attempts to
+write back an invalid PMCSR. On Meizu 20 this wakes the empty WLAN
+host on the first PME poll after idle release.
+
+Reject both an explicit config error and an all-ones error response
+before interpreting or acknowledging PME. Keep polling and handling
+valid events as before.
+
+diff --git a/drivers/pci/pci.c b/drivers/pci/pci.c
+--- a/drivers/pci/pci.c
++++ b/drivers/pci/pci.c
+@@ -2332,3 +2332,6 @@ bool pci_check_pme_status(struct pci_dev *dev)
+ 	pmcsr_pos = dev->pm_cap + PCI_PM_CTRL;
+-	pci_read_config_word(dev, pmcsr_pos, &pmcsr);
++	if (pci_read_config_word(dev, pmcsr_pos, &pmcsr) ||
++	    PCI_POSSIBLE_ERROR(pmcsr))
++		return false;
++
+ 	if (!(pmcsr & PCI_PM_CTRL_PME_STATUS))

@@ -27,7 +27,7 @@
 # dropped (-74.3 mW idle), and build/package narrowed to single DTB + Image.
 pkgname=linux-meizu-meizu20
 pkgver=7.4
-pkgrel=218
+pkgrel=219
 _source_tag=v7.4-r193
 _flavor="meizu-meizu20"
 pkgdesc="Mainline kernel for Meizu 20 (SM8550)"
@@ -91,6 +91,7 @@ source="linux-meizu-meizu20-fork-$_source_tag.tar.gz::https://github.com/RiverKa
 	0028-dt-bindings-qcom-ufs-qref.patch
 	0029-phy-qcom-ufs-qref.patch
 	0030-meizu20-ufs-qref-supply.patch
+	0031-pci-ignore-failed-pme-status-reads.patch
 	config-$_flavor.$arch
 	"
 builddir="$srcdir/linux-meizu-meizu20-fork-v$pkgver"
@@ -148,6 +149,7 @@ package() {
 }
 
 sha512sums="
+b92d1fd137984f2a1d8e4584deaab246a5fe5a9347c0c35c2bbe63980572a59552838d82f7bb3ff4f29a707ec240c59cf9c646c7d4f0e714090b5af993448ab9  0031-pci-ignore-failed-pme-status-reads.patch
 f0e43287b6272bf15049d0e98d5d8f8e6fd3cb0bed51a6b53d89368ce18a2be0802cd4a0cf7dfe38d89a19f52a1d088dc82b16742b61bdaf50655a16612a1b21  0027-meizu20-m68-pressure.patch
 1257faa1b030086a632071fdcfa30f5269630330e50b7d78bc1e007950c25737fad5bf3201f540b384a3deeee07f35c2a9b6eb6ae66e8f9385846966582d1175  0028-dt-bindings-qcom-ufs-qref.patch
 38699b8b2e52d556a5a72155012cec522a78f5ad3e548604c1fdec97e4dbeb89ee4e9441bf7c0a5856d102770a95225ca242c517976609272f4aa42abcac00c2  0029-phy-qcom-ufs-qref.patch
