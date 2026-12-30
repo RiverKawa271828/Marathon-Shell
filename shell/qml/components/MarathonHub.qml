@@ -570,7 +570,9 @@ Rectangle {
             // By the id as given: Flatpak ids have capitals (org.gnome.Fractal).
             readonly property string appIcon: fromPerson || AppModel.count === 0 ? "" : (AppModel.findById(String(appId || "")).icon || "")
 
-            selected: index === hub.selected
+            // A removed delegate gets index -1. Matching "no selection"
+            // would start a press animator even with the window asleep.
+            selected: index >= 0 && index === hub.selected
             unread: !isRead
             separator: ListView.section === ListView.nextSection
             avatarText: appIcon ? "" : hub.monogramFor(title, appKey)
