@@ -15,9 +15,9 @@ MODEM = MM + ".Modem"
 NM = "org.freedesktop.NetworkManager"
 
 
-def run(*args):
+def run(*args, timeout=3):
     try:
-        return subprocess.run(args, check=True, timeout=3, text=True, capture_output=True,
+        return subprocess.run(args, check=True, timeout=timeout, text=True, capture_output=True,
                               env=dict(os.environ, LC_ALL="C")).stdout.strip()
     except (OSError, subprocess.SubprocessError, UnicodeError):
         return None
@@ -76,10 +76,9 @@ def safe_to_scan(before):
         return False
     # With the MM object gone only fresh UIM and voice replies can confirm safety.
     card = run("qmicli", "-d", "qrtr://0", "--uim-get-card-status")
-    calls = run("qmicli", "-d", "qrtr://0", "--voice-get-all-call-info")
     if not re.search(r"Card state:\s*'present'", card or "", re.I):
         return False
-    if not re.search(r"^\s*(?:No calls|Calls:\s*0)\s*$", calls or "", re.I | re.M):
+    if run("/usr/libexec/meizu20/meizu-call-idle", timeout=8) is None:
         return False
     return snapshot()["modem"] == "missing" and radio_enabled()
 
@@ -126,6 +125,11 @@ def main():
                 and safe_to_scan(before)):
             write("last-scan", time.monotonic())
             status["scan"] = "requested" if run("mmcli", "--scan-modems") is not None else "failed"
+        if status["modem"] == "present" and status.get("sim"):
+            ims = run("qmicli", "-d", "qrtr://0", "--imsa-get-ims-registration-status")
+            match = re.search(r"Registration status:\s*'([a-z-]+)'", ims or "", re.I)
+            if match:
+                status["ims"] = match.group(1).lower()
         write("latest", status)
         print(json.dumps(status))
 

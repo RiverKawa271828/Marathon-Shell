@@ -58,16 +58,18 @@ def main():
         for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
             signal.signal(sig, interrupted)
         changed = []
-        alarm = str(int(Path("/sys/class/rtc/rtc0/since_epoch").read_text()) + args.seconds)
         (out / "before.json").write_text(json.dumps(dict(snapshot(), idle={str(p):v for p,v in states.items()})))
         os.sync()
+        alarm = str(int(Path("/sys/class/rtc/rtc0/since_epoch").read_text()) + args.seconds)
         try:
             for path, old in states.items():
                 if old == "0":
                     changed.append(path)
                     path.write_text("1")
             RTC.write_text(alarm)
-            subprocess.run(["systemctl", "suspend"], check=True)
+            # The suspend verb returns as soon as the job is queued.
+            # Starting the target waits for systemd-suspend.service to finish.
+            subprocess.run(["systemctl", "start", "suspend.target"], check=True)
         finally:
             failures = []
             for path in reversed(changed):
