@@ -4364,6 +4364,7 @@ name = "marathon-power-profiles"
 version = "0.1.0"
 dependencies = [
  "futures-lite",
+ "tempfile",
  "zbus 6.1.0",
 ]
 

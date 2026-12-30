@@ -190,6 +190,16 @@ enum Auto {
     Performance,
 }
 
+// A full-charge boost is a temporary hold over balanced. Saving it as the
+// user's previous choice would pin the CPU at maximum after unplugging.
+fn before_saver(profile: &str, auto: Option<Auto>) -> &str {
+    if auto == Some(Auto::Performance) {
+        "balanced"
+    } else {
+        profile
+    }
+}
+
 impl Auto {
     /// The mode the shell chose by itself, kept across its restarts: the
     /// profile service keeps the profile, and without this a restart would
@@ -357,8 +367,8 @@ impl Power {
 
     // A choice made by hand stands: the automatic modes leave it alone.
     fn set_power_save_mode(mut self: Pin<&mut Self>, enabled: bool) {
-        self.as_mut().set_auto(None);
-        self.save_mode(enabled);
+        self.as_mut().save_mode(enabled);
+        self.set_auto(None);
     }
 
     fn set_power_profile(mut self: Pin<&mut Self>, profile: &QString) {
@@ -373,7 +383,7 @@ impl Power {
             return;
         }
         let profile = if enabled {
-            let current = self.power_profile.to_string();
+            let current = before_saver(&self.power_profile.to_string(), self.auto).to_owned();
             self.as_mut().rust_mut().profile_before_saver = Some(current);
             "power-saver".to_owned()
         } else {
@@ -383,10 +393,8 @@ impl Power {
                 .take()
                 .unwrap_or_else(|| "balanced".to_owned())
         };
+        // Only apply_profile updates the UI after the service confirms the switch.
         self.request_profile(&profile);
-        self.as_mut().rust_mut().is_power_save_mode = enabled;
-        self.is_power_save_mode_changed();
-        state_changed();
     }
 
     fn request_profile(&self, profile: &str) {
@@ -1142,10 +1150,7 @@ impl Actor {
             Command::ReleaseInhibitor => self.lifelong = None,
             Command::Act(action) => self.act(qt, action).await,
             // A choice by hand ends the daemon's holds.
-            Command::Profile(name) => {
-                self.boost = None;
-                self.set_profile(qt, name).await;
-            }
+            Command::Profile(name) => self.set_profile(qt, name).await,
             Command::Boost(on) => self.boost(on).await,
             Command::WakeTimer(key, epoch_secs) => {
                 if key == "alarm" {
@@ -1329,7 +1334,7 @@ impl Actor {
         }
     }
 
-    async fn set_profile(&self, qt: &Qt, name: String) {
+    async fn set_profile(&mut self, qt: &Qt, name: String) {
         let Some(props) = self.properties(PROFILES, PROFILES_PATH).await else {
             return;
         };
@@ -1341,8 +1346,14 @@ impl Actor {
             .set(interface, "ActiveProfile", &Value::from(name.as_str()))
             .await
         {
-            Ok(()) => queue_profile(qt, name),
-            Err(e) => log::warn("power", format_args!("power profile {name} refused: {e}")),
+            Ok(()) => {
+                self.boost = None;
+                queue_profile(qt, name);
+            }
+            Err(e) => {
+                log::warn("power", format_args!("power profile {name} refused: {e}"));
+                self.read_profile(qt).await;
+            }
         }
     }
 
@@ -1491,6 +1502,17 @@ fn write(path: &str, value: &str) -> bool {
 mod tests {
     use super::{battery_warning, has_shell_keys, is_background_wake, measurement, Battery, Value};
     use evdev::{AttributeSet, KeyCode, SwitchCode};
+
+    #[test]
+    fn saver_restores_a_manual_choice_but_not_a_charger_boost() {
+        use super::{before_saver, Auto};
+        assert_eq!(
+            before_saver("performance", Some(Auto::Performance)),
+            "balanced"
+        );
+        assert_eq!(before_saver("performance", None), "performance");
+        assert_eq!(before_saver("balanced", None), "balanced");
+    }
 
     #[test]
     fn meizu_wake_follows_the_current_irq_action() {
