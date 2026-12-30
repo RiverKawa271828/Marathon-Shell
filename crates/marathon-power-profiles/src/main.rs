@@ -1,7 +1,8 @@
 //! marathon-power-profiles: the power-profiles D-Bus service
 //! (`org.freedesktop.UPower.PowerProfiles`) on a phone, where a profile is
-//! only the CPU governor: power-saver `powersave`, balanced the device
-//! profile's governor, performance `performance`. It sleeps between calls.
+//! only the CPU governor: power-saver prefers `powersave` then dynamic scaling,
+//! balanced uses the device governor, performance uses `performance`.
+//! It sleeps between calls.
 //! A profile chosen by hand lasts across restarts, except performance; a
 //! hold (`HoldProfile`) lasts while its caller is on the bus and is never
 //! kept. Switching or holding takes polkit's yes.
@@ -32,7 +33,7 @@ fn log(message: &str) {
 /// The governors a profile asks for, best first.
 fn governors(profile: &str) -> Vec<String> {
     match profile {
-        "power-saver" => vec!["powersave".into()],
+        "power-saver" => vec!["powersave".into(), "schedutil".into(), "ondemand".into()],
         "performance" => vec!["performance".into()],
         _ => {
             let device = fs::read_to_string(DEVICE_PROFILE)
@@ -48,24 +49,63 @@ fn governors(profile: &str) -> Vec<String> {
     }
 }
 
-/// Puts each CPU policy on the first of the profile's governors it has.
-fn apply(profile: &str) {
+fn select_governor<'a>(wanted: &'a [String], available: &str) -> Option<&'a str> {
+    wanted
+        .iter()
+        .map(String::as_str)
+        .find(|g| available.split_whitespace().any(|a| a == *g))
+}
+
+/// Preflight every cluster before writing. A missing powersave governor must
+/// never leave one cluster pinned to performance after a charger hold.
+fn apply_at(root: &Path, profile: &str) -> Result<(), String> {
     let wanted = governors(profile);
-    for policy in fs::read_dir(CPUFREQ).into_iter().flatten().flatten() {
-        let dir = policy.path();
-        let available =
-            fs::read_to_string(dir.join("scaling_available_governors")).unwrap_or_default();
-        let Some(governor) = wanted
-            .iter()
-            .find(|g| available.split_whitespace().any(|a| a == g.as_str()))
-        else {
-            log(&format!("{}: none of {wanted:?} available", dir.display()));
+    let mut changes = Vec::new();
+    for entry in fs::read_dir(root).map_err(|e| format!("{}: {e}", root.display()))? {
+        let dir = entry.map_err(|e| e.to_string())?.path();
+        if !dir.file_name().and_then(|n| n.to_str()).is_some_and(|n| {
+            n.strip_prefix("policy")
+                .is_some_and(|v| v.parse::<u32>().is_ok())
+        }) {
             continue;
-        };
-        if let Err(e) = fs::write(dir.join("scaling_governor"), governor) {
-            log(&format!("{}: {governor}: {e}", dir.display()));
+        }
+        let available = fs::read_to_string(dir.join("scaling_available_governors"))
+            .map_err(|e| format!("{}: {e}", dir.display()))?;
+        let target = select_governor(&wanted, &available)
+            .ok_or_else(|| format!("{}: none of {wanted:?} available", dir.display()))?;
+        let path = dir.join("scaling_governor");
+        let current = fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+        if profile == "power-saver" && target != "powersave" {
+            log(&format!(
+                "{}: powersave unavailable, using {target}",
+                dir.display()
+            ));
+        }
+        changes.push((path, current, target));
+    }
+    if changes.is_empty() {
+        return Err("no CPU frequency policies".into());
+    }
+    for (index, (path, previous, target)) in changes.iter().enumerate() {
+        if previous.trim() == *target {
+            continue;
+        }
+        if let Err(e) = fs::write(path, target.as_bytes()) {
+            for (file, old, new) in changes[..index].iter().rev() {
+                if old.trim() != *new {
+                    if let Err(err) = fs::write(file, old.trim()) {
+                        log(&format!("{}: rollback failed: {err}", file.display()));
+                    }
+                }
+            }
+            return Err(format!("{}: {target}: {e}", path.display()));
         }
     }
+    Ok(())
+}
+
+fn apply(profile: &str) -> fdo::Result<()> {
+    apply_at(Path::new(CPUFREQ), profile).map_err(fdo::Error::Failed)
 }
 
 fn state_file() -> Option<PathBuf> {
@@ -137,6 +177,12 @@ impl Profiles {
         let before = self.active().to_owned();
         let (released, kept): (Vec<_>, Vec<_>) = self.holds.drain(..).partition(|h| gone(h));
         self.holds = kept;
+        // A departed caller cannot retain a hold, even on a sysfs error.
+        if self.active() != before {
+            if let Err(e) = apply(self.active()) {
+                log(&format!("restoring {}: {e}", self.active()));
+            }
+        }
         self.announce(emitter, &before).await;
         for hold in released {
             Self::profile_released(emitter, hold.cookie).await.ok();
@@ -145,7 +191,6 @@ impl Profiles {
 
     async fn announce(&self, emitter: &SignalEmitter<'_>, before: &str) {
         if self.active() != before {
-            apply(self.active());
             self.active_profile_changed(emitter).await.ok();
         }
         self.active_profile_holds_changed(emitter).await.ok();
@@ -174,6 +219,7 @@ impl Profiles {
         }
         let header = header.ok_or_else(|| fdo::Error::AccessDenied("unknown caller".into()))?;
         authorized(conn, &header).await?;
+        apply(&profile)?;
         if let Some(file) = state_file() {
             fs::write(file, &profile).ok();
         }
@@ -215,6 +261,12 @@ impl Profiles {
             application: application_id,
             owner,
         });
+        if self.active() != before {
+            if let Err(e) = apply(self.active()) {
+                self.holds.pop();
+                return Err(e);
+            }
+        }
         self.announce(&emitter, &before).await;
         Ok(cookie)
     }
@@ -312,7 +364,9 @@ fn main() -> ExitCode {
         .and_then(|f| fs::read_to_string(f).ok())
         .map_or("balanced", |saved| kept(&saved))
         .to_owned();
-    apply(&chosen);
+    if let Err(e) = apply(&chosen) {
+        log(&format!("applying boot profile {chosen}: {e}"));
+    }
     let profiles = Profiles {
         chosen,
         holds: Vec::new(),
@@ -354,6 +408,64 @@ mod tests {
                 .collect(),
             next_cookie: 0,
         }
+    }
+
+    #[test]
+    fn saver_prefers_native_but_never_falls_back_to_performance() {
+        let wanted = governors("power-saver");
+        assert_eq!(
+            select_governor(&wanted, "userspace performance schedutil \n"),
+            Some("schedutil")
+        );
+        assert_eq!(
+            select_governor(&wanted, "schedutil powersave"),
+            Some("powersave")
+        );
+        assert_eq!(
+            select_governor(&wanted, "performance ondemand"),
+            Some("ondemand")
+        );
+        assert_eq!(select_governor(&wanted, "userspace performance"), None);
+    }
+
+    #[test]
+    fn saver_releases_all_performance_policies_or_changes_none() -> Result<(), String> {
+        let tmp = tempfile::tempdir().map_err(|e| e.to_string())?;
+        let root = tmp.path();
+        fs::write(root.join("boost"), "1").map_err(|e| e.to_string())?;
+        let policies = ["policy0", "policy3", "policy7"].map(|name| root.join(name));
+        for dir in &policies {
+            fs::create_dir(dir).map_err(|e| e.to_string())?;
+            fs::write(
+                dir.join("scaling_available_governors"),
+                "userspace performance schedutil",
+            )
+            .map_err(|e| e.to_string())?;
+            fs::write(dir.join("scaling_governor"), "performance\n").map_err(|e| e.to_string())?;
+        }
+        let available = policies[2].join("scaling_available_governors");
+        fs::write(&available, "performance").map_err(|e| e.to_string())?;
+        assert!(apply_at(root, "power-saver").is_err());
+        let current = |dir: &Path| {
+            fs::read_to_string(dir.join("scaling_governor")).map_err(|e| e.to_string())
+        };
+        for dir in &policies {
+            assert_eq!(current(dir)?.trim(), "performance");
+        }
+        fs::write(available, "performance powersave schedutil").map_err(|e| e.to_string())?;
+        apply_at(root, "power-saver")?;
+        assert_eq!(current(&policies[0])?, "schedutil");
+        assert_eq!(current(&policies[1])?, "schedutil");
+        assert_eq!(current(&policies[2])?, "powersave");
+        apply_at(root, "performance")?;
+        for dir in &policies {
+            assert_eq!(current(dir)?, "performance");
+        }
+        assert_eq!(
+            fs::read_to_string(root.join("boost")).map_err(|e| e.to_string())?,
+            "1"
+        );
+        Ok(())
     }
 
     #[test]
