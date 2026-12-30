@@ -1,0 +1,172 @@
+Subject: PCI: qcom: add an idle release knob for the Meizu 20 WLAN host
+
+The probe-time runtime PM reference pins pcie_0_gdsc on, which keeps
+the CX domain at LOW_SVS and blocks AOSD/CXSD for as long as the
+controller is active. Upstream has no runtime PM power-down path for
+this host; the system-suspend noirq sequence shows what a full
+teardown looks like for cfg_1_9_0.
+
+Expose /sys/.../1c00000.pcie/idle_release: writing 1 drops the probe
+reference (runtime suspend mirrors the system-suspend teardown:
+stop link, host deinit, OPP and interconnect release), writing 0
+resumes (max OPP, interconnects, full host re-init and link training,
+then the link OPP refresh). Userspace must quiesce the endpoint first
+(remove the PCI device and unload ath12k); WiFi comes back via PCI
+rescan. Diagnostic knob for the doze investigation, disabled until
+written.
+
+diff --git a/drivers/pci/controller/dwc/pcie-qcom.c b/drivers/pci/controller/dwc/pcie-qcom.c
+--- a/drivers/pci/controller/dwc/pcie-qcom.c
++++ b/drivers/pci/controller/dwc/pcie-qcom.c
+@@ -329,6 +329,7 @@ struct qcom_pcie {
+ 	struct gpio_desc *reset;
+ 	int global_irq;
+ 	bool use_pm_opp;
++	bool idle_released;
+ 	struct mutex reset_lock;
+ };
+ 
+@@ -2619,6 +2620,127 @@ static int qcom_pcie_resume_noirq(struct device *dev)
+ 	return ret;
+ }
+ 
++/*
++ * Meizu 20 doze diagnostic: the probe-time runtime PM reference pins
++ * pcie_0_gdsc on, which keeps the CX domain at LOW_SVS and blocks the
++ * AOSD/CXSD power states for as long as the controller is "active".
++ * Writing 1 to idle_release drops that reference so the controller can
++ * runtime-suspend; writing 0 resumes it again.  Userspace must quiesce
++ * the endpoint first (remove the PCI device and unload ath12k), since
++ * the domain gating drops endpoint power without a PME sequence.
++ */
++static int qcom_pcie_runtime_suspend(struct device *dev)
++{
++	struct qcom_pcie *pcie = dev_get_drvdata(dev);
++
++	if (!pcie)
++		return 0;
++
++	dw_pcie_stop_link(pcie->pci);
++	qcom_pcie_host_deinit(&pcie->pci->pp);
++
++	if (pcie->global_irq)
++		writel_relaxed(0, pcie->parf + PARF_INT_ALL_MASK);
++
++	if (pcie->use_pm_opp)
++		dev_pm_opp_set_opp(pcie->pci->dev, NULL);
++
++	icc_disable(pcie->icc_mem);
++	icc_disable(pcie->icc_cpu);
++
++	pcie->pci->suspended = true;
++
++	return 0;
++}
++
++static int qcom_pcie_runtime_resume(struct device *dev)
++{
++	struct qcom_pcie *pcie = dev_get_drvdata(dev);
++	int ret;
++
++	if (!pcie)
++		return 0;
++
++	if (pcie->use_pm_opp) {
++		ret = qcom_pcie_set_max_opp(dev);
++		if (ret)
++			return ret;
++	}
++
++	ret = icc_enable(pcie->icc_cpu);
++	if (ret)
++		return ret;
++
++	ret = icc_enable(pcie->icc_mem);
++	if (ret)
++		goto disable_icc_cpu;
++
++	/* Tolerate -ENODEV/-EIO: the endpoint may not be back yet. */
++	ret = dw_pcie_resume_noirq(pcie->pci);
++	if (ret && ret != -ENODEV && ret != -EIO)
++		goto disable_icc_mem;
++
++	if (pcie->global_irq)
++		writel_relaxed(PARF_INT_ALL_LINK_DOWN | PARF_INT_MSI_DEV_0_7,
++			       pcie->parf + PARF_INT_ALL_MASK);
++
++	qcom_pcie_icc_opp_update(pcie);
++
++	return 0;
++
++disable_icc_mem:
++	icc_disable(pcie->icc_mem);
++disable_icc_cpu:
++	icc_disable(pcie->icc_cpu);
++
++	return ret;
++}
++
++static ssize_t idle_release_store(struct device *dev,
++				  struct device_attribute *attr,
++				  const char *buf, size_t count)
++{
++	struct qcom_pcie *pcie = dev_get_drvdata(dev);
++	bool release;
++	int ret;
++
++	if (!pcie)
++		return -ENODEV;
++
++	ret = kstrtobool(buf, &release);
++	if (ret)
++		return ret;
++
++	if (release && !pcie->idle_released) {
++		pm_runtime_put_sync(dev);
++		pcie->idle_released = true;
++	} else if (!release && pcie->idle_released) {
++		ret = pm_runtime_get_sync(dev);
++		if (ret < 0) {
++			pm_runtime_put_noidle(dev);
++			return ret;
++		}
++		pcie->idle_released = false;
++	}
++
++	return count;
++}
++static DEVICE_ATTR_WO(idle_release);
++
++static const struct attribute *qcom_pcie_idle_attrs[] = {
++	&dev_attr_idle_release.attr,
++	NULL,
++};
++
++static const struct attribute_group qcom_pcie_idle_group = {
++	.attrs = (struct attribute **)qcom_pcie_idle_attrs,
++};
++
++static const struct attribute_group *qcom_pcie_idle_groups[] = {
++	&qcom_pcie_idle_group,
++	NULL,
++};
++
+ static const struct of_device_id qcom_pcie_match[] = {
+ 	{ .compatible = "qcom,hawi-pcie", .data = &cfg_1_9_0 },
+ 	{ .compatible = "qcom,pcie-apq8064", .data = &cfg_2_1_0 },
+@@ -2665,6 +2787,7 @@ DECLARE_PCI_FIXUP_EARLY(PCI_VENDOR_ID_QCOM, 0x1001, qcom_fixup_class);
+ 
+ static const struct dev_pm_ops qcom_pcie_pm_ops = {
+ 	NOIRQ_SYSTEM_SLEEP_PM_OPS(qcom_pcie_suspend_noirq, qcom_pcie_resume_noirq)
++	RUNTIME_PM_OPS(qcom_pcie_runtime_suspend, qcom_pcie_runtime_resume, NULL)
+ };
+ 
+ static struct platform_driver qcom_pcie_driver = {
+@@ -2674,6 +2797,7 @@ static struct platform_driver qcom_pcie_driver = {
+ 		.suppress_bind_attrs = true,
+ 		.of_match_table = qcom_pcie_match,
+ 		.pm = &qcom_pcie_pm_ops,
++		.dev_groups = qcom_pcie_idle_groups,
+ 		.probe_type = PROBE_PREFER_ASYNCHRONOUS,
+ 	},
+ };

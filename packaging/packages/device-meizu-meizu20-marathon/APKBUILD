@@ -32,7 +32,7 @@
 # modprobe config to allow both the PAS remoteprocs and IPA to probe.
 pkgname=device-meizu-meizu20-marathon
 pkgver=1.0.0
-pkgrel=42
+pkgrel=43
 pkgdesc="Meizu 20 Marathon session, UI profile and hardware services"
 url="https://github.com/RiverKawa271828/Marathon-Shell"
 arch="aarch64"
@@ -93,6 +93,7 @@ source="device-profile.conf meizu20-shell-session meizu20-eglfs-kms.json
 	voice-tx.cal
  dconf-profile-user meizu20-camera.dconf libcamera-configuration.yaml
  60-meizu20-ir.rules
+ 75-meizu20-idle-pm.rules
  73-meizu20-dma-heap.rules meizu20-dma-heap.conf 60-meizu20-uinput.rules meizu20-uinput.conf
  meizu20-remoteproc.conf
  nm-initrd-generator.sh
@@ -242,6 +243,7 @@ package() {
 	# (udev coldplug) silently skips it and the ADSP never starts.
 	install -Dm644 "$srcdir/meizu20-remoteproc.conf" "$pkgdir/usr/lib/modules-load.d/meizu20-remoteproc.conf"
 	install -Dm644 "$srcdir/60-meizu20-ir.rules" "$pkgdir/usr/lib/udev/rules.d/60-meizu20-ir.rules"
+	install -Dm644 "$srcdir/75-meizu20-idle-pm.rules" "$pkgdir/usr/lib/udev/rules.d/75-meizu20-idle-pm.rules"
 	install -Dm644 "$srcdir/73-meizu20-dma-heap.rules" "$pkgdir/usr/lib/udev/rules.d/73-meizu20-dma-heap.rules"
 	install -Dm644 "$srcdir/meizu20-dma-heap.conf" "$pkgdir/usr/lib/modules-load.d/meizu20-dma-heap.conf"
 	install -Dm755 "$srcdir/nm-initrd-generator.sh" \
@@ -350,6 +352,7 @@ package() {
 }
 
 sha512sums="
+e218f4122c739bf5b4554e73f3d6b25d421d846ae3e60c31ce155690c192705a587f28f3c509fac5b725bb20f7494e31cb03c933bee398698688603df8f7ef2f  75-meizu20-idle-pm.rules
 dead2c8dcb7063c1d54fde1b9ecdc9db65a438acff9e79e57e317be9c83534f4d608b1822904b0f8273ce0ead75461253923043f460570d4e84fb087085f2566  60-meizu20-ir.rules
 e6d96e677a1544fb9396af78e1447e2dfae42ff1ac40842e5ab449985484f6b3020bbcf15efeb49d15c100d92872ac2d635684239a26690e90f3cd76852176bc  voice-earpiece.mzv
 7938840750628e6b0781a6d0aeb3a5b5524ee4aeee15ae84c3822a318dfef8577c1e64f379e49af77d2e4b1c9220e2afc4466d97ebb48367893a236f247e5115  voice-speaker.mzv

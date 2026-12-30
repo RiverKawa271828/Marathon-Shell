@@ -27,7 +27,7 @@
 # dropped (-74.3 mW idle), and build/package narrowed to single DTB + Image.
 pkgname=linux-meizu-meizu20
 pkgver=7.4
-pkgrel=212
+pkgrel=213
 _source_tag=v7.4-r193
 _flavor="meizu-meizu20"
 pkgdesc="Mainline kernel for Meizu 20 (SM8550)"
@@ -83,6 +83,8 @@ source="linux-meizu-meizu20-fork-$_source_tag.tar.gz::https://github.com/RiverKa
 	0020-meizu20-qfs4008-skip-diagnostic-irq.patch
 	0021-meizu20-nb7-release-vcc-on-detach.patch
 	0022-meizu20-refresh-wifi-pcie-link-opp.patch
+	0023-meizu20-aux-bridge-runtime-pm.patch
+	0024-meizu20-pcie-qcom-idle-release.patch
 	config-$_flavor.$arch
 	"
 builddir="$srcdir/linux-meizu-meizu20-fork-v$pkgver"
@@ -140,6 +142,8 @@ package() {
 }
 
 sha512sums="
+31e27c37d303e05a1a533ac7e468eadd3c81bca3b961c496927a89c1004347274b3134e1b489eb120562e244177746647d02796eeca1db3c46d5c186c3502d6e  0024-meizu20-pcie-qcom-idle-release.patch
+58b963be783dc1ff75642f08b037b7a9ec5e7ae912faa0780fae83d6626f336fd7b37594a17fc34330bd23877b7cccc02c4940be6ce41f4071cf5b392b57edc7  0023-meizu20-aux-bridge-runtime-pm.patch
 4246a6095f2b4e1cf24a74c97978de7a7ac0d65a64149c86af12accbd4b76bfc8f5069ed67ffed92032758e9941f5e350a4815d225d607c081f4a0927e795da5  0022-meizu20-refresh-wifi-pcie-link-opp.patch
 bed4ecc04540add8eba2788df08cd97d98fa53a1643931ebf48bd8c3893f7235fe1151ac8fcde69f5c81996d7828cf2356114725cfe1c48a9b1e187c86e93869  0021-meizu20-nb7-release-vcc-on-detach.patch
 0f3467ad43d7c539f70ce898d370af2748969dee612f482d9fe04ca94a99e1e0432819bb84ff45714d990475de16dc58fa7ef38806399de1bc0b54cd1cc98a63  0020-meizu20-qfs4008-skip-diagnostic-irq.patch
