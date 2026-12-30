@@ -2,9 +2,10 @@ Subject: PCI: qcom: isolate the empty Meizu 20 WLAN port during idle release
 
 Expose idle_release only on the OPP-managed M2381 WLAN host. Quiesce
 the dedicated WAKE# line, port MSI and global IRQ before teardown.
-Require an idle UFS host at entry, drop the physical link under PERST#
-and restore DBI access before the D0/ASPM walk. Log unscheduled wakes.
-Normal endpoint operation and system sleep retain their wake policy.
+Require an idle UFS host, disable the link before asserting PERST#
+and drain latched flush mode before teardown. Check rollback training
+before acknowledging a planned Link Down. Restore DBI access before
+the D0/ASPM walk. Normal system sleep retains its wake policy.
 
 diff --git a/drivers/pci/controller/dwc/pcie-qcom.c b/drivers/pci/controller/dwc/pcie-qcom.c
 --- a/drivers/pci/controller/dwc/pcie-qcom.c
@@ -25,28 +26,77 @@ diff --git a/drivers/pci/controller/dwc/pcie-qcom.c b/drivers/pci/controller/dwc
  	struct mutex reset_lock;
  };
  
-@@ -1583,6 +1592,10 @@
- 	 * preserved during system suspend.
+@@ -1584,6 +1593,10 @@
  	 */
  	pp->bridge->broken_l1ss_resume = true;
-+
+ 
 +	/* The ASPM walk reads PMCSR to bring the root port back to D0. */
 +	if (pcie->idle_port)
 +		pci_bus_set_ops(pcie->idle_port->bus, pcie->root_ops);
- 
++
  	if (pcie->cfg->ops->host_post_init)
  		pcie->cfg->ops->host_post_init(pcie);
-@@ -1907,6 +1920,9 @@
+ }
+@@ -1890,23 +1903,12 @@
+ 	return ret;
+ }
  
- 	guard(mutex)(&pcie->reset_lock);
+-/*
+- * Qcom PCIe controllers only support one Root Port per controller instance. So
+- * this function ignores the 'pci_dev' associated with the Root Port and just
+- * resets the host bridge, which in turn resets the Root Port also.
+- */
+-static int qcom_pcie_reset_root_port(struct pci_host_bridge *bridge,
+-				  struct pci_dev *pdev)
++static int qcom_pcie_clear_flush(struct qcom_pcie *pcie)
+ {
+-	struct device *dev = bridge->dev.parent;
+-	struct qcom_pcie *pcie = dev_get_drvdata(dev);
+-	struct dw_pcie *pci = pcie->pci;
+-	struct dw_pcie_rp *pp = &pci->pp;
++	struct device *dev = pcie->pci->dev;
+ 	u32 val;
+ 	int ret;
  
-+	if (pcie->idle_port)
-+		return -EBUSY;
-+
+-	guard(mutex)(&pcie->reset_lock);
+-
  	/* Wait for the pending transactions to be completed */
  	ret = readl_relaxed_poll_timeout(pcie->parf + PARF_STATUS, val,
  					 val & FLUSH_COMPLETED, 10,
-@@ -1966,7 +1982,11 @@
+@@ -1930,6 +1932,32 @@
+ 		return ret;
+ 	}
+ 
++	return 0;
++}
++
++/*
++ * Qcom PCIe controllers only support one Root Port per controller instance. So
++ * this function ignores the 'pci_dev' associated with the Root Port and just
++ * resets the host bridge, which in turn resets the Root Port also.
++ */
++static int qcom_pcie_reset_root_port(struct pci_host_bridge *bridge,
++				  struct pci_dev *pdev)
++{
++	struct device *dev = bridge->dev.parent;
++	struct qcom_pcie *pcie = dev_get_drvdata(dev);
++	struct dw_pcie *pci = pcie->pci;
++	struct dw_pcie_rp *pp = &pci->pp;
++	int ret;
++
++	guard(mutex)(&pcie->reset_lock);
++
++	if (pcie->idle_port)
++		return -EBUSY;
++
++	ret = qcom_pcie_clear_flush(pcie);
++	if (ret)
++		return ret;
++
+ 	qcom_pcie_host_deinit(pp);
+ 
+ 	ret = qcom_pcie_host_init(pp);
+@@ -1966,7 +1994,11 @@
  
  static int qcom_pcie_link_transition_count(struct seq_file *s, void *data)
  {
@@ -59,7 +109,7 @@ diff --git a/drivers/pci/controller/dwc/pcie-qcom.c b/drivers/pci/controller/dwc
  
  	seq_printf(s, "L0s transition count: %u\n",
  		   readl_relaxed(pcie->mhi + PARF_DEBUG_CNT_PM_LINKST_IN_L0S));
-@@ -2496,7 +2516,7 @@
+@@ -2496,7 +2528,7 @@
  		return 0;
  
  	pcie = dev_get_drvdata(dev);
@@ -68,7 +118,7 @@ diff --git a/drivers/pci/controller/dwc/pcie-qcom.c b/drivers/pci/controller/dwc
  		return 0;
  
  	ret = dw_pcie_suspend_noirq(pcie->pci);
-@@ -2558,7 +2578,7 @@
+@@ -2558,7 +2590,7 @@
  		return 0;
  
  	pcie = dev_get_drvdata(dev);
@@ -77,11 +127,10 @@ diff --git a/drivers/pci/controller/dwc/pcie-qcom.c b/drivers/pci/controller/dwc
  		return 0;
  
  	if (pcie->pci->suspended) {
-@@ -2618,6 +2638,276 @@
- 
+@@ -2619,6 +2651,347 @@
  	return ret;
  }
-+
+ 
 +/* Reject late config accesses while the host clocks are off. */
 +static void __iomem *qcom_pcie_idle_map_bus(struct pci_bus *bus,
 +					   unsigned int devfn, int where)
@@ -108,12 +157,75 @@ diff --git a/drivers/pci/controller/dwc/pcie-qcom.c b/drivers/pci/controller/dwc
 +	pci_dev_put(port);
 +}
 +
++/*
++ * An empty PCI bus does not mean WCN7850 has stopped transmitting.
++ * Request an orderly link disable before PERST# so the root port need
++ * not recover from a surprise removal. Bus ops are fenced, use DBI.
++ */
++static int qcom_pcie_idle_stop_link(struct qcom_pcie *pcie)
++{
++	struct dw_pcie *pci = pcie->pci;
++	struct device *dev = pci->dev;
++	int cap = pci_pcie_cap(pcie->idle_port);
++	u16 ctl, sta;
++	u32 parf;
++	int ret;
++
++	ctl = dw_pcie_readw_dbi(pci, cap + PCI_EXP_LNKCTL);
++	if (ctl & PCI_EXP_LNKCTL_LD) {
++		dev_warn(dev, "idle: invalid initial LNKCTL=%#x\n", ctl);
++		return -EBUSY;
++	}
++
++	dw_pcie_writew_dbi(pci, cap + PCI_EXP_LNKCTL, ctl | PCI_EXP_LNKCTL_LD);
++	ret = read_poll_timeout(dw_pcie_readw_dbi, sta,
++				!(sta & (PCI_EXP_LNKSTA_DLLLA | PCI_EXP_LNKSTA_LT)),
++				100, 100000, false, pci, cap + PCI_EXP_LNKSTA);
++	parf = readl(pcie->parf + PARF_LTSSM);
++	if (ret)
++		dev_warn(dev, "idle: disable timeout LNKSTA=%#x PARF_LTSSM=%#x\n",
++			 sta, parf);
++
++	/* Link Down can latch flush mode even while the IRQ is masked. */
++	if ((parf & FLUSH_MODE) && qcom_pcie_clear_flush(pcie))
++		ret = -EBUSY;
++
++	if (!ret)
++		qcom_pcie_perst_assert(pcie);
++
++	/* Never leave Link Disable set across reinitialisation or rollback. */
++	dw_pcie_writew_dbi(pci, cap + PCI_EXP_LNKCTL, ctl);
++	if (dw_pcie_readw_dbi(pci, cap + PCI_EXP_LNKCTL) & PCI_EXP_LNKCTL_LD) {
++		dev_warn(dev, "idle: Link Disable did not clear\n");
++		if (!ret)
++			qcom_pcie_perst_deassert(pcie);
++		return -EBUSY;
++	}
++	if (ret)
++		return ret;
++
++	if (qcom_pcie_link_up(pci)) {
++		dev_warn(dev, "idle: DLLLA set under PERST#, LTSSM=%#x\n",
++			 qcom_pcie_get_ltssm(pci));
++	} else {
++		ret = dw_pcie_suspend_noirq(pci);
++		if (!ret && pci->suspended)
++			return 0;
++
++		dev_warn(dev, "idle: DW suspend failed ret=%d suspended=%d\n",
++			 ret, pci->suspended);
++	}
++
++	qcom_pcie_perst_deassert(pcie);
++	return -EBUSY;
++}
++
 +static int qcom_pcie_runtime_suspend(struct device *dev)
 +{
 +	struct qcom_pcie *pcie = dev_get_drvdata(dev);
 +	struct pci_dev *port;
 +	struct dw_pcie *pci;
-+	bool linked, saved;
++	bool saved;
 +	int ret;
 +
 +	/* Only idle_release may initiate teardown, with rescan excluded. */
@@ -129,6 +241,15 @@ diff --git a/drivers/pci/controller/dwc/pcie-qcom.c b/drivers/pci/controller/dwc
 +	if (!port->subordinate || !list_empty(&port->subordinate->devices))
 +		goto put_port;
 +
++	/* Leave any pre-existing Link Down to the normal recovery path. */
++	if (!pci_pcie_cap(port) || !qcom_pcie_link_up(pci) ||
++	    (pcie->global_irq &&
++	     (readl(pcie->parf + PARF_INT_ALL_STATUS) & PARF_INT_ALL_LINK_DOWN))) {
++		dev_warn(dev, "idle: link not healthy before disable, LTSSM=%#x\n",
++			 qcom_pcie_get_ltssm(pci));
++		goto put_port;
++	}
++
 +	/* System sleep normally saves the bridge windows via PCI core. */
 +	saved = port->state_saved;
 +	ret = saved ? 0 : pci_save_state(port);
@@ -142,21 +263,19 @@ diff --git a/drivers/pci/controller/dwc/pcie-qcom.c b/drivers/pci/controller/dwc
 +	pcie->child_ops = pci_bus_set_ops(port->subordinate, &qcom_pcie_idle_ops);
 +	pcie->root_ops = pci_bus_set_ops(port->bus, &qcom_pcie_idle_ops);
 +
-+	/*
-+	 * The removed WCN7850 can stay in L0 and ignore PME_Turn_Off.
-+	 * Hold it in reset first. Only take the DesignWare link-down path
-+	 * after DLLLA has actually dropped, with DBI still accessible.
-+	 */
-+	qcom_pcie_perst_assert(pcie);
-+	ret = read_poll_timeout(qcom_pcie_link_up, linked, !linked,
-+				100, 20000, false, pci);
-+	if (!ret)
-+		ret = dw_pcie_suspend_noirq(pci);
-+	if (ret || !pci->suspended) {
-+		dev_warn(dev, "idle: link did not quiesce, keeping host on\n");
-+		qcom_pcie_perst_deassert(pcie);
-+		dw_pcie_wait_for_link(pci);
++	ret = qcom_pcie_idle_stop_link(pcie);
++	if (ret) {
++		/* Restore config access before returning control to recovery. */
 +		qcom_pcie_restore_port(pcie);
++		ret = dw_pcie_wait_for_link(pci);
++		if (ret) {
++			dev_err(dev, "idle: rollback link failed: %d LTSSM=%#x\n",
++				ret, qcom_pcie_get_ltssm(pci));
++		} else if (pcie->global_irq) {
++			/* Only consume the planned event after link recovery. */
++			writel(PARF_INT_ALL_LINK_DOWN, pcie->parf + PARF_INT_ALL_CLEAR);
++			readl(pcie->parf + PARF_INT_ALL_STATUS);
++		}
 +		return -EBUSY;
 +	}
 +
@@ -210,8 +329,9 @@ diff --git a/drivers/pci/controller/dwc/pcie-qcom.c b/drivers/pci/controller/dwc
 +
 +	qcom_pcie_restore_port(pcie);
 +	if (pcie->global_irq) {
-+		/* Discard teardown's link-down event and restore the non-sticky mask. */
-+		writel_relaxed(PARF_INT_ALL_LINK_DOWN, pcie->parf + PARF_INT_ALL_CLEAR);
++		/* Preserve a real link failure for the recovery handler. */
++		if (qcom_pcie_link_up(pcie->pci))
++			writel_relaxed(PARF_INT_ALL_LINK_DOWN, pcie->parf + PARF_INT_ALL_CLEAR);
 +		writel(PARF_INT_ALL_LINK_DOWN | PARF_INT_MSI_DEV_0_7,
 +		       pcie->parf + PARF_INT_ALL_MASK);
 +		readl(pcie->parf + PARF_INT_ALL_MASK);
@@ -351,10 +471,11 @@ diff --git a/drivers/pci/controller/dwc/pcie-qcom.c b/drivers/pci/controller/dwc
 +	&qcom_pcie_idle_group,
 +	NULL,
 +};
- 
++
  static const struct of_device_id qcom_pcie_match[] = {
  	{ .compatible = "qcom,hawi-pcie", .data = &cfg_1_9_0 },
-@@ -2665,6 +2955,7 @@
+ 	{ .compatible = "qcom,pcie-apq8064", .data = &cfg_2_1_0 },
+@@ -2665,6 +3038,7 @@
  
  static const struct dev_pm_ops qcom_pcie_pm_ops = {
  	NOIRQ_SYSTEM_SLEEP_PM_OPS(qcom_pcie_suspend_noirq, qcom_pcie_resume_noirq)
@@ -362,7 +483,7 @@ diff --git a/drivers/pci/controller/dwc/pcie-qcom.c b/drivers/pci/controller/dwc
  };
  
  static struct platform_driver qcom_pcie_driver = {
-@@ -2674,6 +2965,7 @@
+@@ -2674,6 +3048,7 @@
  		.suppress_bind_attrs = true,
  		.of_match_table = qcom_pcie_match,
  		.pm = &qcom_pcie_pm_ops,
