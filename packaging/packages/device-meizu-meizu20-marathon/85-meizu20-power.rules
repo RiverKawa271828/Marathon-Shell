@@ -1,0 +1,12 @@
+# Reapply WoWLAN when ath12k registers its PHY, even after firmware recovery.
+ACTION=="add", SUBSYSTEM=="ieee80211", KERNELS=="1c00000.pcie", TAG+="systemd", ENV{SYSTEMD_WANTS}+="meizu-wowlan@%k.service"
+
+# Preserve rescue defaults and any nonstandard autosuspend delays.
+ACTION!="add|bind", GOTO="meizu20_pm_end"
+SUBSYSTEM!="platform|scsi", GOTO="meizu20_pm_end"
+IMPORT{cmdline}="marathon.entry"
+ENV{marathon.entry}!="0|2", GOTO="meizu20_pm_end"
+SUBSYSTEM=="platform", KERNEL=="a600000.usb", DRIVER=="dwc3-qcom", ATTR{power/control}="auto"
+SUBSYSTEM=="platform", KERNEL=="3f40000.ipa", DRIVER=="ipa", ATTR{power/control}=="auto", ATTR{power/wakeup}=="enabled", ATTR{power/autosuspend_delay_ms}=="500", ATTR{power/autosuspend_delay_ms}="200"
+SUBSYSTEM=="scsi", ENV{DEVTYPE}=="scsi_device", DRIVER=="sd", KERNELS=="1d84000.ufshc", ATTR{power/control}=="auto", ATTR{power/autosuspend_delay_ms}=="2000", ATTR{power/autosuspend_delay_ms}="750"
+LABEL="meizu20_pm_end"

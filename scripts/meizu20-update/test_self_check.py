@@ -19,11 +19,22 @@ def exercise(script):
             path.parent.mkdir(parents=True, exist_ok=True)
             path.touch()
 
+        phy = root/'sys/class/ieee80211/phy2'
+        device = root/'sys/devices/platform/soc@0/1c00000.pcie/ieee80211/phy2'
+        phy.parent.mkdir(parents=True)
+        device.mkdir(parents=True)
+        phy.symlink_to(device)
+
         def run(*args):
+            if args[0] == 'iw':
+                assert args == ('iw', 'phy', 'phy2', 'wowlan', 'show')
+                return wowlan
             return '42' if 'MainPID' in args else ''
 
         for expected in ('fail', 'pass', 'unknown'):
+            wowlan = {'fail': 'WoWLAN is disabled.', 'pass': ' * wake up on magic packet', 'unknown': None}[expected]
             rows = check(root, run)['rows']
+            assert [r['status'] for r in rows if r['id'] == 'service.meizu-wowlan'] == [expected]
             assert len(rows) == 58
             assert any(r['id'] == 'service.iio-sensor-proxy' for r in rows)
             assert [r['status'] for r in rows if r['id'] == 'exe'] == [expected]

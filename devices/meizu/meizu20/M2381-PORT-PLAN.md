@@ -51,7 +51,7 @@
 
 ## 5. 长时间 s2idle 与唤醒
 
-**适配**　保留日常 Doze 和 meizu-memsleep 的 s2idle。仅当复现长睡唤醒失败时，才隔离试验 [对方的临时 cpuidle 限制](https://github.com/typarcx/meizu-m2381-build/blob/e89103815f2dcb377776f98fa038cedb53ec00a7/source/userdata/powerkey/powerkey-policy.c)。按状态名称确认含义，逐核保存原值，限单次睡眠，成功、取消、超时和失败均恢复。禁止把禁用深层状态作为默认省电措施。
+**适配**　保留日常 Doze 和 meizu20-power.conf 的 s2idle。仅当复现长睡唤醒失败时，才隔离试验 [对方的临时 cpuidle 限制](https://github.com/typarcx/meizu-m2381-build/blob/e89103815f2dcb377776f98fa038cedb53ec00a7/source/userdata/powerkey/powerkey-policy.c)。按状态名称确认含义，逐核保存原值，限单次睡眠，成功、取消、超时和失败均恢复。禁止把禁用深层状态作为默认省电措施。
 
 **验收**　分别测 30 秒、90 秒、10 分钟和过夜，逐步放行。覆盖 RTC、按键、双击、来电及唤醒后的指纹、背光、蓝牙、Wi-Fi、蜂窝。检查启动 ID、挂睡成功计数、唤醒源、电量差及 cpuidle 原值。异常复位立即停止并保留日志。
 

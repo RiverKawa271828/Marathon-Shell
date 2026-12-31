@@ -1033,7 +1033,7 @@ new file mode 100755
 index 0000000..a48aa88
 --- /dev/null
 +++ b/meizu20-self-check
-@@ -0,0 +1,279 @@
+@@ -0,0 +1,287 @@
 +#!/usr/bin/python3
 +# SPDX-License-Identifier: GPL-3.0-or-later
 +"""Offline, unprivileged Plasma acceptance checks. No raw command output in reports."""
@@ -1222,6 +1222,14 @@ index 0000000..a48aa88
 +    progress(report)
 +    group = 1
 +    for unit in UNITS:
++        if unit == "meizu-wowlan" and marathon:
++            radios = [p.name for p in path("/sys/class/ieee80211").glob("phy*")
++                      if re.fullmatch(r"phy[0-9]+", p.name) and "1c00000.pcie" in p.resolve().parts]
++            result = run("iw", "phy", radios[0], "wowlan", "show") if len(radios) == 1 else None
++            state = None if not result else "magic-packet" if "wake up on magic packet" in result else "disabled"
++            add("service." + unit, "Wi-Fi 休眠唤醒", "magic-packet", state, "检查无线设备唤醒配置")
++            progress(report)
++            continue
 +        state = run("systemctl", "show", "-p", "ActiveState", "--value", unit + ".service")
 +        if state not in ("active", "inactive", "failed", "activating", "deactivating", "reloading"):
 +            state = None

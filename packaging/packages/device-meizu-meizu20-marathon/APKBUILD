@@ -30,7 +30,7 @@
 # modprobe config to allow both the PAS remoteprocs and IPA to probe.
 pkgname=device-meizu-meizu20-marathon
 pkgver=1.0.0
-pkgrel=52
+pkgrel=53
 pkgdesc="Meizu 20 Marathon session, UI profile and hardware services"
 url="https://github.com/RiverKawa271828/Marathon-Shell"
 arch="aarch64"
@@ -65,7 +65,8 @@ depends="
 	python3
 	curl
 	alsa-ucm-conf
-	meizu20-tools
+	meizu20-tools>=0.2.0-r72
+	iw
 	gst-iris-meizu20
 	"
 makedepends="build-base dconf pkgconf libqmi-dev glib-dev"
@@ -74,7 +75,7 @@ source="device-profile.conf meizu20-shell-session meizu20-eglfs-kms.json
  greetd-meizu20.toml 50-meizu20-session.conf 60-meizu20-watchdog.conf
  50-device-meizu-meizu20-marathon.preset
  deckard.cfg
- meizu-quiet.service meizu-memsleep.service meizu-wowlan.service
+ meizu-quiet.service meizu20-power.conf 85-meizu20-power.rules meizu-wowlan@.service
  10-meizu-no-watchdog.conf 10-meizu-watchdog-relax.conf 10-meizu-journald-sync.conf
  meizu-grow-rootfs.service meizu-dsp-mount.service meizu-dsp-mount.sh
  71-meizu20-fastrpc-rootpd.rules
@@ -106,7 +107,7 @@ source="device-profile.conf meizu20-shell-session meizu20-eglfs-kms.json
  meizu20-tftp-root.conf meizu20-sensors-tempjson.conf meizu20-gnss.conf
  meizu-mobile-data-cbnet.nmconnection meizu-mobile-data-cmnet.nmconnection meizu-mobile-data-cmcc.nmconnection
  meizu-gnss-xtra.c meizu-gnss-qrtr-wait.service meizu-gnss-xtra.service meizu-gnss-xtra.timer
- meizu20-retire-mmrescue.conf meizu-power-config.sh meizu-power-config.service meizu-background-a510.conf
+ meizu20-retire-mmrescue.conf meizu-session.conf meizu-session-floor.service meizu-background-ceiling.service meizu-background-a510.conf
  fprintd-vdev.conf fingerprint-sensor.conf
  marathon-fp-hal.service hal.conf marathon-fp-hal qfs4008-tee-probe fingerprint.elf
  "
@@ -287,9 +288,15 @@ package() {
 	# A checked image is only reusable until reboot.
 	printf '%s\n' 'R! /var/lib/meizu20-local-update/checked-image - - - -' > "$pkgdir/usr/lib/tmpfiles.d/meizu20-checked-image.conf"
 
-	# Runtime power soft-config (nura r109-r113): THP madvise, cpuidle
-	# menu guard, uclamp policy, and background.slice pinned to A510 (cpu0-2).
-	install -Dm755 "$srcdir/meizu-power-config.sh" "$pkgdir/usr/lib/meizu20/meizu-power-config.sh"
+	# The kernel prefers menu over teo. No userspace governor override.
+	install -Dm644 "$srcdir/meizu-wowlan@.service" "$pkgdir/usr/lib/systemd/system/meizu-wowlan@.service"
+	install -Dm644 "$srcdir/meizu20-power.conf" "$pkgdir/usr/lib/tmpfiles.d/meizu20-power.conf"
+	install -Dm644 "$srcdir/85-meizu20-power.rules" "$pkgdir/usr/lib/udev/rules.d/85-meizu20-power.rules"
+	for u in meizu-session-floor meizu-background-ceiling; do
+		install -Dm644 "$srcdir/$u.service" "$pkgdir/usr/lib/systemd/user/$u.service"
+	done
+	install -Dm644 "$srcdir/meizu-session.conf" \
+		"$pkgdir/usr/lib/systemd/user/session.slice.d/50-meizu-power.conf"
 	install -Dm644 "$srcdir/meizu-background-a510.conf" \
 		"$pkgdir/usr/lib/systemd/user/background.slice.d/50-meizu-power.conf"
 
@@ -336,22 +343,22 @@ package() {
 	# Boot services (fresh-install enablement via the preset).
 	install -Dm644 "$srcdir/50-device-meizu-meizu20-marathon.preset" \
 		"$pkgdir/usr/lib/systemd/system-preset/50-device-meizu-meizu20-marathon.preset"
-	for u in meizu-quiet meizu-grow-rootfs meizu-power-config \
+	for u in meizu-quiet meizu-grow-rootfs \
 		meizu-dsp-mount meizu-sensorspd \
 		meizu-audio-route meizu-call-audio mm-dial cell-mm-rescue \
 		meizu-gnss-qrtr-wait meizu-gnss-xtra; do
 		install -Dm644 "$srcdir/$u.service" "$pkgdir/usr/lib/systemd/system/$u.service"
 	done
-	# The two power-win units, installed explicitly (the power-regression
-	# guard asserts both by name).
-	install -Dm644 "$srcdir/meizu-wowlan.service" \
-		"$pkgdir/usr/lib/systemd/system/meizu-wowlan.service"
-	install -Dm644 "$srcdir/meizu-memsleep.service" \
-		"$pkgdir/usr/lib/systemd/system/meizu-memsleep.service"
 	install -Dm644 "$srcdir/meizu-gnss-xtra.timer" "$pkgdir/usr/lib/systemd/system/meizu-gnss-xtra.timer"
 }
 
 sha512sums="
+50608fc39ca816bd32cecb2ccc0a90a01e8b0715a555514434f37e98231e6bb661ce7c893574d4c90dce13b4b1fff2d612ac1a6f21b633bc60fcb6005405a2e7  meizu-background-ceiling.service
+e79a7aa2ae09353107a0a38dcc7e9b7cdb9a6bbf010887ab272013ff37141e742a2072f978f19ffbb946a5d8754ecca7e7bd2687cf709869b1b51e4d7c687554  meizu-session-floor.service
+cb0bdc15c000aaeacfd0959832fa1b82c2aae747ae7b55916b38242a4869e02ced9a870b949bb94172e38bba807aa8166e72148a8ea860ef039eeebea282bc07  meizu-session.conf
+4155c361d9b7700bf6b7fcbd6fbeceddf7fd7aa2d355b904620db4d42d79707bc950212d457e877b19c173ac3becd74959426b828b384d6182e173a62d48d374  meizu-wowlan@.service
+544a0e6a79a33dabb3ca9f6ee827b828269cafa294d0aa364e7c1119f0eeca3991d824445ae7530cf662151e772a044bfcef94afe70f8b7ae073cb90d981096e  85-meizu20-power.rules
+05c14d62437a399c226772117e2e9160eb1f8de90491c54ffb842fa23e8aeda444fbf2a81d131d0bb5050e594880b5adefa0ff1e32a4215a59b8fd7b167ffd90  meizu20-power.conf
 cbbfd47408bb348d2badc73d363a49b6b73fe116133d07158aefa7a5508575f776704a151e944cb74a7731ac48eb6c804e68ec565bc1bee7bc46dba956b69f72  meizu-mobile-data-cmcc.nmconnection
 9058fcffc5ee2a83571f8565ca6b3be9c6fa4b33f130da2d8f16649f068b03d250063026310e0ee8b845f46e04d5c58186e8434728944da1f595e360d8a34849  meizu-wait-ipa
 ed0b793ca0719efb19e19f407fe940f2e664916a25d7205550efe09f52dd9381e77728cd09f10f87cfd26927040eb38fac4f06b8729a16b5c773ba3df377da99  meizu-net-standby.service
@@ -379,11 +386,9 @@ aa42f11814a3110af42e535c8f32c0f972a7a8b166e27f6a817332c4273bfcee6ea755eb0e515683
 27a65df3d34733fd82a5459c9bd44358d9c4bb8c0a0d9e431b84b791db29cc0ec5761e6e86d9d74cc428301224c156bd094b1532c055ff48cf4291d93e841ebe  greetd-meizu20.toml
 eb67142506ac19a38f6578fbda84126fe4d0bacf9df3c796f9d5cccf44eee4d6e936c8ec6333cded2e52ac27ee9cd1bce2daea19a9e0394a42790597d4b85255  50-meizu20-session.conf
 ef5c1273c56ab1bd18cf183ed41efd948da8ecef6688f45d5c31cb23ca6e17e82da386a14499c6bf0a2f83833c7bbb52b92d3515ef9fdb3be0306279eeff7c93  60-meizu20-watchdog.conf
-3a08b88fb659a0f09f03f2e79489eeb703a8507ca1052baa1865709fbd687940ba2029a562c4b7bc5aadead9d1f344493ec62fea442dc6034c60d7be01998317  50-device-meizu-meizu20-marathon.preset
+456d6fc4c33ecba5758a8283ea9365fd6c2ca2c03086ee83a3854d7df6cd69a9d9db84d4fb9bb168d86b4fbd8f12a36c2910dafaa8d4188cf17cd4d48074155e  50-device-meizu-meizu20-marathon.preset
 efc26aed138aad77b16de657c74395ba92aef8c5855554de88069f7e3956b7705a427c366b0d0f79113fdf26d779babe52da8d6befdb81370b01f42323917362  deckard.cfg
 af0221ede8c923a5556a43e5ce95643e3a43abd84267ba61c48e39b88f1a1e6bc835fbfb29fb0cc1dfa15b207d37783965e974be4d97df7780b14d5c5ba7a5c0  meizu-quiet.service
-139861422e67dde7bcb13b430ff57017f8d731c48f349e2c668f20fac31043563682a2e67d6727bac283115239d2c0906178a7efa25b493361e7647b4487dc26  meizu-memsleep.service
-ff186622887b3ad32c6769a3de061bf99abf36bc442ac97673233f840f1677438a0f70f5456155ab5afc23182afaef63213a3589d70fa3ef5cb9201f5b181df5  meizu-wowlan.service
 aef03c236f25dd9fe445bd7ad0f17e3ef08ce5a2ae1d8e96e60c54c645c23e7ca7ab4850f19db667cfaa448f520434ba60efe15205a1aeaf984698a6d033bbb0  10-meizu-no-watchdog.conf
 590870cf1a1a649e1a8172d2b2b96cf174863ab176c488256c972c7669d189447b16b17f6405ab018442022305860296d960b199903cfea9922d45453676ecce  10-meizu-watchdog-relax.conf
 2460cc1105306e6c058c4fada082b6942176ce00da00e1db197e997e9e7ef36901dd88ace9a8c0057c98ee7d92049e878bc94da086001394758a8925da18d853  10-meizu-journald-sync.conf
@@ -427,9 +432,7 @@ b7e623d6332a909a5e19f15177b3cf92e64e9d60f779a7a5ba4956a3b19a92ca891a71514bd2f549
 f404181990492046fbd5bf63328829ba5783106190d0eaa31d53b5097307df76a9b2661ffa93475a81765069248378c49bafb490a45e046f3a6e04e097514b7a  meizu-gnss-xtra.service
 c3e113e000434023369e7aea4efecaec03e7d3a8f88117d03a6f8b93038018699eace7f2234aec7ee7e9644cb6dac81a616fad2c8e2afc703a785b72e3a2ba81  meizu-gnss-xtra.timer
 384c3b2b4043e33a1a7f81ac27eb90aa2e0b959253aa3d171e157470ab3b855506a4d7f261e1d68b484b1d9822098acb50824f1ae0c16ba4f2f93d1d0c9d4b50  meizu20-retire-mmrescue.conf
-d302105f6fcd67a8e1ecc3a59b7fe97b8b0edd6524a74f7d48546592506d155216f55c1d2429291113ea0206bcbcf97b16ba2985c44529e4c035345590dc1376  meizu-power-config.sh
-01d9e0133ac19d28fabd7f37d89ba2f5e523f6380ba83dae0a585bc1a8cd8dd5a67f0c9a285fff0fa3afee0b882c8fb8c2313d809b24757649cf1034ad074915  meizu-power-config.service
-f56bae21485fb2a174d5fad5373a069ea2965b1982de34bfe9ad9a253b32b56b127c28270529509aed2fbd0ae8a8f283e615118390f8752086fc08d48fe4e673  meizu-background-a510.conf
+c5bfe13ed0f682f8c4fa500f9c55e4e780809b364bd0dd09e9713455c9235d01c259104dfca7e23a8099e6cd22bf0954b460171a143e1e67ef58a314bd473674  meizu-background-a510.conf
 e6f419ddc7073856663605926b2e7b63d9d658c5b11bf781aee65125a7bde995614cb79ea1c9fa105a9e2788126b2fa0804c6f7e1f5509e610a350b77c1c75bd  fprintd-vdev.conf
 e8811bb021976fae8c77bc20aff5dbc06bffad7a2faa883ef1dba6de666e1d62afe7b17226ba4a286562fed2f64fd47a21644e0b53a657b819eb9185e2f21368  fingerprint-sensor.conf
 0e64262351ccf4c364a4a92d36d6d06924f7ea30c556b7100f796088e40c5ed2d62cb4cc965e871f423a5c4f07362203a1e0f2628cdfd77597f42736113f94d1  marathon-fp-hal

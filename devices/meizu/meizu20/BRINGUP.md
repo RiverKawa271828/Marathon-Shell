@@ -42,10 +42,10 @@ route. The `r11` calibration fix remains in the protection path.
 - Start reference speech at low stream volume on the earpiece. Verify the
   `375/3` mixer values, `Protection` firmware and `DSP_TX1` path, then
   compare intelligibility with the r10 baseline.
-- From a cold boot, check that `meizu-wowlan.service` enables `magic-packet`
-  on `phy0` and that the session reaches the desktop near the 32-second
-  baseline. Verify Wi-Fi association and address after s2idle. The service
-  allows up to 30 seconds for PHY startup without a netdev dependency.
+- From a cold boot, confirm `meizu-wowlan@phy0.service` runs on PHY
+  registration. Check `iw phy phy0 wowlan show` for magic packet wake.
+  The unit exits after programming the radio. Verify association and IP
+  address after s2idle. Login must not wait for Wi-Fi.
 
 ## Original port design
 

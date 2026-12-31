@@ -19,11 +19,9 @@ MEIZU20_CONFIG = PKG + "linux-meizu-meizu20/config-meizu-meizu20.aarch64"
 
 # config file: [(option line it must have, why)]
 CONFIG = {
-    # The Meizu 20's kernel is nura's, byte-identical config: its baseline
-    # (~0.45-0.58 W asleep, s2idle) was measured on exactly these options.
-    # UCLAMP_TASK stays out on purpose - the baseline predates it and
-    # enabling it is untested on this SoC (docs/KERNEL_CONFIG.md gap).
     MEIZU20_CONFIG: [
+        ("CONFIG_UCLAMP_TASK_GROUP=y", "per-slice utilization limits need the CPU controller"),
+        ("CONFIG_CPU_IDLE_GOV_MENU=y", "menu is the preferred idle governor"),
         ("CONFIG_NO_HZ_IDLE=y", "the tick stops in idle"),
         ("CONFIG_CPU_FREQ_GOV_SCHEDUTIL=y", "the daily governor; ondemand ramps too late"),
         ("CONFIG_ARM_PSCI_CPUIDLE_DOMAIN=y", "the cluster and SoC idle states"),
@@ -79,11 +77,14 @@ DEVICE_FILES = {
          "RT tasks run a cluster at fmax again (#279)"),
     ],
     PKG + "device-meizu-meizu20-marathon": [
-        ("meizu-wowlan.service",
+        ("85-meizu20-power.rules",
+         r'ENV\{SYSTEMD_WANTS\}\+="meizu-wowlan@%k.service"',
+         "arm WoWLAN when the onboard PHY appears"),
+        ("meizu-wowlan@.service",
          r"wowlan enable magic-packet",
          "ath12k resume without WoWLAN hangs for seconds or kills the link (nura r55)"),
-        ("meizu-memsleep.service",
-         r"echo s2idle > /sys/power/mem_sleep",
+        ("meizu20-power.conf",
+         r"w! /sys/power/mem_sleep - - - - s2idle",
          "deep suspend hard-resets (no MPM/AOSS); s2idle is the only sleep state"),
     ],
 }

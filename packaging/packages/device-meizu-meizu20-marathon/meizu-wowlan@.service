@@ -1,0 +1,6 @@
+[Unit]
+Description=Keep Meizu 20 Wi-Fi associated across s2idle on %I
+
+[Service]
+Type=oneshot
+ExecStart=/usr/sbin/iw phy %I wowlan enable magic-packet

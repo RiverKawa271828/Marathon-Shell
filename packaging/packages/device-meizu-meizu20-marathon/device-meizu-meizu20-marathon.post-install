@@ -69,11 +69,12 @@ wants=/etc/systemd/system/multi-user.target.wants
 for unit in devshell.service qbootctl-meizu.service meizu-touch.service \
 		meizu-amps.service meizu-retimer.service meizu-bind-nfc-haptics.service \
 		meizu-sndcard-bind.service meizu-noswr.service \
-		meizu-sensors-ready.service meizu-sensors-barrier.service; do
+		meizu-sensors-ready.service meizu-sensors-barrier.service \
+		meizu-memsleep.service meizu-wowlan.service meizu-power-config.service; do
 	link="$wants/$unit"
 	if [ "$unit" = meizu-noswr.service ]; then
 		link="/etc/systemd/system/sysinit.target.wants/$unit"
-	elif [ "$unit" = meizu-sensors-barrier.service ]; then
+	elif [ "$unit" = meizu-sensors-barrier.service ] || [ "$unit" = meizu-power-config.service ]; then
 		link="/etc/systemd/system/graphical.target.wants/$unit"
 	fi
 	[ "$(readlink "$link")" = "/usr/lib/systemd/system/$unit" ] || continue

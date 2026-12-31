@@ -4,13 +4,7 @@
 # Use the single slot marker supplied by qbootctl-systemd.
 enable qbootctl.service
 enable meizu-quiet.service
-enable meizu-memsleep.service
-# WoWLAN: sleep keeps the Wi-Fi link (without it sleep deauths; ath12k
-# cold reinit on resume hangs or kills the link).
-enable meizu-wowlan.service
 enable meizu-grow-rootfs.service
-# runtime power config (THP madvise, cpuidle menu guard, uclamp policy; nura r109-r113).
-enable meizu-power-config.service
 # read-only dsp mount feeding the audiopd file service.
 enable meizu-dsp-mount.service
 # Verify UCM after the kernel attaches the sound card.

@@ -1,0 +1,8 @@
+[Unit]
+Description=Limit background CPU utilization when the slice starts
+
+[Service]
+Type=oneshot
+Slice=background.slice
+StandardOutput=file:/sys/fs/cgroup/user.slice/user-%U.slice/user@%U.service/background.slice/cpu.uclamp.max
+ExecStart=/usr/bin/echo 50
