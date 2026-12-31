@@ -303,8 +303,9 @@ const ROLES: [&str; 12] = [
     "day",
 ];
 const USER_ROLE: i32 = 0x0100;
-/// Transient notifications have ids no stored row reaches.
-const TRANSIENT: u32 = 1 << 31;
+/// In-memory rows use a high range within the signed QML notification ID.
+const TRANSIENT: u32 = 1 << 30;
+const LAST_TRANSIENT: u32 = i32::MAX as u32;
 /// A notification updated in place changes on the Hub at most this often;
 /// the latest update wins.
 const UPDATE_EVERY: Duration = Duration::from_millis(300);
@@ -998,7 +999,11 @@ impl Notifications {
 
     fn next_transient(mut self: Pin<&mut Self>) -> u32 {
         let id = self.next_transient;
-        self.as_mut().rust_mut().next_transient = id.wrapping_add(1).max(TRANSIENT);
+        self.as_mut().rust_mut().next_transient = if id == LAST_TRANSIENT {
+            TRANSIENT
+        } else {
+            id + 1
+        };
         id
     }
 
