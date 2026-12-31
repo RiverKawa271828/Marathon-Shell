@@ -114,7 +114,7 @@ quirks = [
 ]
 
 [[firmware]]
-# The blob set mirrors nura's firmware r5 byte-for-byte; the apk's own
+# The base tarball mirrors nura r5. r6 adds the M2381 haptic bank. The apk's
 # pkgver is what the checker compares against.
 package = "firmware-meizu-meizu20"
 version = "1"

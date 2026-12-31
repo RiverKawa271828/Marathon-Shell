@@ -502,7 +502,7 @@ Rectangle {
 
             property real value: 1
 
-            running: loadingSplash.showing && !slowLaunch.fired && !MMotion.reduceMotion
+            running: MMotion.gate(loadingSplash.showing && !slowLaunch.fired)
             loops: Animation.Infinite
             onRunningChanged: if (!running)
                 value = 1

@@ -157,7 +157,7 @@ Item {
 
         interval: 500
         repeat: true
-        running: card.busy && card.visible && !MMotion.reduceMotion
+        running: MMotion.gate(card.busy && card.visible)
         onRunningChanged: dim = false
         onTriggered: dim = !dim
     }

@@ -38,11 +38,16 @@ def version(data):
     return number
 
 
-def archives(folder, expected=None):
+def archive_base(folder):
     roots = list(folder.glob('meizu20-duranium-*.root.ext4.zst.zip'))
     require(len(roots) == 1, '请选择只含一套原版 ZIP 的目录')
     base = roots[0].name.removesuffix('.root.ext4.zst.zip')
     require(re.fullmatch(r'meizu20-duranium-[0-9]{8}-[0-9a-f]{7,40}', base), '镜像文件名不符合规范')
+    return base
+
+
+def archives(folder, expected=None):
+    base = archive_base(folder)
     expire_cache()
     if expected and CACHE.exists():
         info = json.loads((CACHE/'info').read_text())

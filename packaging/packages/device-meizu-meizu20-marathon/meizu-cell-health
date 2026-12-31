@@ -1,0 +1,138 @@
+#!/usr/bin/python3
+"""Meizu 20 modem snapshot and bounded resume recovery. No subscriber identifiers."""
+import argparse
+import fcntl
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import time
+
+STATE = Path("/run/meizu-cell-health")
+MM = "org.freedesktop.ModemManager1"
+MODEM = MM + ".Modem"
+NM = "org.freedesktop.NetworkManager"
+
+
+def run(*args, timeout=3):
+    try:
+        return subprocess.run(args, check=True, timeout=timeout, text=True, capture_output=True,
+                              env=dict(os.environ, LC_ALL="C")).stdout.strip()
+    except (OSError, subprocess.SubprocessError, UnicodeError):
+        return None
+
+
+def objects():
+    raw = run("busctl", "--system", "--timeout=2", "--auto-start=no", "--json=short",
+              "call", MM, "/org/freedesktop/ModemManager1",
+              "org.freedesktop.DBus.ObjectManager", "GetManagedObjects")
+    try:
+        result = json.loads(raw)["data"][0]
+        return result if isinstance(result, dict) else None
+    except (ValueError, TypeError, KeyError, IndexError):
+        return None
+
+
+def snapshot():
+    devices = objects()
+    rows = [v for v in (devices or {}).values() if MODEM in v]
+    status = {"modem": "unknown" if devices is None else "present" if rows else "missing",
+              "sim": None, "registration": None, "data": None, "calls": None, "ims": None}
+    if len(rows) != 1:
+        return status
+    row = rows[0]
+    def prop(interface, name):
+        return row.get(MODEM + interface, {}).get(name, {}).get("data")
+    sim = prop("", "Sim")
+    state = prop("", "State")
+    calls = prop(".Voice", "Calls")
+    status.update(sim=sim != "/" if sim else None, state=state,
+                  registration=prop(".Modem3gpp", "RegistrationState"),
+                  data=state == 11 if isinstance(state, int) else None,
+                  calls=bool(calls) if isinstance(calls, list) else None,
+                  ims=prop(".Modem3gpp", "ImsRegistrationState"))
+    return status
+
+
+def radio_enabled():
+    return all(run("busctl", "--system", "--timeout=2", "--auto-start=no", "get-property",
+                   NM, "/org/freedesktop/NetworkManager", NM, key) == "b true"
+               for key in ("WwanEnabled", "WwanHardwareEnabled"))
+
+
+def qrtr_ready():
+    listing = run("qrtr-lookup")
+    return None if listing is None else bool(re.search(r"^\s*3\s+", listing, re.M))
+
+
+def safe_to_scan(before):
+    if before.get("sim") is not True or before.get("calls") is not False:
+        return False
+    if before.get("registration") not in (1, 5) or not radio_enabled():
+        return False
+    if run("systemctl", "show", "-p", "ActiveState", "--value",
+           "cell-mm-rescue.service") != "inactive":
+        return False
+    # With the MM object gone only fresh UIM and voice replies can confirm safety.
+    card = run("qmicli", "-d", "qrtr://0", "--uim-get-card-status")
+    if not re.search(r"Card state:\s*'present'", card or "", re.I):
+        return False
+    if run("/usr/libexec/meizu20/meizu-call-idle", timeout=8) is None:
+        return False
+    return snapshot()["modem"] == "missing" and radio_enabled()
+
+
+def write(name, data):
+    tmp = STATE / (name + ".new")
+    tmp.write_text(json.dumps(data) + "\n")
+    tmp.replace(STATE / name)
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("action", choices=("status", "pre", "post", "sim"))
+    action = parser.parse_args().action
+    if action == "status":
+        print(json.dumps(dict(snapshot(), qrtr=qrtr_ready())))
+        return
+    STATE.mkdir(mode=0o700, exist_ok=True)
+    with (STATE / "lock").open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return
+        prior = STATE / "before"
+        if action == "pre":
+            write("before", snapshot())
+            return
+        before = {}
+        if action == "post" and prior.exists():
+            before = json.loads(prior.read_text())
+            prior.unlink()
+        status = snapshot()
+        if action == "post" and before.get("sim") and status["modem"] == "missing":
+            for delay in (2, 4, 8):
+                time.sleep(delay)
+                status = snapshot()
+                if status["modem"] != "missing":
+                    break
+        status.update(event=action, qrtr=qrtr_ready(), scan="skipped")
+        last = STATE / "last-scan"
+        if (action == "post" and status["modem"] == "missing" and status["qrtr"]
+                and Path("/etc/meizu20/allow-cell-rescan").is_file()
+                and (not last.exists() or time.monotonic() - float(last.read_text()) >= 60)
+                and safe_to_scan(before)):
+            write("last-scan", time.monotonic())
+            status["scan"] = "requested" if run("mmcli", "--scan-modems") is not None else "failed"
+        if status["modem"] == "present" and status.get("sim"):
+            ims = run("qmicli", "-d", "qrtr://0", "--imsa-get-ims-registration-status")
+            match = re.search(r"Registration status:\s*'([a-z-]+)'", ims or "", re.I)
+            if match:
+                status["ims"] = match.group(1).lower()
+        write("latest", status)
+        print(json.dumps(status))
+
+
+if __name__ == "__main__":
+    main()

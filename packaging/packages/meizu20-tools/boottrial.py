@@ -521,13 +521,19 @@ def point_to(name):
     os.sync()
 
 
+def progress(stage):
+    """The command entry point supplies the persistent action recorder."""
+
+
 def preview(folder, expected, preserve, stage):
+    progress("check")
     original = original_boot()
     hashes = archives(folder,expected)
     token = digest(json.dumps(hashes,sort_keys=True).encode())
     require((not stage and expected is None) or token==expected,'三件套已变化，请重新检查')
     with tempfile.TemporaryDirectory(dir=SLOT.parent, prefix='kernel-stage-' if stage else 'check-') as tmp:
         work = Path(tmp)
+        progress("unpack")
         esp = unpack(folder,hashes,work)
         image = work/'root.ext4'
         import toolbox
@@ -543,6 +549,7 @@ def preview(folder, expected, preserve, stage):
             print('CHECKED='+token)
             return
         print('正在准备独立的系统文件和模块…',flush=True)
+        progress("stage")
         src = work/'source'
         src.mkdir()
         before = file_hash(Path('/')/DB)
@@ -646,4 +653,5 @@ def manage(action,folder,expected,preserve):
         subprocess.run(['sha256sum','-c','checks'],cwd=SLOT/'slot',check=True,stdout=subprocess.DEVNULL)
     images = read_layouts()
     with device(write=True) as stream:
+        progress("boot-menu")
         transition(stream,images,action)

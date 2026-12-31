@@ -58,7 +58,7 @@ Item {
 
     function showIcons() {
         if (!iconsShown)
-            HapticManager.tick();
+            HapticManager.navigation();
         peekDrag.settleTo(iconsStop);
         iconsShown = true;
         isFullyOpen = false;
@@ -66,7 +66,7 @@ Item {
 
     function openPeek() {
         if (!isFullyOpen)
-            HapticManager.tick();
+            HapticManager.navigation();
         peekDrag.settleTo(peekDrag.to);
         iconsShown = false;
         isFullyOpen = true;

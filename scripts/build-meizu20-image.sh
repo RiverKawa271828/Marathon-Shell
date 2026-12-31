@@ -35,6 +35,7 @@
 #   MARATHON_BUILD_DIR        as for scripts/build-image.sh
 #   MARATHON_LAYERS=1         also emit offline EROFS layers, without changing Mu boot
 #   MEIZU20_SYSTEM_IMAGE      optional existing system EROFS for a device-only split
+#   MEIZU20_AW_170HZ         optional local m2381 vendor/firmware/aw_170hz.bin
 #   MEIZU20_IMAGE_OUT         output directory
 #   MEIZU20_NO_SPACE_CHECK    skip the free-space check
 set -euo pipefail
@@ -168,6 +169,10 @@ debugfs -R 'cat /etc/fstab' "$ROOT_RAW" 2>/dev/null | grep -q "^UUID=$ROOT_UUID 
     echo "error: /etc/fstab in the root image does not carry root UUID $ROOT_UUID" >&2
     exit 1
 }
+# Optional offline check for an older image without the r6 firmware package.
+if [[ -n ${MEIZU20_AW_170HZ:-} ]]; then
+    bash "$SCRIPT_DIR/meizu20-haptic-bank.sh" "$ROOT_RAW" "$MEIZU20_AW_170HZ"
+fi
 bash "$SCRIPT_DIR/assemble-meizu20-esp.sh" "$WORK" "$ROOT_UUID" "$VERSION" "$IMG_VERSION"
 RAW_ESP="$WORK/meizu20.esp.img"
 mkdir -p "$DEST"

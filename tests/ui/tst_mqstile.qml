@@ -80,6 +80,20 @@ TestCase {
         tryVerify(() => ring.pressed, 1000, "busy pulse brightens the ring");
     }
 
+    function test_busyStopsWhenBlanked() {
+        const pulse = findChild(tile, "busyPulse");
+        tile.busy = true;
+        try {
+            Display.screenOn = false;
+            verify(!pulse.running);
+            verify(tile.busy);
+            Display.screenOn = true;
+            verify(pulse.running);
+        } finally {
+            Display.screenOn = true;
+        }
+    }
+
     function test_busyStopsWhenResolved() {
         tile.busy = true;
         tile.busy = false;

@@ -1,0 +1,32 @@
+Subject: Bluetooth: hci_qca: shorten the Meizu 20 WCN7850 TX idle tail
+
+Try a one-second idle interval after successful firmware setup on the
+power-sequenced WCN7850. Leave the two-second recovery interval on
+persistent controllers alone. Do not reset a debugfs override on
+subsequent setup, change wake retransmission or bypass the IBS queues.
+This targets intermittent traffic, not an already sleeping controller.
+
+diff --git a/drivers/bluetooth/hci_qca.c b/drivers/bluetooth/hci_qca.c
+--- a/drivers/bluetooth/hci_qca.c
++++ b/drivers/bluetooth/hci_qca.c
+@@ -50,6 +50,7 @@
+ #define IBS_WAKE_RETRANS_TIMEOUT_MS	100
+ #define IBS_BTSOC_TX_IDLE_TIMEOUT	msecs_to_jiffies(200)
+ #define IBS_HOST_TX_IDLE_TIMEOUT_MS	2000
++#define MEIZU20_TX_IDLE_TIMEOUT_MS	1000
+ #define CMD_TRANS_TIMEOUT		msecs_to_jiffies(100)
+ #define MEMDUMP_TIMEOUT			msecs_to_jiffies(8000)
+ #define FW_DOWNLOAD_TIMEOUT		msecs_to_jiffies(3000)
+@@ -2092,6 +2093,12 @@
+ 	ret = qca_uart_setup(hdev, qca_baudrate, soc_type, ver,
+ 			firmware_name, rampatch_name);
+ 	if (!ret) {
++		if (soc_type == QCA_WCN7850 &&
++		    of_machine_is_compatible("meizu,meizu-20") &&
++		    hci_test_quirk(hdev, HCI_QUIRK_NON_PERSISTENT_SETUP) &&
++		    !test_bit(QCA_DEBUGFS_CREATED, &qca->flags))
++			qca->tx_idle_delay = MEIZU20_TX_IDLE_TIMEOUT_MS;
++
+ 		clear_bit(QCA_IBS_DISABLED, &qca->flags);
+ 		qca_debugfs_init(hdev);
+ 		hu->hdev->hw_error = qca_hw_error;

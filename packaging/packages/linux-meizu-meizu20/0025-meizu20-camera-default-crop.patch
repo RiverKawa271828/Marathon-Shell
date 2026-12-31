@@ -1,0 +1,49 @@
+Subject: media: report the default active crop on the four Meizu 20 sensors
+
+Each mode already exports the active rectangle for CROP and CROP_BOUNDS.
+Use that same rectangle for CROP_DEFAULT without touching the sensor.
+
+diff --git a/drivers/media/i2c/s5kgn5sp.c b/drivers/media/i2c/s5kgn5sp.c
+--- a/drivers/media/i2c/s5kgn5sp.c
++++ b/drivers/media/i2c/s5kgn5sp.c
+@@ -2498,6 +2498,7 @@
+ 
+ 	switch (sel->target) {
+ 	case V4L2_SEL_TGT_CROP:
++	case V4L2_SEL_TGT_CROP_DEFAULT:
+ 	case V4L2_SEL_TGT_CROP_BOUNDS:
+ 		sel->r.left = 0;
+ 		sel->r.top = 0;
+diff --git a/drivers/media/i2c/s5kgd2sp03.c b/drivers/media/i2c/s5kgd2sp03.c
+--- a/drivers/media/i2c/s5kgd2sp03.c
++++ b/drivers/media/i2c/s5kgd2sp03.c
+@@ -2516,6 +2516,7 @@
+ 
+ 	switch (sel->target) {
+ 	case V4L2_SEL_TGT_CROP:
++	case V4L2_SEL_TGT_CROP_DEFAULT:
+ 	case V4L2_SEL_TGT_CROP_BOUNDS:
+ 		sel->r.left = 0;
+ 		sel->r.top = 0;
+diff --git a/drivers/media/i2c/s5k3p9sx.c b/drivers/media/i2c/s5k3p9sx.c
+--- a/drivers/media/i2c/s5k3p9sx.c
++++ b/drivers/media/i2c/s5k3p9sx.c
+@@ -2254,6 +2254,7 @@
+ 
+ 	switch (sel->target) {
+ 	case V4L2_SEL_TGT_CROP:
++	case V4L2_SEL_TGT_CROP_DEFAULT:
+ 	case V4L2_SEL_TGT_CROP_BOUNDS:
+ 		sel->r.left = 0;
+ 		sel->r.top = 0;
+diff --git a/drivers/media/i2c/s5k5e9yx04.c b/drivers/media/i2c/s5k5e9yx04.c
+--- a/drivers/media/i2c/s5k5e9yx04.c
++++ b/drivers/media/i2c/s5k5e9yx04.c
+@@ -634,6 +634,7 @@
+ 
+ 	switch (sel->target) {
+ 	case V4L2_SEL_TGT_CROP:
++	case V4L2_SEL_TGT_CROP_DEFAULT:
+ 	case V4L2_SEL_TGT_CROP_BOUNDS:
+ 		sel->r.left = 0;
+ 		sel->r.top = 0;

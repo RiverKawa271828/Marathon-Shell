@@ -25,6 +25,9 @@ pub mod qobject {
         #[qinvokable]
         fn light(self: &Haptics);
         #[qinvokable]
+        #[cxx_name = "lensSwitch"]
+        fn lens_switch(self: &Haptics);
+        #[qinvokable]
         fn medium(self: &Haptics);
         #[qinvokable]
         fn heavy(self: &Haptics);
@@ -67,6 +70,7 @@ impl cxx_qt::Initialize for Haptics {
 impl Haptics {
     crate::shell::calls! { HAPTIC;
         light() => "Light";
+        lens_switch() => "LensSwitch";
         medium() => "Medium";
         heavy() => "Heavy";
         vibrate(duration: i32) => "Vibrate";

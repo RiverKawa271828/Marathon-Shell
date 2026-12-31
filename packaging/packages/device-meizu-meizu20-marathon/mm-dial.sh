@@ -41,8 +41,8 @@ fail() { # fail <原因> — 撤默认路由诚实退出（死路不抢路由，
 	exit 1
 }
 
-# [1/6] 等 MM modem 对象（keeper 延时 start mpss[boot+30s 起] + MM 扫描窗）
-wait_modem 18 || fail "MM 无 modem 对象（mpss 未起/MM 未扫到；查 keeper journal）"
+# [1/6] 等 MM modem 对象（rmtfs -s 启动 mpss + MM 扫描窗）
+wait_modem 18 || fail "MM 无 modem 对象（mpss 未起/MM 未扫到；查 rmtfs journal）"
 
 # [2/6] failed 死锁 -> restart 重扫（一百二十配方；重启 MM 搅注册[104 在册]，
 # 但 failed 态本就无注册可保，restart 只在此分支发生一次）

@@ -1,0 +1,76 @@
+# 魅族 20 移植缺口盘点（立项）
+
+2026-12-30。蓝牙关闭时，WLAN 主控是采样窗口中唯一观察到的 CX 64 活跃设备请求。AOSD/CXSD 未增长，移除该请求后的收益仍需实测。r213 已因写入 idle_release 静默复位而拒收。r214 单项候选和 r215 综合候选的检查步骤见[待机记录](IDLE-INVESTIGATION.md)。
+
+实测基线（2026-12-30，26122903 / 内核 #213 / 设备 r42 / Shell r614，详见 [IDLE-INVESTIGATION.md](IDLE-INVESTIGATION.md)）：
+
+| 场景 | 功率 | 判断 |
+| --- | --- | --- |
+| 亮屏待机（42% 背光） | 0.677 W | 正常 |
+| 灭屏 Doze | 0.232 W | 本机短窗口基线 |
+| 灭屏 AOSD / CXSD | 0 次 / 0 次 | 本次采样内未进入 |
+
+## P0 待机功耗线（进行中）
+
+| # | 事项 | 现状 | 下一步 |
+| --- | --- | --- | --- |
+| 0.1 | WLAN PCIe 主控 runtime PM 自动化 | r213 拒收。r214/#215 修正 IRQ、寄存器访问时序和恢复路径，r215/#216 实测未复位，但 C 后提前恢复，伴随 AER 和 UFS 错误，未取得 R1 | r216/#217 在 C-start 后非正常复位，无 R1。PMIC 确认 PS_HOLD 硬复位。原厂 UFS QREF 的 L1E 依赖在运行内核缺失，拔线灭屏后三次快照只剩 PCIe 投票。r217/#218 已补 L1E 依赖，等待 UFS 单独验收。暂停 C 和合库，通过隔离检查后再评估：释放后 CX 是否掉 64、AOSD/CXSD 是否首次进入、灭屏功耗降多少。验证成立后做自动化路径：ath12k/MHI 协同（DMA 静止判定、到包唤醒时序、AER/WoW 保留），按 IDLE-INVESTIGATION 的风险协议逐步放行 |
+| 0.2 | USB3 QMP combo PHY / GDSC | 待实测：`0023`（aux-bridge runtime PM）+ 设备包 r43 udev 规则（PHY control=auto） | 随镜像验收；另查 `port-1 HS-PHY not in L2` 警告是否绊住 dwc3 挂起 |
+| 0.3 | AOSD/CXSD 仍为零时的固件侧 | 尚未观察（本轮只到 CX 层） | 若 0.1 释放后 CX 恢复但 AOSD/CXSD 仍零：RPMh 睡眠请求、RSC busy、solver 模式诊断（IDLE-INVESTIGATION「SoC 和 DDR」节） |
+| 0.4 | 蓝牙 UART PM | 未动。BT 开机时 `898000.serial` usage=1 + 时钟常开 = CX 第二持有者（IBS 时钟回调是空实现，GENI/serdev 持引用） | 先验证 RX 专用唤醒 IRQ（GPIO79→PDC 140）可靠收 IBS 唤醒，再做 serdev/串口/HCI 引用平衡；验收含扫描、BLE 唤醒、长音频、并发（IDLE-INVESTIGATION 第 2 节完整协议） |
+| 0.5 | DDR 低功耗档 | `ddr_stats` 仅 d0 时间增长 | 与 CX 释放联动复测，预期 d4/d3 随整机深睡进入 |
+
+红线：不得以切断无线、强制移除驱动或禁用深层 cpuidle 作为修复；每步改动需计数与功耗同步改善且唤醒可靠。
+
+## P1 功能线（见 [M2381-PORT-PLAN.md](M2381-PORT-PLAN.md)）
+
+r215 的实现、开关、验收与回退见[五项移植计划](M2381-PORT-PLAN.md)。下列对照项目仅作为外部经验。
+
+1. 蜂窝唤醒恢复与自检（sim-watch 式互斥/冷却；挂睡后 qcom-soc 不回枚举问题已在 r37 记录）。typarcx 侧参考实现补充：`sim-watch.service` 事件驱动（D-Bus StateChanged/Sim 信号）+ `modem-bringup`/`modem-data` 幂等 + 60s 冷却 + flock 防重入 + `sim-recover.timer` 兜底（`WakeSystem=false`，RTC 20s 复测不唤醒）+ 冷启动修复（remoteproc 仅 running 才 stop）——细节完整可抄。
+2. M68 压感与 mBack 适配。参考实现 `5d8d7812f`：32 字节突发块读（offset 22 LE s16=压力值），按键状态由压力阈值 60 驱动而非 IRQ GPIO 电平。
+3. 四摄按硬件路径选择 + selection 补丁独立撤销；GN5/GD2 增益调校（5E9 景深偏淡待修）。GD2 vendor 四寄存器增益（0x020e/0210/0212/0214）已被 typarcx 验证单调。
+4. **长时间 s2idle 与唤醒，外部项目于 2026-12-22 报告的现象**：s2idle 下 CPU 进 `cpuidle/state1`（PSCI power-collapse/cluster 下电）后，SPMI/PMIC 域唤醒事件（RTC 闹钟/pwrkey）无法送达 GIC，40–60s 后硬复位；对策=suspend 前临时 disable 全部 CPU `state1+`（保持 WFI）、resume 恢复原值。真机 RTC 50s/92s `success=2 fail=0` 无复位。已排除项可引用：Gunyah vWdog（`vWdog-CTL=0`）、`/dev/watchdog`。本机尚未复现。长睡只保留手动对照，不默认改 cpuidle 或 IPCC，也不作为 0024 验收前提。
+5. 质量项：PipeWire 直连录制 Resource busy（r37 起未复现解决）、H.265 往返尾帧缺失、升级预检异常重启取证（r64 那次 47 秒日志空洞，PS_HOLD 硬复位来源未定）。
+
+typarcx 侧与我们无关或已有等价物的：qbootctl/slot-mark（Mu 引导链不走标准 A/B 重试计数）、SOFT_WATCHDOG+喂狗（我们走 watchdog relax/no-watchdog 路线）、cpufreq-governor oneshot（meizu-power-config 已覆盖）、IPA IMEM（我们已有自己的 IPA 修复）、Goodix 灭屏双击（0019 已含 gt9916 手势）。
+
+## P2 屏下指纹线（另案推进）
+
+26122501 镜像实测四症状未结：OOBE 录入零反应 / Settings 第一枚很难触发但录上 / 第二枚零反应 / 锁屏解锁零反应。诊断计划与先验在 qfs4008-linux 仓交接记录。
+
+## P3 工程债
+
+1. r214 实验分支已包含 r212、r213。r215 候选分支为 `codex/meizu20-handoff-r215`，包含上游至 406d2ae9a 的 9 个提交。实际三方合并有 4 个文件冲突。保留 Meizu 的软件 ISP 拍照拷贝、指纹虚拟驱动和 Qt r102 语言服务器本地重建，整合上游连拍与镜头校正、IMX134、Goodix 修复和亮屏 Wi-Fi 省电。libcamera r28，libfprint r112。
+2. `meizu20-port` 保留在 deb46c574。候选分支是其后代。通过验收后先重新取远端并核对祖先关系、工作区改动和文档，再合入。USB3 与 PCIe 要分别验收，实机不通过时继续在实验分支迭代。
+3. 工具箱 r71 将各操作的最近阶段原子写入 `/var/lib/meizu20-local-update/last-action.json`，含启动 ID、动作、时间和阶段。命令行 `python3 -IB /usr/libexec/meizu20-update.pyz kernel-upgrade 目录 --dry-run` 只读取 ZIP 目录、成员、大小和空闲空间，不展开根镜像。正式升级仍需完整预检。
+
+## 可借鉴清单（liuqin-fedora，2026-12-30 调研）
+
+调研对象 [liuqin-fedora](https://github.com/psych2090707/liuqin-fedora)（小米平板 6 Pro SM8475 Fedora Remix，同代高通平台）。文本材料已存 `temp/liuqin-study/`（update.py、standby-dt.py、ipcc.patch 等，下会话可复用，用完即删）。
+
+**功耗线（最大收获）**
+1. **IPCC 摘 `IRQF_NO_SUSPEND`**：其 SM8550 家族实测"深睡每几分钟自醒"= ADSP 充电固件 BATTMGR_NOTIFICATION→pmic_glink→IPCC 中断（NO_SUSPEND 不被掩蔽）。与我们同款 battmgr/pmic_glink 架构（我们 wakeup_sources 里 `qcom-battmgr-*` 活跃与之一致）。来源 ROCKNIX #3115。归入长睡 s2idle 线（P1.4 / 0.3）：不影响日常 Doze，挂睡验证时一并测。
+2. **待机 DT 五修对照（已逐项核对）**：crypto@1dfa000 已 disabled ✓；camcc 无 interconnects ✓；面板轨无 always-on ✓；ABL sink 系 liuqin 专有 N/A；**命中一项：`pmu@24091000`（llcc-bwmon）+ `pmu@240b6400`（cpu-bwmon）无 status 默认启用、`CONFIG_QCOM_ICC_BWMON=m`、挂 ACTIVE_ONLY ICC 投票** → 候选实验（挂睡+Doze 双测，liuqin 实测受益项）。
+3. audio-pm 四补丁（WCD tx/rx/va/lpi pm-clock）：通话后挂睡功耗观察项。
+4. suspend-log 工具组（early-wake 解码）：长睡逐级放行（30s/90s/10min/过夜）时的诊断装备，可借。
+5. 挂睡关无线钩子（radio-off）：与我们"Doze 不关无线"设计相悖，仅作长睡参考，不照搬。
+
+**更新工具线（对照 meizu20-tools 0.2.0）**
+
+| liuqin update.py 机制 | 我们现状 | 结论 |
+| --- | --- | --- |
+| 非破坏性承诺（GPT/userdata//home 永不碰） | flash 白名单硬编码 + 事务快照回退 241 项 | 已覆盖 |
+| bundle manifest + 全量 sha256 | SHA256SUMS 两层校验链 | 已覆盖 |
+| boot ↔ kernel_modules 配对校验 | build-meizu20-image.sh 两腿 kernel.release 校验 | 已覆盖 |
+| RAM 维护环境 + boot_id 会话 guard | 离线启动 + 启动 ID 核对 | 已覆盖 |
+| fallback slot 默认不动 | Mu/boot_b 永不刷 | 已覆盖 |
+| **机器可读 JSON 分阶段 report**（check/backup/apply/flash/complete 落盘） | r71 已加最近操作 JSON 和阶段同步 | 待实机验证异常中断后读回 |
+| **轻量 --dry-run**（只读检查 + 完整步骤打印） | r71 已加只读目录检查和步骤输出 | 完整校验沿用 check / trial-check |
+| 双系统（固定原生触控 Recovery 切 HyperOS/Fedora） | 无 | 远期候选（Flyme↔Marathon 切换），立项不承诺 |
+| dnf versionlock 保护补丁包 | apk provides/replaces + audit-image-closure.py | 已覆盖；可加设备端 fork 漂移自检（低优先级） |
+
+## 验收总口径
+
+- 每项改动：功能验收 + 灭屏 120 秒双快照功耗对照 + 唤醒可靠性（RTC/按键/来电/WiFi 推送），三项同时成立才算关闭。
+- 恢复与回退：每项独立可撤销，不动无线策略与 Doze 设计。
+- 构建：全部走云端 CI（AGENTS.md），本地只做源码编辑与静态检查。

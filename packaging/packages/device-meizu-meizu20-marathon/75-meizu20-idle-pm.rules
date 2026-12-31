@@ -1,0 +1,6 @@
+# Meizu 20 idle power: the upstream QMP USB3-DP combo PHY driver keeps
+# runtime PM forbidden by default ("users can enable it via power/control").
+# With no cable attached the PHY has idled, so allow it to suspend; the
+# shared usb3_phy_gdsc then gates once the DP aux bridge also idles
+# (kernel patch 0023).
+ACTION=="add", SUBSYSTEM=="platform", KERNEL=="88e8000.phy", TEST=="power/control", ATTR{power/control}="auto"

@@ -1,0 +1,63 @@
+--- a/src/mm-shared-qmi.c
++++ b/src/mm-shared-qmi.c
+@@ -3284,6 +3284,7 @@
+ typedef struct {
+     QmiClientUim *client_uim;
+     GPtrArray    *sim_slots;
++    guint         primary_logical_id;
+     guint         active_slot_number;
+     guint         active_logical_id;
+ } LoadSimSlotsContext;
+@@ -3391,7 +3392,8 @@
+ 
+         /* Store active slot info */
+         slot_status = &g_array_index (physical_slots, QmiPhysicalSlotStatusSlot, i);
+-        if (slot_status->physical_slot_status == QMI_UIM_SLOT_STATE_ACTIVE) {
++        if (slot_status->physical_slot_status == QMI_UIM_SLOT_STATE_ACTIVE &&
++            (!ctx->primary_logical_id || slot_status->logical_slot == ctx->primary_logical_id)) {
+             sim_active = TRUE;
+             ctx->active_logical_id = slot_status->logical_slot;
+             ctx->active_slot_number = i + 1;
+@@ -3451,6 +3453,30 @@
+     g_object_unref (task);
+ }
+ 
++/* Both slots can be ACTIVE even with one empty tray. Use the same
++ * GW application as the lock and identity queries, not the last slot. */
++static void
++meizu_primary_ready (QmiClientUim *client, GAsyncResult *res, GTask *task)
++{
++    LoadSimSlotsContext *ctx = g_task_get_task_data (task);
++    g_autoptr(QmiMessageUimGetCardStatusOutput) out = NULL;
++    guint16 gw = 0xffff;
++
++    out = qmi_client_uim_get_card_status_finish (client, res, NULL);
++    if (out && qmi_message_uim_get_card_status_output_get_result (out, NULL))
++        qmi_message_uim_get_card_status_output_get_card_status (
++            out, &gw, NULL, NULL, NULL, NULL, NULL);
++    if ((gw >> 8) == 0xff || (gw & 0xff) == 0xff) {
++        g_task_return_new_error (task, MM_CORE_ERROR, MM_CORE_ERROR_RETRY,
++                                 "No primary GW application yet");
++        g_object_unref (task);
++        return;
++    }
++    ctx->primary_logical_id = (gw >> 8) + 1;
++    qmi_client_uim_get_slot_status (client, NULL, 10, NULL,
++                                    (GAsyncReadyCallback) uim_get_slot_status_ready, task);
++}
++
+ void
+ mm_shared_qmi_load_sim_slots (MMIfaceModem        *self,
+                               GAsyncReadyCallback  callback,
+@@ -3471,6 +3497,11 @@
+     ctx->client_uim = QMI_CLIENT_UIM (g_object_ref (client));
+     g_task_set_task_data (task, ctx, (GDestroyNotify) load_sim_slots_context_free);
+ 
++    if (g_strcmp0 (mm_base_modem_get_plugin (MM_BASE_MODEM (self)), "qcom-soc") == 0) {
++        qmi_client_uim_get_card_status (ctx->client_uim, NULL, 10, NULL,
++                                        (GAsyncReadyCallback) meizu_primary_ready, task);
++        return;
++    }
+     qmi_client_uim_get_slot_status (ctx->client_uim,
+                                     NULL,
+                                     10,

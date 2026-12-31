@@ -31,6 +31,11 @@ Rectangle {
     property string pillAction: ""
     // Touch and hold asks Shipwright Pilot (pilotRequested) while true.
     property bool pilotEnabled: false
+    property bool pressureEnabled: false
+    onPressureEnabledChanged: {
+        if (!pressureEnabled && typeof MeizuPressure !== "undefined")
+            MeizuPressure.cancel();
+    }
     // Held still: lit, and the charge rises until Pilot is asked.
     property bool pilotLit: false
     property real pilotCharge: 0
@@ -333,6 +338,8 @@ Rectangle {
         z: 200
         // keepBack: swipeBack went out, and the shell owns the back settle.
         function resetGesture(keepBack) {
+            if (typeof MeizuPressure !== "undefined")
+                MeizuPressure.cancel();
             pillX.settleTo(0);
             pillY.settleTo(0);
             minimizeDrag.settleTo(0);
@@ -389,6 +396,11 @@ Rectangle {
         // A grab stolen mid-drag ends here instead of in onReleased.
         onCanceled: resetGesture(false)
         onPressed: mouse => {
+            if (typeof MeizuPressure !== "undefined") {
+                MeizuPressure.cancel();
+                if (navBar.pressureEnabled && Math.abs(mouse.x - width / 2) < width / 5)
+                    MeizuPressure.begin();
+            }
             navBar.startX = mouse.x;
             navBar.startY = mouse.y;
             pillX.press();
@@ -523,7 +535,13 @@ Rectangle {
                     HapticManager.light();
                     navBar.toggleKeyboard();
                 } else {
-                    navBar.pillTapped();
+                    const pressure = navBar.pressureEnabled && typeof MeizuPressure !== "undefined" ? MeizuPressure.finish() : -1;
+                    if (pressure === 1)
+                        navBar.shortSwipeUp();
+                    else if (pressure === 0)
+                        navBar.swipeBack();
+                    else
+                        navBar.pillTapped();
                 }
             }
             if (pullingQuickSettings) {
@@ -687,7 +705,7 @@ Rectangle {
         commitDistance: Silica.Theme.itemSizeMedium
         settleDuration: MMotion.reduceMotion ? MMotion.micro : MMotion.moderate
         onWillCommitChanged: if (backDrag.active)
-            HapticManager.tick()
+            HapticManager.navigation()
     }
 
     GestureTracker {
@@ -697,7 +715,7 @@ Rectangle {
         commitDistance: 0.15 * Math.min(navBar.width, Constants.screenHeight)
         settleDuration: MMotion.reduceMotion ? MMotion.micro : MMotion.moderate
         onWillCommitChanged: if (minimizeDrag.active)
-            HapticManager.tick()
+            HapticManager.navigation()
     }
 
     // A still touch lights the pill, and asks Pilot once the charge is up;
@@ -726,7 +744,7 @@ Rectangle {
         ScriptAction {
             script: {
                 navMouseArea.pilotAsked = true;
-                HapticManager.medium();
+                HapticManager.pilotActivation();
                 navBar.pilotRequested();
             }
         }

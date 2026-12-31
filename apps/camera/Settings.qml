@@ -61,7 +61,19 @@ SettingsBase {
     // field of view (zoomLabel). Empty if none fits.
     function backCameraLabels(cameras) {
         var count = cameras ? cameras.length : 0;
+        // Meizu 20 has two sensors at 0x10 on different CCI buses.
+        // Keep the depth camera out of the optical zoom selector.
+        const byPath = {
+            "/base/soc@0/cci@ac15000/i2c-bus@0/camera-sensor@2d": "0.6",
+            "/base/soc@0/cci@ac15000/i2c-bus@1/camera-sensor@3d": "1",
+            "/base/soc@0/cci@ac16000/i2c-bus@0/camera-sensor@10": "0"
+        };
         var own = globalSettings.backCameraLabels;
+        if (count && own && own.join(",") === "0.6,1,0") {
+            const mapped = cameras.map(c => byPath[c.deviceId]);
+            if (mapped.every(label => label !== undefined))
+                return mapped;
+        }
         if (own && own.length >= count && count > 0)
             return own;
         var derived = [];

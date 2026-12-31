@@ -1,0 +1,58 @@
+Subject: wifi: ath12k: restore Meizu 20 PCIe link defaults after rescan
+
+The SM8550 host walks its bus after host probe to request all supported
+link states. A later endpoint rescan misses that walk and leaves only
+L0s and L1 enabled. The WCN7850 then stops entering L1.2.
+
+Repeat the host request only for a D0 link with L1 enabled and no
+substates configured, after MSI allocation but before firmware boot
+temporarily clears ASPM. Let the PCI core enforce link capabilities,
+policy and disabled states. Never touch the single-vector fallback.
+
+diff --git a/drivers/net/wireless/ath/ath12k/pci.c b/drivers/net/wireless/ath/ath12k/pci.c
+--- a/drivers/net/wireless/ath/ath12k/pci.c
++++ b/drivers/net/wireless/ath/ath12k/pci.c
+@@ -1543,6 +1543,34 @@
+ 	return ATH12K_DEVICE_FAMILY_MAX;
+ }
+ 
++static void ath12k_pci_meizu20_link_defaults(struct ath12k_pci *ab_pci)
++{
++	struct pci_dev *pdev = ab_pci->pdev;
++	struct pci_dev *parent;
++	u32 ctl1;
++	u16 link;
++
++	if (ab_pci->ab->hw_rev != ATH12K_HW_WCN7850_HW20 ||
++	    !of_machine_is_compatible("meizu,meizu-20") ||
++	    !test_bit(ATH12K_PCI_FLAG_MULTI_MSI_VECTORS, &ab_pci->flags))
++		return;
++
++	parent = pci_upstream_bridge(pdev);
++	if (!parent || parent->current_state != PCI_D0 ||
++	    pdev->current_state != PCI_D0 || !pdev->l1ss || !parent->l1ss)
++		return;
++
++	/* A rescan misses the Qualcomm host's initial ASPM walk. */
++	if (pcie_capability_read_word(pdev, PCI_EXP_LNKCTL, &link) ||
++	    PCI_POSSIBLE_ERROR(link) || !(link & PCI_EXP_LNKCTL_ASPM_L1) ||
++	    pci_read_config_dword(pdev, pdev->l1ss + PCI_L1SS_CTL1, &ctl1) ||
++	    (ctl1 & PCI_L1SS_CTL1_L1SS_MASK))
++		return;
++
++	if (pci_enable_link_state(pdev, PCIE_LINK_STATE_ALL))
++		pci_dbg(pdev, "could not restore WLAN link defaults\n");
++}
++
+ static int ath12k_pci_probe(struct pci_dev *pdev,
+ 			    const struct pci_device_id *pci_dev)
+ {
+@@ -1609,6 +1637,8 @@
+ 		ath12k_err(ab, "failed to alloc msi: %d\n", ret);
+ 		goto err_pci_free_region;
+ 	}
++
++	ath12k_pci_meizu20_link_defaults(ab_pci);
+ 
+ 	ret = ath12k_core_pre_init(ab);
+ 	if (ret)

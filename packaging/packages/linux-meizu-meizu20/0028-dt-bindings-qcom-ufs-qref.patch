@@ -1,0 +1,34 @@
+Subject: dt-bindings: phy: qcom: describe the SM8550 UFS QREF supply
+
+The QREF analog circuit can use a separate regulator on SM8550.
+Some boards share this supply with PCIe but not the UFS PHY core.
+
+diff --git a/Documentation/devicetree/bindings/phy/qcom,sc8280xp-qmp-ufs-phy.yaml b/Documentation/devicetree/bindings/phy/qcom,sc8280xp-qmp-ufs-phy.yaml
+--- a/Documentation/devicetree/bindings/phy/qcom,sc8280xp-qmp-ufs-phy.yaml
++++ b/Documentation/devicetree/bindings/phy/qcom,sc8280xp-qmp-ufs-phy.yaml
+@@ -91,6 +91,9 @@
+ 
+   vdda-pll-supply: true
+ 
++  vdda-qref-supply:
++    description: Analog supply for the QREF clock circuit.
++
+   "#clock-cells":
+     const: 1
+ 
+@@ -109,6 +112,15 @@
+   - "#phy-cells"
+ 
+ allOf:
++  - if:
++      properties:
++        compatible:
++          contains:
++            const: qcom,sm8550-qmp-ufs-phy
++    else:
++      properties:
++        vdda-qref-supply: false
++
+   - if:
+       properties:
+         compatible:

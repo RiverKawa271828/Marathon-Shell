@@ -84,5 +84,6 @@ algorithms:
       # Allow two valid SoftISP statistics samples for settling.
       skip-frames: 5
       scan-skip-frames: 2
+      scan-from-current: true
       refocus-threshold: 0.08
 ...

@@ -164,6 +164,32 @@ TestCase {
         tryCompare(list, "count", 3);
     }
 
+    function test_unplugDoesNotSelectRemovedRow() {
+        hub.selected = -1;
+        addNotification(1, "mail");
+        addNotification(2, "usb");
+        const list = findChild(hub, "hubList");
+        tryVerify(() => list.itemAtIndex(0) !== null);
+        const row = list.itemAtIndex(0);
+        compare(row.appId, "usb");
+        let selected = false;
+        row.selectedChanged.connect(() => {
+            if (row.selected)
+                selected = true;
+        });
+        try {
+            Display.screenOn = false;
+            window.hide();
+            NotificationService.remove(1);
+            list.forceLayout();
+            tryCompare(list, "count", 1);
+            verify(!selected, "removing a notification must not press its row");
+        } finally {
+            Display.screenOn = true;
+            window.show();
+        }
+    }
+
     function test_filterClearsWhenItsAppIsGone() {
         addNotification(1, "mail");
         addNotification(2, "messages");

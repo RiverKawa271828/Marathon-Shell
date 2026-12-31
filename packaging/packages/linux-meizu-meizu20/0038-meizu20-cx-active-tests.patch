@@ -1,0 +1,118 @@
+Subject: PCI: qcom: isolate Meizu 20 UART and PCIe sleep corner votes
+
+Build separate opt-in device trees for the UART, PCIe and both.
+Move only the selected performance vote to the active-only CX peer.
+Keep the PCIe GDSC linked throughout runtime PM, keep both ICC paths
+and preserve the RX engine, DMA, PHY and negotiated OPP levels.
+The production DT continues to use the existing single domains.
+
+diff --git a/drivers/pci/controller/dwc/pcie-qcom.c b/drivers/pci/controller/dwc/pcie-qcom.c
+--- a/drivers/pci/controller/dwc/pcie-qcom.c
++++ b/drivers/pci/controller/dwc/pcie-qcom.c
+@@ -27,6 +27,7 @@
+ #include <linux/pci-ecam.h>
+ #include <linux/pci-pwrctrl.h>
+ #include <linux/pcie-qcom.h>
++#include <linux/pm_domain.h>
+ #include <linux/pm_opp.h>
+ #include <linux/pm_runtime.h>
+ #include <linux/platform_device.h>
+@@ -2310,6 +2311,35 @@
+ 	return 0;
+ }
+ 
++/* The Meizu test DT separates the GDSC gate from the RPMh OPP vote. */
++static int qcom_pcie_meizu_attach_domains(struct device *dev)
++{
++	static const char * const names[] = { "pcie", "cx-ao" };
++	const struct dev_pm_domain_attach_data data = {
++		.pd_names = names,
++		.num_pd_names = ARRAY_SIZE(names),
++		.pd_flags = PD_FLAG_DEV_LINK_ON,
++	};
++	struct dev_pm_opp_config config = {};
++	struct dev_pm_domain_list *domains;
++	int ret;
++
++	if (!of_machine_is_compatible("meizu,meizu-20") ||
++	    of_property_match_string(dev->of_node, "power-domain-names", "cx-ao") < 0)
++		return 0;
++
++	ret = devm_pm_domain_attach_list(dev, &data, &domains);
++	if (ret < 0)
++		return ret;
++	if (ret != ARRAY_SIZE(names))
++		return -ENODEV;
++
++	/* Each link OPP has one required-opp, regardless of link width. */
++	config.required_dev = domains->pd_devs[1];
++	config.required_dev_index = 0;
++	return devm_pm_opp_set_config(dev, &config);
++}
++
+ static int qcom_pcie_probe(struct platform_device *pdev)
+ {
+ 	struct qcom_pcie_perst *perst, *tmp_perst;
+@@ -2332,6 +2362,10 @@
+ 		dev_err(dev, "No platform ops\n");
+ 		return -ENODATA;
+ 	}
++
++	ret = qcom_pcie_meizu_attach_domains(dev);
++	if (ret)
++		return dev_err_probe(dev, ret, "Failed to attach PCIe power domains\n");
+ 
+ 	pm_runtime_enable(dev);
+ 	ret = pm_runtime_get_sync(dev);
+diff --git a/arch/arm64/boot/dts/qcom/sm8550-meizu-20-cx-uart.dts b/arch/arm64/boot/dts/qcom/sm8550-meizu-20-cx-uart.dts
+new file mode 100644
+--- /dev/null
++++ b/arch/arm64/boot/dts/qcom/sm8550-meizu-20-cx-uart.dts
+@@ -0,0 +1,6 @@
++// SPDX-License-Identifier: BSD-3-Clause
++#include "sm8550-meizu-20.dts"
++
++&uart14 {
++	power-domains = <&rpmhpd RPMHPD_CX_AO>;
++};
+diff --git a/arch/arm64/boot/dts/qcom/sm8550-meizu-20-cx-pcie.dts b/arch/arm64/boot/dts/qcom/sm8550-meizu-20-cx-pcie.dts
+new file mode 100644
+--- /dev/null
++++ b/arch/arm64/boot/dts/qcom/sm8550-meizu-20-cx-pcie.dts
+@@ -0,0 +1,7 @@
++// SPDX-License-Identifier: BSD-3-Clause
++#include "sm8550-meizu-20.dts"
++
++&pcie0 {
++	power-domains = <&gcc PCIE_0_GDSC>, <&rpmhpd RPMHPD_CX_AO>;
++	power-domain-names = "pcie", "cx-ao";
++};
+diff --git a/arch/arm64/boot/dts/qcom/sm8550-meizu-20-cx-both.dts b/arch/arm64/boot/dts/qcom/sm8550-meizu-20-cx-both.dts
+new file mode 100644
+--- /dev/null
++++ b/arch/arm64/boot/dts/qcom/sm8550-meizu-20-cx-both.dts
+@@ -0,0 +1,11 @@
++// SPDX-License-Identifier: BSD-3-Clause
++#include "sm8550-meizu-20.dts"
++
++&uart14 {
++	power-domains = <&rpmhpd RPMHPD_CX_AO>;
++};
++
++&pcie0 {
++	power-domains = <&gcc PCIE_0_GDSC>, <&rpmhpd RPMHPD_CX_AO>;
++	power-domain-names = "pcie", "cx-ao";
++};
+diff --git a/arch/arm64/boot/dts/qcom/Makefile b/arch/arm64/boot/dts/qcom/Makefile
+--- a/arch/arm64/boot/dts/qcom/Makefile
++++ b/arch/arm64/boot/dts/qcom/Makefile
+@@ -437,6 +437,9 @@
+ dtb-$(CONFIG_ARCH_QCOM)	+= sm8550-hdk-rear-camera-card.dtb
+ dtb-$(CONFIG_ARCH_QCOM)	+= sm8550-hdk.dtb
+ dtb-$(CONFIG_ARCH_QCOM)	+= sm8550-meizu-20.dtb
++dtb-$(CONFIG_ARCH_QCOM)	+= sm8550-meizu-20-cx-uart.dtb
++dtb-$(CONFIG_ARCH_QCOM)	+= sm8550-meizu-20-cx-pcie.dtb
++dtb-$(CONFIG_ARCH_QCOM)	+= sm8550-meizu-20-cx-both.dtb
+ dtb-$(CONFIG_ARCH_QCOM)	+= sm8550-mtp.dtb
+ dtb-$(CONFIG_ARCH_QCOM)	+= sm8550-qrd.dtb
+ dtb-$(CONFIG_ARCH_QCOM)	+= sm8550-samsung-q5q.dtb

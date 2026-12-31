@@ -1,3 +1,4 @@
+#include "MeizuPressure.h"
 #include <cmath>
 #include <QClipboard>
 #include <QMimeData>
@@ -931,6 +932,7 @@ int main(int argc, char *argv[]) {
     engine.addImageProvider("wallpaper", new WallpaperImageProvider());
 
     auto *ctx = engine.rootContext();
+    ctx->setContextProperty(QStringLiteral("MeizuPressure"), new MeizuPressure(&app));
 
     auto *screenMetrics           = new ScreenMetrics(&app);
     shellSingleton<ScreenMetrics> = screenMetrics;
@@ -1362,8 +1364,10 @@ int main(int argc, char *argv[]) {
                              debounceMs = -1;
                          }
                          if (wifiPowerSave)
-                             network->setWifiPowerSave(!on);
+                             network->setWifiIdle(!on);
                      });
+    if (wifiPowerSave)
+        network->setWifiIdle(!display->getScreenOn());
 
     // Proximity reads only during voice calls.
     QObject::connect(power, &Power::hasActiveCallsChanged, display,

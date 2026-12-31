@@ -1978,6 +1978,9 @@ Item {
         shadeOnly: SessionStore.isLocked && shell.state !== "pinEntry" && lockScreen.swipeProgress === 0
         keyboardVisible: virtualKeyboard.active
         searchActive: UIStore.searchOpen
+        pressureEnabled: Display.screenOn && !SessionStore.isLocked && !shell.promptActive && !navBar.pinScreenMode
+                         && UIStore.appWindowOpen && !UIStore.settingsOpen && !UIStore.quickSettingsOpen
+                         && !UIStore.searchOpen && !virtualKeyboard.active && SettingsManagerCpp.firstRunComplete
         pilotEnabled: PilotClient.available && SettingsManagerCpp.firstRunComplete && !SessionStore.isLocked && !navBar.pinScreenMode && !virtualKeyboard.active && !UIStore.quickSettingsOpen && !UIStore.searchOpen
         onPilotRequested: {
             pilotGlow.light();
@@ -2581,7 +2584,7 @@ Item {
     Connections {
         function onQuickSettingsOpenChanged() {
             if (UIStore.quickSettingsOpen)
-                HapticManager.tick();
+                HapticManager.navigation();
         }
 
         target: UIStore

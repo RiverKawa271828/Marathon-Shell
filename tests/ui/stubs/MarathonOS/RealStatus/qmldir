@@ -1,0 +1,2 @@
+module MarathonOS.RealStatus
+singleton SystemStatusStore 1.0 ../../../../../shell/qml/core/SystemStatusStore.qml

@@ -1,0 +1,8 @@
+[Unit]
+Description=Recover missing Meizu SIM sessions on tray changes
+After=ModemManager.service
+
+[Service]
+ExecStart=/usr/lib/meizu20/meizu-sim-watch
+Restart=on-failure
+RestartSec=30

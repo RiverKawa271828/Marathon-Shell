@@ -2,6 +2,8 @@ pragma Singleton
 import QtQml
 
 QtObject {
+    property int signalStrength: 0
+    property string networkType: ""
     property bool modemAvailable: true
     property bool modemEnabled: false
     property bool simPresent: true

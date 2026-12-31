@@ -2,6 +2,10 @@ pragma Singleton
 import QtQml
 
 QtObject {
+    property bool wifiEnabled: false
+    property int wifiSignalStrength: 0
+    property bool ethernetConnected: false
+    property bool airplaneModeEnabled: false
     property int cancelledConnects: 0
     property bool wifiAvailable: true
     property bool hotspotSupported: wifiAvailable

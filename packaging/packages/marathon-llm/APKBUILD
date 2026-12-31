@@ -9,7 +9,7 @@
 # ~/.local/share/marathon-llm when the person asks Pilot to (run download).
 pkgname=marathon-llm
 pkgver=0.1.0
-pkgrel=23
+pkgrel=24
 pkgdesc="On-device language model server for Pilot"
 url="https://github.com/patrickjquinn/Marathon-Shell"
 arch="noarch"
@@ -41,7 +41,7 @@ package() {
 }
 
 sha512sums="
-32e1049c7c8e5f507fa135c84abcddb3ac277ba378ca386b86b7c12ec04a72c75525166b504b3876f55828be09c0f8e79f45eb56b80608324a8c7e3841ba9c02  run
+3a62d2b5806f7c93cb574ebdcaf611f233433fff4fea4a61c88751aea2b67463eae68bf4e9ef43bf161ffa23a7f4ae2329fca5ee530ed69886ea76b02734da44  run
 ad7cd338961e70bff3f65845c9db00250f8d44651fd329a7b039bf8992c9cb5aa4a7171b7fd9d47142acd73f49377abb09a2d573e91d17d132c26cb31a2e16ba  pilot.slice
 404aee60a551380e716f71fb85ab4ad55316afded2e8b7a0d2620fbd9c5411f2b59b5c1e5b24a6dfbd0cf8780f60b8524ffd643162bbdcd64b2b4dff2dc7c7e7  marathon-llm-chat.socket
 d8481b88ddd0fb914d6a44c4625162dc4ccd6d3a237ddf759def90613ce83af9881494fcdac579d51964bef71270b617bdce52ff4368d048f857500e3cfd5b55  marathon-llm-chat-proxy.service

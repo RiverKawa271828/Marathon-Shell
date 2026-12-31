@@ -117,9 +117,33 @@ apk add --no-cache --quiet \
     qt6-qtbase-dev qt6-qtdeclarative-dev qt6-qtwayland-dev \
     qt6-qtmultimedia-dev qt6-qtsensors-dev \
     qt6-qtsvg-dev qt6-qtlocation-dev qt6-qtpositioning-dev \
-    qt6-qtspeech-dev qt6-qttools-dev \
+    qt6-qtspeech-dev \
     hunspell-dev pulseaudio-dev pipewire-dev wayland-dev wayland-protocols \
-    mesa-dev libdrm-dev clang-dev sqlite-dev dbus-dev eudev-dev libinput-dev linux-pam-dev libjpeg-turbo-dev gstreamer-dev gst-plugins-base-dev zxing-cpp-dev 2>&1 | tail -3 || true
+    mesa-dev libdrm-dev clang-dev sqlite-dev dbus-dev eudev-dev libinput-dev linux-pam-dev libjpeg-turbo-dev gstreamer-dev gst-plugins-base-dev zxing-cpp-dev
+
+# During LLVM transitions edge can ship qdoc against a retired libclang.
+# Only LinguistTools is required here. Keep the normal dependency solver
+# unless that specific packaging mismatch is present in the builder.
+if ! apk add --no-cache --quiet qt6-qttools-dev 2>/tmp/qttools.err; then
+    cat /tmp/qttools.err >&2
+    grep -Eq 'so:libclang(-cpp)?[.]so[.].*no such package' /tmp/qttools.err || exit 1
+    apk add --no-cache --quiet qt6-qttools-libs
+    mkdir /tmp/linguist
+    (
+        cd /tmp/linguist
+        apk fetch --no-cache qt6-qttools qt6-qttools-dev
+        apk verify ./*.apk
+        apk extract ./*.apk
+        cp -a usr/lib/cmake/Qt6LinguistTools /usr/lib/cmake/
+        # Qt checks all imported targets, even tools unused by this build.
+        # Include new Linguist executables such as lcheck automatically.
+        for tool in usr/lib/qt6/bin/l* usr/lib/qt6/libexec/l*; do
+            [ -f "$tool" ] || continue
+            install -Dm755 "$tool" "/$tool"
+        done
+        /usr/lib/qt6/bin/lrelease -version
+    )
+fi
 [ -z "${RUSTC_WRAPPER:-}" ] || apk add --no-cache --quiet sccache
 
 KEEL_SILICA_APK="$(ls -1v /local-apks/keel-silica-[0-9]*.apk 2>/dev/null | tail -1 || true)"

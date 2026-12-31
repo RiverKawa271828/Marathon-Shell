@@ -155,7 +155,7 @@ PinchArea {
             return;
         const ratio = (lens.zoom * digital) / zoom;
         captureView.viewfinder.changeLens(ratio);
-        captureView.pressFeedback();
+        captureView.lensFeedback();
         Settings.deviceId = lens.deviceId;
         camera.digitalZoom = digital;
     }
@@ -1085,7 +1085,7 @@ PinchArea {
         onClicked: {
             spin.restart();
             root.captureView.viewfinder.changeLens(0);
-            root.captureView.pressFeedback();
+            root.captureView.lensFeedback();
             if (Settings.global.position === Camera.BackFace)
                 Settings.deviceId = Settings.global.frontFacingDeviceId;
             else

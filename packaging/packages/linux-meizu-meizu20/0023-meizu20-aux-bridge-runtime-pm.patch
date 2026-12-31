@@ -1,0 +1,38 @@
+Subject: drm/bridge: aux-bridge: let the passthrough idle
+
+The aux bridge is a passive passthrough, but it keeps runtime PM
+disabled forever, so a genpd shared with the parent PHY stays powered
+even after the PHY has idled. On Meizu 20 this pins usb3_phy_gdsc on
+when the phone sits in doze with no cable attached.
+
+Enable runtime PM at probe and immediately idle the device; the
+genpd then gates the shared domain once every member suspends.
+
+diff --git a/drivers/gpu/drm/bridge/aux-bridge.c b/drivers/gpu/drm/bridge/aux-bridge.c
+index 90f76bb529cc..4d1a0b0031b0 100644
+--- a/drivers/gpu/drm/bridge/aux-bridge.c
++++ b/drivers/gpu/drm/bridge/aux-bridge.c
+@@ -8,6 +8,7 @@
+ #include <linux/export.h>
+ #include <linux/module.h>
+ #include <linux/of.h>
++#include <linux/pm_runtime.h>
+ 
+ #include <drm/drm_atomic_helper.h>
+ #include <drm/drm_bridge.h>
+@@ -134,6 +135,15 @@ static int drm_aux_bridge_probe(struct auxiliary_device *auxdev,
+ 	data->bridge.interlace_allowed = true;
+ 	data->bridge.ycbcr_420_allowed = true;
+ 
++	/*
++	 * A passive passthrough must not pin a shared power domain: with
++	 * runtime PM disabled forever the genpd keeps e.g. the QMP USB3-DP
++	 * combo PHY domain on even after the PHY itself has idled.
++	 */
++	devm_pm_runtime_enable(&auxdev->dev);
++	pm_runtime_mark_last_busy(&auxdev->dev);
++	pm_runtime_put_autosuspend(&auxdev->dev);
++
+ 	return devm_drm_bridge_add(data->dev, &data->bridge);
+ }
+ 

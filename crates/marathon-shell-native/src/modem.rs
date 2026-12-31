@@ -2570,6 +2570,11 @@ async fn mobile_data(
                 .map(drop);
         }
     } else if on {
+        if meizu_data_profiles() {
+            return Err(zbus::Error::Failure(
+                "No compatible data profile for the current SIM".to_owned(),
+            ));
+        }
         let uuid = new_uuid();
         return nm
             .add_and_activate_connection(gsm_settings(&uuid, roaming), &device, &none)
@@ -2710,17 +2715,79 @@ fn roaming_allowed(settings: &SavedSettings) -> bool {
         != Some(true)
 }
 
-// The first saved gsm profile: Marathon's, or one the person made.
+// NetworkManager can list the previous SIM's profile first. Even before
+// registration, never edit or start that profile for a different card.
+fn meizu_data_profiles() -> bool {
+    crate::device::VALUES.device_id() == "meizu-meizu20"
+}
+
+struct DataSim {
+    available: Vec<OwnedObjectPath>,
+    identifier: String,
+    operator: String,
+}
+
+async fn data_sim(bus: &zbus::Connection) -> Option<DataSim> {
+    for path in NmProxy::new(bus).await.ok()?.get_devices().await.ok()? {
+        let device = DeviceProxy::builder(bus)
+            .path(path)
+            .cache_properties(zbus::proxy::CacheProperties::No)
+            .build()
+            .await
+            .ok()?;
+        if device.device_type().await.ok() != Some(8) {
+            continue;
+        }
+        let modem = OwnedObjectPath::try_from(device.udi().await.ok()?).ok()?;
+        let sim =
+            OwnedObjectPath::try_from(properties(bus, &modem, MODEM).await.remove("Sim")?).ok()?;
+        if sim.as_str() == "/" {
+            return None;
+        }
+        let props = properties(bus, &sim, "org.freedesktop.ModemManager1.Sim").await;
+        return Some(DataSim {
+            available: device.available_connections().await.ok()?,
+            identifier: props
+                .get("SimIdentifier")
+                .and_then(text)
+                .unwrap_or_default(),
+            operator: props
+                .get("OperatorIdentifier")
+                .and_then(text)
+                .unwrap_or_default(),
+        });
+    }
+    None
+}
+
+fn profile_rank(sim: &DataSim, id: &str, operator: &str) -> Option<u8> {
+    if (!id.is_empty() && id != sim.identifier)
+        || (!operator.is_empty() && operator != sim.operator)
+    {
+        return None;
+    }
+    Some(2 * u8::from(!id.is_empty()) + u8::from(!operator.is_empty()))
+}
+
 pub(crate) async fn gsm_profile(
     bus: &zbus::Connection,
 ) -> Option<(OwnedObjectPath, SavedSettings)> {
+    let sim = if meizu_data_profiles() {
+        Some(data_sim(bus).await?)
+    } else {
+        None
+    };
     let paths = NmSettingsProxy::new(bus)
         .await
         .ok()?
         .list_connections()
         .await
         .ok()?;
+    let mut best = None;
     for path in paths {
+        if sim.as_ref().is_some_and(|s| !s.available.contains(&path)) {
+            continue;
+        }
         let Ok(connection) = SavedConnectionProxy::builder(bus)
             .path(path.clone())
             .build()
@@ -2728,22 +2795,49 @@ pub(crate) async fn gsm_profile(
         else {
             continue;
         };
-        let Ok(mut settings) = connection.get_settings().await else {
+        let Ok(settings) = connection.get_settings().await else {
             continue;
         };
-        let kind = settings
-            .get("connection")
-            .and_then(|c| c.get("type"))
-            .and_then(|t| String::try_from(t.try_clone().ok()?).ok());
-        if kind.as_deref() == Some("gsm") {
-            // Update replaces the whole profile, secrets too.
-            for (group, secrets) in connection.get_secrets("gsm").await.unwrap_or_default() {
-                settings.entry(group).or_default().extend(secrets);
-            }
-            return Some((path, settings));
+        let value = |group: &str, key: &str| {
+            settings
+                .get(group)
+                .and_then(|g| g.get(key))
+                .and_then(text)
+                .unwrap_or_default()
+        };
+        if value("connection", "type") != "gsm" {
+            continue;
+        }
+        let rank = if let Some(card) = &sim {
+            let Some(rank) = profile_rank(
+                card,
+                &value("gsm", "sim-id"),
+                &value("gsm", "sim-operator-id"),
+            ) else {
+                continue;
+            };
+            rank
+        } else {
+            0
+        };
+        if best.as_ref().is_none_or(|(old, _, _)| rank > *old) {
+            best = Some((rank, path, settings));
+        }
+        if sim.is_none() {
+            break;
         }
     }
-    None
+    let (_, path, mut settings) = best?;
+    let connection = SavedConnectionProxy::builder(bus)
+        .path(path.clone())
+        .build()
+        .await
+        .ok()?;
+    // Update replaces the whole profile, secrets too.
+    for (group, secrets) in connection.get_secrets("gsm").await.unwrap_or_default() {
+        settings.entry(group).or_default().extend(secrets);
+    }
+    Some((path, settings))
 }
 
 // Mobile data starts on, as on Android: with no gsm profile yet, save one
@@ -2755,6 +2849,11 @@ async fn default_data_on(bus: &zbus::Connection) -> zbus::Result<()> {
         if add_check_route(&mut settings) || retries {
             save_profile(bus, &path, &settings).await?;
         }
+        return Ok(());
+    }
+    // The device ships carrier profiles. Waiting for SIM readiness must
+    // not create an unrestricted autoconnect profile.
+    if meizu_data_profiles() {
         return Ok(());
     }
     let uuid = new_uuid();
@@ -2897,6 +2996,21 @@ mod tests {
         is_check_route, is_emergency, mm_enum, network_type, set_data, state_name, Event,
         LoggedCall, SavedSettings, Snapshot, POWER_LOW, POWER_ON,
     };
+
+    #[test]
+    fn data_profile_tracks_the_current_sim() {
+        use super::{profile_rank, DataSim};
+        let sim = DataSim {
+            available: vec![],
+            identifier: "current".into(),
+            operator: "46002".into(),
+        };
+        assert_eq!(profile_rank(&sim, "previous", "46015"), None);
+        assert_eq!(profile_rank(&sim, "", "46015"), None);
+        assert_eq!(profile_rank(&sim, "", ""), Some(0));
+        assert_eq!(profile_rank(&sim, "", "46002"), Some(1));
+        assert_eq!(profile_rank(&sim, "current", ""), Some(2));
+    }
 
     #[test]
     fn missing_modem_software_is_read_a_part_a_line() {

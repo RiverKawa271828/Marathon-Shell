@@ -168,10 +168,12 @@ TestCase {
     }
 
     function test_holdAsksPilot() {
+        HapticManager.played = [];
         hold(nav.width / 2, nav.height / 2, 400);
         verify(nav.pilotLit);
         compare(pilotSpy.count, 0);
         tryCompare(pilotSpy, "count", 1);
+        compare(HapticManager.played, ["navigation"]);
         mouseRelease(nav, nav.width / 2, nav.height / 2);
         verify(!nav.pilotLit);
         compare(nav.pilotCharge, 0);
@@ -235,12 +237,14 @@ TestCase {
     }
 
     function test_backFollowsTheFinger() {
+        HapticManager.played = [];
         nav.isAppOpen = true;
         mousePress(nav, nav.width / 2, nav.height / 2);
         for (let i = 1; i <= 8; ++i)
             mouseMove(nav, nav.width / 2 - 25 * i, nav.height / 2, 16);
         verify(nav.backProgress > 0.3, "backProgress " + nav.backProgress);
         compare(nav.backTracker.value, 200);
+        compare(HapticManager.played, ["navigation"]);
         mouseRelease(nav, nav.width / 2 - 200, nav.height / 2);
         compare(backSpy.count, 1);
         compare(nav.backProgress, 0);

@@ -364,6 +364,13 @@ FocusScope {
 
     // A light tap under the finger: the shutter going down, a lens or mode
     // changing, the horizon coming level.
+    function lensFeedback() {
+        if (Platform.Haptics && typeof Platform.Haptics.lensSwitch === "function")
+            Platform.Haptics.lensSwitch();
+        else
+            pressFeedback();
+    }
+
     function pressFeedback() {
         if (Platform.Haptics)
             Platform.Haptics.light();

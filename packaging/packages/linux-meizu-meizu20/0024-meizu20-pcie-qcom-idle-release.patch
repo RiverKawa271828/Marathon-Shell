@@ -1,0 +1,493 @@
+Subject: PCI: qcom: isolate the empty Meizu 20 WLAN port during idle release
+
+Expose idle_release only on the OPP-managed M2381 WLAN host. Quiesce
+the dedicated WAKE# line, port MSI and global IRQ before teardown.
+Require an idle UFS host, disable the link before asserting PERST#
+and drain latched flush mode before teardown. Check rollback training
+before acknowledging a planned Link Down. Restore DBI access before
+the D0/ASPM walk. Normal system sleep retains its wake policy.
+
+diff --git a/drivers/pci/controller/dwc/pcie-qcom.c b/drivers/pci/controller/dwc/pcie-qcom.c
+--- a/drivers/pci/controller/dwc/pcie-qcom.c
++++ b/drivers/pci/controller/dwc/pcie-qcom.c
+@@ -329,6 +329,15 @@
+ 	struct gpio_desc *reset;
+ 	int global_irq;
+ 	bool use_pm_opp;
++	bool idle_released;
++	bool idle_releasing;
++	bool idle_restoring;
++	int idle_msi;
++	int idle_wake_irq;
++	struct pci_dev *idle_port;
++	struct pci_saved_state *idle_state;
++	struct pci_ops *root_ops;
++	struct pci_ops *child_ops;
+ 	struct mutex reset_lock;
+ };
+ 
+@@ -1584,6 +1593,10 @@
+ 	 */
+ 	pp->bridge->broken_l1ss_resume = true;
+ 
++	/* The ASPM walk reads PMCSR to bring the root port back to D0. */
++	if (pcie->idle_port)
++		pci_bus_set_ops(pcie->idle_port->bus, pcie->root_ops);
++
+ 	if (pcie->cfg->ops->host_post_init)
+ 		pcie->cfg->ops->host_post_init(pcie);
+ }
+@@ -1890,23 +1903,12 @@
+ 	return ret;
+ }
+ 
+-/*
+- * Qcom PCIe controllers only support one Root Port per controller instance. So
+- * this function ignores the 'pci_dev' associated with the Root Port and just
+- * resets the host bridge, which in turn resets the Root Port also.
+- */
+-static int qcom_pcie_reset_root_port(struct pci_host_bridge *bridge,
+-				  struct pci_dev *pdev)
++static int qcom_pcie_clear_flush(struct qcom_pcie *pcie)
+ {
+-	struct device *dev = bridge->dev.parent;
+-	struct qcom_pcie *pcie = dev_get_drvdata(dev);
+-	struct dw_pcie *pci = pcie->pci;
+-	struct dw_pcie_rp *pp = &pci->pp;
++	struct device *dev = pcie->pci->dev;
+ 	u32 val;
+ 	int ret;
+ 
+-	guard(mutex)(&pcie->reset_lock);
+-
+ 	/* Wait for the pending transactions to be completed */
+ 	ret = readl_relaxed_poll_timeout(pcie->parf + PARF_STATUS, val,
+ 					 val & FLUSH_COMPLETED, 10,
+@@ -1930,6 +1932,32 @@
+ 		return ret;
+ 	}
+ 
++	return 0;
++}
++
++/*
++ * Qcom PCIe controllers only support one Root Port per controller instance. So
++ * this function ignores the 'pci_dev' associated with the Root Port and just
++ * resets the host bridge, which in turn resets the Root Port also.
++ */
++static int qcom_pcie_reset_root_port(struct pci_host_bridge *bridge,
++				  struct pci_dev *pdev)
++{
++	struct device *dev = bridge->dev.parent;
++	struct qcom_pcie *pcie = dev_get_drvdata(dev);
++	struct dw_pcie *pci = pcie->pci;
++	struct dw_pcie_rp *pp = &pci->pp;
++	int ret;
++
++	guard(mutex)(&pcie->reset_lock);
++
++	if (pcie->idle_port)
++		return -EBUSY;
++
++	ret = qcom_pcie_clear_flush(pcie);
++	if (ret)
++		return ret;
++
+ 	qcom_pcie_host_deinit(pp);
+ 
+ 	ret = qcom_pcie_host_init(pp);
+@@ -1966,7 +1994,11 @@
+ 
+ static int qcom_pcie_link_transition_count(struct seq_file *s, void *data)
+ {
+-	struct qcom_pcie *pcie = (struct qcom_pcie *)dev_get_drvdata(s->private);
++	struct qcom_pcie *pcie = dev_get_drvdata(s->private);
++
++	guard(mutex)(&pcie->reset_lock);
++	if (pcie->idle_port)
++		return -EBUSY;
+ 
+ 	seq_printf(s, "L0s transition count: %u\n",
+ 		   readl_relaxed(pcie->mhi + PARF_DEBUG_CNT_PM_LINKST_IN_L0S));
+@@ -2496,7 +2528,7 @@
+ 		return 0;
+ 
+ 	pcie = dev_get_drvdata(dev);
+-	if (!pcie)
++	if (!pcie || pm_runtime_status_suspended(dev))
+ 		return 0;
+ 
+ 	ret = dw_pcie_suspend_noirq(pcie->pci);
+@@ -2558,7 +2590,7 @@
+ 		return 0;
+ 
+ 	pcie = dev_get_drvdata(dev);
+-	if (!pcie)
++	if (!pcie || pm_runtime_status_suspended(dev))
+ 		return 0;
+ 
+ 	if (pcie->pci->suspended) {
+@@ -2619,6 +2651,347 @@
+ 	return ret;
+ }
+ 
++/* Reject late config accesses while the host clocks are off. */
++static void __iomem *qcom_pcie_idle_map_bus(struct pci_bus *bus,
++					   unsigned int devfn, int where)
++{
++	return NULL;
++}
++
++static struct pci_ops qcom_pcie_idle_ops = {
++	.map_bus = qcom_pcie_idle_map_bus,
++	.read = pci_generic_config_read,
++	.write = pci_generic_config_write,
++};
++
++static void qcom_pcie_restore_port(struct qcom_pcie *pcie)
++{
++	struct pci_dev *port = pcie->idle_port;
++
++	pci_bus_set_ops(port->bus, pcie->root_ops);
++	if (!pci_load_and_free_saved_state(port, &pcie->idle_state))
++		pci_restore_state(port);
++	if (port->subordinate)
++		pci_bus_set_ops(port->subordinate, pcie->child_ops);
++	pcie->idle_port = NULL;
++	pci_dev_put(port);
++}
++
++/*
++ * An empty PCI bus does not mean WCN7850 has stopped transmitting.
++ * Request an orderly link disable before PERST# so the root port need
++ * not recover from a surprise removal. Bus ops are fenced, use DBI.
++ */
++static int qcom_pcie_idle_stop_link(struct qcom_pcie *pcie)
++{
++	struct dw_pcie *pci = pcie->pci;
++	struct device *dev = pci->dev;
++	int cap = pci_pcie_cap(pcie->idle_port);
++	u16 ctl, sta;
++	u32 parf;
++	int ret;
++
++	ctl = dw_pcie_readw_dbi(pci, cap + PCI_EXP_LNKCTL);
++	if (ctl & PCI_EXP_LNKCTL_LD) {
++		dev_warn(dev, "idle: invalid initial LNKCTL=%#x\n", ctl);
++		return -EBUSY;
++	}
++
++	dw_pcie_writew_dbi(pci, cap + PCI_EXP_LNKCTL, ctl | PCI_EXP_LNKCTL_LD);
++	ret = read_poll_timeout(dw_pcie_readw_dbi, sta,
++				!(sta & (PCI_EXP_LNKSTA_DLLLA | PCI_EXP_LNKSTA_LT)),
++				100, 100000, false, pci, cap + PCI_EXP_LNKSTA);
++	parf = readl(pcie->parf + PARF_LTSSM);
++	if (ret)
++		dev_warn(dev, "idle: disable timeout LNKSTA=%#x PARF_LTSSM=%#x\n",
++			 sta, parf);
++
++	/* Link Down can latch flush mode even while the IRQ is masked. */
++	if ((parf & FLUSH_MODE) && qcom_pcie_clear_flush(pcie))
++		ret = -EBUSY;
++
++	if (!ret)
++		qcom_pcie_perst_assert(pcie);
++
++	/* Never leave Link Disable set across reinitialisation or rollback. */
++	dw_pcie_writew_dbi(pci, cap + PCI_EXP_LNKCTL, ctl);
++	if (dw_pcie_readw_dbi(pci, cap + PCI_EXP_LNKCTL) & PCI_EXP_LNKCTL_LD) {
++		dev_warn(dev, "idle: Link Disable did not clear\n");
++		if (!ret)
++			qcom_pcie_perst_deassert(pcie);
++		return -EBUSY;
++	}
++	if (ret)
++		return ret;
++
++	if (qcom_pcie_link_up(pci)) {
++		dev_warn(dev, "idle: DLLLA set under PERST#, LTSSM=%#x\n",
++			 qcom_pcie_get_ltssm(pci));
++	} else {
++		ret = dw_pcie_suspend_noirq(pci);
++		if (!ret && pci->suspended)
++			return 0;
++
++		dev_warn(dev, "idle: DW suspend failed ret=%d suspended=%d\n",
++			 ret, pci->suspended);
++	}
++
++	qcom_pcie_perst_deassert(pcie);
++	return -EBUSY;
++}
++
++static int qcom_pcie_runtime_suspend(struct device *dev)
++{
++	struct qcom_pcie *pcie = dev_get_drvdata(dev);
++	struct pci_dev *port;
++	struct dw_pcie *pci;
++	bool saved;
++	int ret;
++
++	/* Only idle_release may initiate teardown, with rescan excluded. */
++	if (!pcie || !READ_ONCE(pcie->idle_releasing))
++		return -EBUSY;
++
++	guard(mutex)(&pcie->reset_lock);
++	pci = pcie->pci;
++	port = pci_get_slot(pci->pp.bridge->bus, PCI_DEVFN(0, 0));
++	if (!port)
++		return -EBUSY;
++
++	if (!port->subordinate || !list_empty(&port->subordinate->devices))
++		goto put_port;
++
++	/* Leave any pre-existing Link Down to the normal recovery path. */
++	if (!pci_pcie_cap(port) || !qcom_pcie_link_up(pci) ||
++	    (pcie->global_irq &&
++	     (readl(pcie->parf + PARF_INT_ALL_STATUS) & PARF_INT_ALL_LINK_DOWN))) {
++		dev_warn(dev, "idle: link not healthy before disable, LTSSM=%#x\n",
++			 qcom_pcie_get_ltssm(pci));
++		goto put_port;
++	}
++
++	/* System sleep normally saves the bridge windows via PCI core. */
++	saved = port->state_saved;
++	ret = saved ? 0 : pci_save_state(port);
++	if (!ret)
++		pcie->idle_state = pci_store_saved_state(port);
++	port->state_saved = saved;
++	if (!pcie->idle_state)
++		goto put_port;
++
++	pcie->idle_port = port;
++	pcie->child_ops = pci_bus_set_ops(port->subordinate, &qcom_pcie_idle_ops);
++	pcie->root_ops = pci_bus_set_ops(port->bus, &qcom_pcie_idle_ops);
++
++	ret = qcom_pcie_idle_stop_link(pcie);
++	if (ret) {
++		/* Restore config access before returning control to recovery. */
++		qcom_pcie_restore_port(pcie);
++		ret = dw_pcie_wait_for_link(pci);
++		if (ret) {
++			dev_err(dev, "idle: rollback link failed: %d LTSSM=%#x\n",
++				ret, qcom_pcie_get_ltssm(pci));
++		} else if (pcie->global_irq) {
++			/* Only consume the planned event after link recovery. */
++			writel(PARF_INT_ALL_LINK_DOWN, pcie->parf + PARF_INT_ALL_CLEAR);
++			readl(pcie->parf + PARF_INT_ALL_STATUS);
++		}
++		return -EBUSY;
++	}
++
++	/* Runtime resume now owns the matching enable_irq(). */
++	WRITE_ONCE(pcie->idle_releasing, false);
++
++	/* No controller MMIO beyond this point. OPP owns both SM8550 paths. */
++	ret = dev_pm_opp_set_opp(dev, NULL);
++	if (ret)
++		dev_warn(dev, "Failed to release PCIe OPP: %d\n", ret);
++
++	return 0;
++
++put_port:
++	pci_dev_put(port);
++	return -EBUSY;
++}
++
++static void qcom_pcie_idle_enable_irqs(struct qcom_pcie *pcie)
++{
++	if (pcie->global_irq)
++		enable_irq(pcie->global_irq);
++	enable_irq(pcie->idle_msi);
++	enable_irq(pcie->idle_wake_irq);
++}
++
++static int qcom_pcie_runtime_resume(struct device *dev)
++{
++	struct qcom_pcie *pcie = dev_get_drvdata(dev);
++	int ret;
++
++	if (!pcie || !pcie->idle_port)
++		return 0;
++
++	guard(mutex)(&pcie->reset_lock);
++	if (!READ_ONCE(pcie->idle_restoring)) {
++		dev_warn(dev, "idle: unexpected runtime resume by %s[%d]\n",
++			 current->comm, current->pid);
++		dump_stack();
++	}
++
++	ret = qcom_pcie_set_max_opp(dev);
++	if (ret)
++		return ret;
++
++	ret = dw_pcie_resume_noirq(pcie->pci);
++	if (ret) {
++		dev_pm_opp_set_opp(dev, NULL);
++		return ret;
++	}
++
++	qcom_pcie_restore_port(pcie);
++	if (pcie->global_irq) {
++		/* Preserve a real link failure for the recovery handler. */
++		if (qcom_pcie_link_up(pcie->pci))
++			writel_relaxed(PARF_INT_ALL_LINK_DOWN, pcie->parf + PARF_INT_ALL_CLEAR);
++		writel(PARF_INT_ALL_LINK_DOWN | PARF_INT_MSI_DEV_0_7,
++		       pcie->parf + PARF_INT_ALL_MASK);
++		readl(pcie->parf + PARF_INT_ALL_MASK);
++	}
++	qcom_pcie_icc_opp_update(pcie);
++	qcom_pcie_idle_enable_irqs(pcie);
++
++	return 0;
++}
++
++static int qcom_pcie_idle_release(struct qcom_pcie *pcie)
++{
++	struct device *dev = pcie->pci->dev;
++	struct pci_dev *port;
++	struct device *ufs;
++	int ret;
++
++	/*
++	 * Only the empty M2381 WLAN port has this wiring. WAKE# is a
++	 * dedicated runtime-resume IRQ, independent of the global IRQ.
++	 * PME, AER and bwctrl share one MSI. Never mask a shared INTx.
++	 */
++	port = pci_get_slot(pcie->pci->pp.bridge->bus, PCI_DEVFN(0, 0));
++	if (!port)
++		return -ENODEV;
++
++	ret = -EBUSY;
++	pci_lock_rescan_remove();
++	if (!port->subordinate || !list_empty(&port->subordinate->devices) ||
++	    !port->wake || !port->msi_enabled || pci_irq_vector(port, 1) >= 0) {
++		pci_unlock_rescan_remove();
++		goto put_port;
++	}
++	pcie->idle_wake_irq = gpiod_to_irq(port->wake);
++	pcie->idle_msi = pci_irq_vector(port, 0);
++	pci_unlock_rescan_remove();
++	if (pcie->idle_wake_irq <= 0 || pcie->idle_msi <= 0)
++		goto put_port;
++
++	/* Drain handlers before taking locks needed by PCI recovery. */
++	disable_irq(pcie->idle_wake_irq);
++	disable_irq(pcie->idle_msi);
++	if (pcie->global_irq)
++		disable_irq(pcie->global_irq);
++
++	pci_lock_rescan_remove();
++	/* Do not initiate a PHY transition during storage activity. */
++	ufs = bus_find_device_by_name(&platform_bus_type, NULL, "1d84000.ufshc");
++	if (!ufs || !pm_runtime_suspended(ufs) || !port->subordinate ||
++	    !list_empty(&port->subordinate->devices) ||
++	    pci_irq_vector(port, 0) != pcie->idle_msi) {
++		put_device(ufs);
++		pci_unlock_rescan_remove();
++		qcom_pcie_idle_enable_irqs(pcie);
++		goto put_port;
++	}
++	put_device(ufs);
++	WRITE_ONCE(pcie->idle_releasing, true);
++	if (pcie->idle_released)
++		ret = pm_runtime_suspend(dev);
++	else
++		ret = pm_runtime_put_sync_suspend(dev);
++	pci_unlock_rescan_remove();
++	if (READ_ONCE(pcie->idle_releasing)) {
++		WRITE_ONCE(pcie->idle_releasing, false);
++		qcom_pcie_idle_enable_irqs(pcie);
++	}
++
++	/* A remaining usage reference also makes put_sync_suspend return 0. */
++	if (ret < 0 || !pm_runtime_status_suspended(dev)) {
++		if (!pcie->idle_released)
++			pm_runtime_get_noresume(dev);
++		ret = ret < 0 ? ret : -EBUSY;
++	} else {
++		ret = 0;
++	}
++
++put_port:
++	pci_dev_put(port);
++	return ret;
++}
++
++static ssize_t idle_release_store(struct device *dev, struct device_attribute *attr,
++				  const char *buf, size_t count)
++{
++	struct qcom_pcie *pcie = dev_get_drvdata(dev);
++	bool release;
++	int ret;
++
++	ret = kstrtobool(buf, &release);
++	if (ret)
++		return ret;
++
++	if (!mutex_trylock(&system_transition_mutex))
++		return -EBUSY;
++
++	if (release && !pm_runtime_status_suspended(dev)) {
++		ret = qcom_pcie_idle_release(pcie);
++		if (!ret)
++			pcie->idle_released = true;
++	} else if (!release && pcie->idle_released) {
++		WRITE_ONCE(pcie->idle_restoring, true);
++		ret = pm_runtime_resume_and_get(dev);
++		WRITE_ONCE(pcie->idle_restoring, false);
++		if (!ret)
++			pcie->idle_released = false;
++	}
++	mutex_unlock(&system_transition_mutex);
++
++	return ret < 0 ? ret : count;
++}
++static DEVICE_ATTR_WO(idle_release);
++
++static umode_t qcom_pcie_idle_visible(struct kobject *kobj,
++				     struct attribute *attr, int n)
++{
++	struct qcom_pcie *pcie = dev_get_drvdata(kobj_to_dev(kobj));
++
++	if (!of_machine_is_compatible("meizu,meizu-20") ||
++	    !pcie || !pcie->use_pm_opp || pci_domain_nr(pcie->pci->pp.bridge->bus))
++		return 0;
++
++	return attr->mode;
++}
++
++static struct attribute *qcom_pcie_idle_attrs[] = {
++	&dev_attr_idle_release.attr,
++	NULL,
++};
++
++static const struct attribute_group qcom_pcie_idle_group = {
++	.attrs = qcom_pcie_idle_attrs,
++	.is_visible = qcom_pcie_idle_visible,
++};
++
++static const struct attribute_group *qcom_pcie_idle_groups[] = {
++	&qcom_pcie_idle_group,
++	NULL,
++};
++
+ static const struct of_device_id qcom_pcie_match[] = {
+ 	{ .compatible = "qcom,hawi-pcie", .data = &cfg_1_9_0 },
+ 	{ .compatible = "qcom,pcie-apq8064", .data = &cfg_2_1_0 },
+@@ -2665,6 +3038,7 @@
+ 
+ static const struct dev_pm_ops qcom_pcie_pm_ops = {
+ 	NOIRQ_SYSTEM_SLEEP_PM_OPS(qcom_pcie_suspend_noirq, qcom_pcie_resume_noirq)
++	RUNTIME_PM_OPS(qcom_pcie_runtime_suspend, qcom_pcie_runtime_resume, NULL)
+ };
+ 
+ static struct platform_driver qcom_pcie_driver = {
+@@ -2674,6 +3048,7 @@
+ 		.suppress_bind_attrs = true,
+ 		.of_match_table = qcom_pcie_match,
+ 		.pm = &qcom_pcie_pm_ops,
++		.dev_groups = qcom_pcie_idle_groups,
+ 		.probe_type = PROBE_PREFER_ASYNCHRONOUS,
+ 	},
+ };

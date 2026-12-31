@@ -1,0 +1,98 @@
+#!/usr/bin/python3
+"""Wait for UIM slot changes, without periodically querying the modem."""
+import errno
+import os
+from pathlib import Path
+import pty
+import re
+import subprocess
+import time
+
+KEEPER = "/usr/lib/meizu20/cell-keeper.sh"
+NM = "org.freedesktop.NetworkManager"
+QMI = ["qmicli", "-d", "qrtr://0"]
+
+
+def read(*cmd):
+    try:
+        return subprocess.check_output(cmd, timeout=6, text=True,
+                                       stderr=subprocess.DEVNULL).strip()
+    except (OSError, subprocess.SubprocessError):
+        return ""
+
+
+def enabled():
+    return read("busctl", "get-property", NM, "/org/freedesktop/NetworkManager",
+                NM, "WwanEnabled") == "b true"
+
+
+def primary_ready(status):
+    primary = re.search(r"Primary GW:\s*slot '([12])', application '([0-9]+)'", status)
+    if not primary:
+        return False
+    slot, app = primary.groups()
+    block = status.partition(f"Slot [{slot}]:")[2].split("Slot [")[0]
+    usim = block.partition(f"Application [{app}]:")[2].split("Application [")[0]
+    return ("Card state: 'present'" in block and "Application state: 'ready'" in usim)
+
+
+def recover():
+    if not enabled():
+        return
+    # The boot unit may still be handling this insertion. Serialize writes.
+    for _ in range(30):
+        if read("systemctl", "show", "-p", "ActiveState", "--value",
+                "cell-keeper.service") == "inactive":
+            break
+        time.sleep(2)
+    else:
+        return
+    if "Card state: 'present'" not in read(*QMI, "--uim-get-card-status"):
+        return
+    subprocess.run(["/bin/sh", KEEPER, "hotplug"], check=False, timeout=105)
+    # MM can still be reprobing the tray. Never restart for an empty slot,
+    # a locked SIM, a registered/searching modem or a failed UIM read.
+    for _ in range(24):
+        state = read("mmcli", "-m", "any", "-K")
+        if state:
+            if not re.search(r"generic\.state-failed-reason\s+: sim-missing", state):
+                return
+            if primary_ready(read(*QMI, "--uim-get-card-status")) and enabled():
+                if re.search(r"generic\.state-failed-reason\s+: sim-missing",
+                             read("mmcli", "-m", "any", "-K")):
+                    print("Ready SIM after stale sim-missing, requesting MM reprobe", flush=True)
+                    # 81voltd otherwise retains a failed bearer request for
+                    # the removed modem. Its After= orders the two services.
+                    subprocess.run(["systemctl", "--no-block", "try-restart",
+                                    "ModemManager.service", "81voltd.service"],
+                                   check=False, timeout=10)
+                return
+        time.sleep(2)
+
+
+def main():
+    os.environ["LC_ALL"] = "C"
+    # A terminal keeps qmicli line-buffered. Discard card details locally.
+    master, slave = pty.openpty()
+    with subprocess.Popen([*QMI, "--uim-monitor-slot-status"], stdout=slave,
+                          stderr=subprocess.DEVNULL) as proc:
+        os.close(slave)
+        try:
+            with os.fdopen(master, "rb") as stream:
+                for line in stream:
+                    if b"Received slot status indication:" not in line:
+                        continue
+                    time.sleep(2)
+                    recover()
+                    if Path("/etc/meizu20/enable-sim-watch").exists():
+                        read("/usr/lib/meizu20/meizu-cell-health", "sim")
+        except OSError as exc:
+            if exc.errno != errno.EIO:
+                raise
+        finally:
+            proc.terminate()
+    raise SystemExit(1)
+
+
+if __name__ == "__main__":
+    main()
