@@ -67,7 +67,7 @@ FrameMerge::FrameMerge(const Nv12Frame &reference)
     , m_tilesX((reference.width - kStep) / kStep)
     , m_tilesY((reference.height - kStep) / kStep)
     , m_y(size_t(reference.width) * size_t(reference.height))
-    , m_uv(size_t(reference.width) * size_t(reference.height / 2))
+    , m_uv(reference.uv ? size_t(reference.width) * size_t(reference.height / 2) : 0)
     , m_weightY(m_y.size(), 8 * 8 * kOne / 8)
     , m_weightUv(m_uv.size() / 2, 8 * 8 * kOne / 8) {
     const int w = reference.width;
@@ -75,7 +75,7 @@ FrameMerge::FrameMerge(const Nv12Frame &reference)
         const uint8_t *row = reference.y + size_t(y) * size_t(reference.stride);
         for (int x = 0; x < w; ++x)
             m_y[size_t(y) * size_t(w) + size_t(x)] = uint32_t(row[x]) * 8 * kOne;
-        if (y < reference.height / 2) {
+        if (reference.uv && y < reference.height / 2) {
             const uint8_t *uv = reference.uv + size_t(y) * size_t(reference.stride);
             for (int x = 0; x < w; ++x)
                 m_uv[size_t(y) * size_t(w) + size_t(x)] = uint32_t(uv[x]) * 8 * kOne;
@@ -309,6 +309,8 @@ void FrameMerge::add(const Nv12Frame &frame) {
                     tot[x] = uint16_t(tot[x] + k);
                 }
             }
+            if (m_uv.empty() || !frame.uv)
+                continue;
             // The colour follows at half the size.
             const int cx0 = x0 / 2, cy0 = y0 / 2;
             const int cvx = (v.x + (v.x > 0)) >> 1, cvy = (v.y + (v.y > 0)) >> 1;
@@ -343,6 +345,8 @@ void FrameMerge::finish(std::vector<uint8_t> &nv12) const {
         for (size_t i = size_t(row) * w; i < size_t(row + 1) * w; ++i)
             y[i] = uint8_t((m_y[i] + m_weightY[i] / 2) / m_weightY[i]);
     });
+    if (m_uv.empty())
+        return;
     parallel(m_reference.height / 2, [&](int row) {
         for (size_t i = size_t(row) * w; i < size_t(row + 1) * w; ++i)
             uv[i] = uint8_t((m_uv[i] + m_weightUv[i / 2] / 2) / m_weightUv[i / 2]);

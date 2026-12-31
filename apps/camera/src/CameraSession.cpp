@@ -227,63 +227,47 @@ namespace {
         std::vector<Mapped>                   m_mapped;
     };
 
-    // Meizu SoftISP RGBX. Retain the original luma in five rolling rows so
-    // sharpening never feeds back into the next line. A two-pixel radius
-    // lifts soft edges without enhancing single-code noise or colour fringes.
-    void restoreDetail(QImage &image, int noise) {
-        const int w = image.width(), h = image.height();
-        if (!noise || w < 5 || h < 5 || image.format() != QImage::Format_RGBX8888)
-            return;
-        std::vector<uchar> rows(size_t(w) * 5);
-        auto row = [&](int y) { return rows.data() + (y % 5) * w; };
-        const int limit = noise >= 5 ? 4 : 8;
-        for (int y = 0; y < h; ++y) {
-            const uchar *src = image.constScanLine(y);
-            uchar *lo = row(y);
-            for (int x = 0; x < w; ++x)
-                lo[x] = uchar((src[4 * x] + 2 * src[4 * x + 1] + src[4 * x + 2] + 2) >> 2);
-            if (y < 4)
-                continue;
-            const uchar *hi = row(y - 4), *mid = row(y - 2);
-            uchar *dst = image.scanLine(y - 2);
-            int x = 2;
-#if defined(__ARM_NEON)
-            const uint8x16_t floor = vdupq_n_u8(uchar(noise));
-            const uint8x16_t cap = vdupq_n_u8(uchar(limit));
-            for (; x + 16 <= w - 2; x += 16) {
-                const auto a = vhaddq_u8(vld1q_u8(hi + x), vld1q_u8(lo + x));
-                const auto b = vhaddq_u8(vld1q_u8(mid + x - 2), vld1q_u8(mid + x + 2));
-                const auto mean = vrhaddq_u8(a, b);
-                const auto center = vld1q_u8(mid + x);
-                const auto edge = vqsubq_u8(vabdq_u8(center, mean), floor);
-                const auto up = vcgtq_u8(center, mean);
-                auto px = vld4q_u8(dst + 4 * x);
-                const auto brightest = vmaxq_u8(px.val[0], vmaxq_u8(px.val[1], px.val[2]));
-                const auto darkest = vminq_u8(px.val[0], vminq_u8(px.val[1], px.val[2]));
-                const auto room = vbslq_u8(up, vmvnq_u8(brightest), darkest);
-                const auto amount = vminq_u8(cap, vshrq_n_u8(vminq_u8(edge, room), 1));
-                for (int c = 0; c < 3; ++c)
-                    px.val[c] = vbslq_u8(up, vqaddq_u8(px.val[c], amount), vqsubq_u8(px.val[c], amount));
-                vst4q_u8(dst + 4 * x, px);
-            }
-#endif
-            for (; x < w - 2; ++x) {
-                const int mean = ((hi[x] + lo[x]) / 2 + (mid[x - 2] + mid[x + 2]) / 2 + 1) / 2;
-                const int diff = int(mid[x]) - mean;
-                uchar *pixel = dst + 4 * x;
-                const auto bounds = std::minmax_element(pixel, pixel + 3);
-                const int room = diff > 0 ? 255 - *bounds.second : *bounds.first;
-                const int amount = std::clamp(std::min(std::abs(diff) - noise, room) / 2, 0, limit);
-                for (int c = 0; c < 3; ++c)
-                    pixel[c] = uchar(pixel[c] + (diff > 0 ? amount : -amount));
-            }
+    // Keep only luma from the second RGBX frame so preview can reclaim the DMA heap.
+    QImage lumaPlane(const uchar *pixels, int width, int height, int stride) {
+        QImage plane(width, height, QImage::Format_Grayscale8);
+        if (plane.isNull())
+            return {};
+        for (int y = 0; y < height; ++y) {
+            const uchar *src = pixels + size_t(y) * size_t(stride);
+            uchar       *dst = plane.scanLine(y);
+            for (int x = 0; x < width; ++x, src += 4)
+                dst[x] = uchar((77 * src[0] + 150 * src[1] + 29 * src[2] + 128) >> 8);
         }
+        return plane;
     }
 
-    // The hardware ISP's NV12 frames merged; the software ISP's one RGB frame.
+    // Run motion estimation in the photo worker. Retain reference chroma.
+    QImage mergeLuma(QImage image, const QImage &second) {
+        if (image.isNull() || second.isNull() || image.size() != second.size())
+            return image;
+        const int w = image.width(), h = image.height();
+        const QImage first = lumaPlane(image.constBits(), w, h, int(image.bytesPerLine()));
+        if (first.isNull())
+            return image;
+        FrameMerge merge({first.constBits(), nullptr, int(first.bytesPerLine()), w, h});
+        merge.add({second.constBits(), nullptr, int(second.bytesPerLine()), w, h});
+        std::vector<uint8_t> merged;
+        merge.finish(merged);
+        for (int y = 0; y < h; ++y) {
+            uchar       *pixel = image.scanLine(y);
+            const uchar *ref   = first.constScanLine(y);
+            for (int x = 0; x < w; ++x, pixel += 4) {
+                const int delta = int(merged[size_t(y) * size_t(w) + size_t(x)]) - ref[x];
+                for (int c = 0; c < 3; ++c)
+                    pixel[c] = uchar(std::clamp(int(pixel[c]) + delta, 0, 255));
+            }
+        }
+        return image;
+    }
+
     StillPhoto photoOf(std::shared_ptr<FrameBufferAllocator>   allocator,
                        const std::vector<const FrameBuffer *> &buffers,
-                       const StreamConfiguration              &stream, int noise) {
+                       const StreamConfiguration              &stream, bool mergeRgb) {
         auto      frames = std::make_shared<StillFrames>(std::move(allocator), buffers);
         const int width = int(stream.size.width), height = int(stream.size.height),
                   stride = int(stream.stride);
@@ -292,9 +276,11 @@ namespace {
             QImage copy;
             if (frames->count())
                 copy = QImage(frames->pixels(0), width, height, stride, QImage::Format_RGBX8888).copy();
-            return [copy = std::move(copy), noise]() mutable {
-                restoreDetail(copy, noise);
-                return std::move(copy);
+            QImage second;
+            if (mergeRgb && frames->count() >= 2 && !copy.isNull())
+                second = lumaPlane(frames->pixels(1), width, height, stride);
+            return [copy = std::move(copy), second = std::move(second)]() mutable {
+                return mergeLuma(std::move(copy), second);
             };
         }
         return [frames, width, height, stride]() mutable -> QImage {
@@ -486,11 +472,9 @@ bool CameraSession::open(const QString &id) {
     m_camera       = std::move(camera);
     m_cameraId     = id;
     const auto model = m_camera->properties().get(properties::Model);
-    m_detailNoise = 0;
-    if (model && (*model == "s5kgn5sp" || *model == "s5k3p9sx"))
-        m_detailNoise = 3;
-    else if (model && (*model == "s5kgd2sp03" || *model == "s5k5e9yx04"))
-        m_detailNoise = 4;
+    m_softBurst = model && (*model == "s5kgn5sp" || *model == "s5k3p9sx" ||
+                            *model == "s5kgd2sp03" || *model == "s5k5e9yx04");
+    m_exposure = 0;
     m_hasAutofocus = m_camera->controls().count(&controls::AfMode) > 0;
     QMutexLocker locked(&m_controlLock);
     m_controls.clear();
@@ -735,8 +719,6 @@ void CameraSession::requestCompleted(Request *request) {
     if (focusEnded)
         emit focusFinished(focused);
 
-    const float gain = metadata.get(controls::AnalogueGain).value_or(1.0f);
-    const int noise = !m_detailNoise || gain >= 8 ? 0 : m_detailNoise + (gain >= 4 ? 4 : gain >= 2 ? 2 : 0);
     FrameBuffer *buffer = request->buffers().begin()->second;
     if (request->cookie() == kStillCookie) {
         // The first after a restart can be torn.
@@ -746,7 +728,7 @@ void CameraSession::requestCompleted(Request *request) {
         if (--m_stillFrames != 0)
             return;
         const StreamConfiguration &stream = request->buffers().begin()->first->configuration();
-        emit stillCaptured(photoOf(m_stillAllocator, std::exchange(m_stillBuffers, {}), stream, noise));
+        emit stillCaptured(photoOf(m_stillAllocator, std::exchange(m_stillBuffers, {}), stream, m_mergeStill));
         QMetaObject::invokeMethod(this, &CameraSession::finishStill, Qt::QueuedConnection);
         return;
     }
@@ -756,7 +738,7 @@ void CameraSession::requestCompleted(Request *request) {
             m_exposure = double(*time) * double(*gain);
     }
     if (buffer->metadata().status == FrameMetadata::FrameSuccess && settled(metadata)) {
-        const QImage frame = copyFrame(buffer, noise);
+        const QImage frame = copyFrame(buffer);
         if (m_firstFrame.exchange(false))
             qWarning() << "[CameraSession] First frame after" << m_startClock.elapsed() << "ms";
         {
@@ -816,7 +798,7 @@ bool CameraSession::settled(const ControlList &metadata) {
     return true;
 }
 
-QImage CameraSession::copyFrame(const FrameBuffer *buffer, int noise) {
+QImage CameraSession::copyFrame(const FrameBuffer *buffer) {
     const Mapping &mapping = m_mappings.at(buffer);
     auto           free    = std::find_if(m_pool.begin(), m_pool.end(),
                                           [](const QImage &image) { return image.isDetached(); });
@@ -841,13 +823,10 @@ QImage CameraSession::copyFrame(const FrameBuffer *buffer, int noise) {
             memcpy(frame->scanLine(y), mapping.data + size_t(y) * m_stride, row);
     }
     syncForCpu(mapping.fd, false);
-    if (!m_nv12)
-        restoreDetail(*frame, noise);
     return *frame;
 }
 
-// The camera restarts in the photo's format, gives its second frame, or from
-// the hardware ISP a burst, and goes back to the viewfinder.
+// Restart in the photo format, discard the first frame and capture a still or burst.
 void CameraSession::takeStill(const QSize &size) {
     if (!m_streaming || m_stillActive) {
         emit error(QStringLiteral("Camera not ready"));
@@ -869,11 +848,26 @@ void CameraSession::takeStill(const QSize &size) {
     StreamConfiguration &stream = config->at(0);
     stream.pixelFormat          = kFormat;
     stream.size                 = Size(size.width(), size.height());
-    stream.bufferCount          = unsigned(m_nv12 ? 1 + burstFor(m_exposure) : kStillFrames);
+    // Limit the extra full-resolution DMA buffer to dim stills on the four tuned sensors.
+    m_mergeStill = !m_nv12 && m_softBurst && m_exposure >= 33000 &&
+                   size.width() >= 64 && size.height() >= 64 &&
+                   qint64(size.width()) * size.height() <= 13000000;
+    stream.bufferCount = unsigned(m_nv12 ? 1 + burstFor(m_exposure) : kStillFrames + int(m_mergeStill));
     auto allocator              = std::make_shared<FrameBufferAllocator>(m_camera);
-    if (config->validate() == CameraConfiguration::Invalid ||
-        (stream.pixelFormat != kFormat && stream.pixelFormat != formats::NV12) ||
-        m_camera->configure(config.get()) < 0 || allocator->allocate(stream.stream()) < 0) {
+    const auto allocate = [&] {
+        return config->validate() != CameraConfiguration::Invalid &&
+               (stream.pixelFormat == kFormat || stream.pixelFormat == formats::NV12) &&
+               m_camera->configure(config.get()) >= 0 && allocator->allocate(stream.stream()) >= 0;
+    };
+    bool ready = allocate();
+    if (!ready && m_mergeStill) {
+        allocator.reset();
+        m_mergeStill = false;
+        stream.bufferCount = kStillFrames;
+        allocator = std::make_shared<FrameBufferAllocator>(m_camera);
+        ready = allocate();
+    }
+    if (!ready) {
         allocator.reset();
         emit error(QStringLiteral("Could not take a photo at %1x%2")
                        .arg(QString::number(size.width()), QString::number(size.height())));

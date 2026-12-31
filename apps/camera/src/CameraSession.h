@@ -145,7 +145,7 @@ class CameraSession : public QObject {
     void                                            finishStill();
     void                                            finishRecording();
     void                                            requestCompleted(libcamera::Request *request);
-    QImage                                          copyFrame(const libcamera::FrameBuffer *buffer, int noise);
+    QImage                                          copyFrame(const libcamera::FrameBuffer *buffer);
     bool                                            settled(const libcamera::ControlList &metadata);
     void                                            addControls(libcamera::Request *request);
 
@@ -160,7 +160,8 @@ class CameraSession : public QObject {
     QSize                                             m_frameSize;
     unsigned int                                      m_stride   = 0;
     int                                               m_rotation = 0;
-    int                                               m_detailNoise = 0;
+    bool                                              m_softBurst = false;
+    bool                                              m_mergeStill = false;
     bool                                              m_nv12     = false;
     std::atomic<bool>                                 m_streaming{false};
     // Counts viewfinder starts; frames carry the one they came from.

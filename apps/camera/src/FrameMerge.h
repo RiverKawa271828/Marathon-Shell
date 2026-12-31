@@ -6,7 +6,7 @@
 #include <cstdint>
 #include <vector>
 
-// An NV12 frame, its two planes `stride` bytes a row.
+// An NV12 frame, stride bytes per row. Null UV selects luma-only merging.
 struct Nv12Frame {
     const uint8_t *y      = nullptr;
     const uint8_t *uv     = nullptr;
@@ -27,7 +27,7 @@ class FrameMerge {
     explicit FrameMerge(const Nv12Frame &reference);
 
     void add(const Nv12Frame &frame);
-    // Both planes, width bytes a row.
+    // Width bytes per row, Y only if the reference has no UV.
     void finish(std::vector<uint8_t> &nv12) const;
 
     // Frames' worth of averaging the pixels got, 1 to the frames given.

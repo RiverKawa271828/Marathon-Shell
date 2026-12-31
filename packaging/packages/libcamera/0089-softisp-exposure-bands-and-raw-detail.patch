@@ -1,0 +1,445 @@
+diff --git a/include/libcamera/internal/software_isp/debayer_params.h b/include/libcamera/internal/software_isp/debayer_params.h
+index 7728373..6dea57a 100644
+--- a/include/libcamera/internal/software_isp/debayer_params.h
++++ b/include/libcamera/internal/software_isp/debayer_params.h
+@@ -24,6 +24,7 @@ struct DebayerParams {
+ 						 0.0, 1.0, 0.0,
+ 						 0.0, 0.0, 1.0 } };
+ 	RGB<double> blackLevel = RGB<double>({ 0.0, 0.0, 0.0 });
++	std::array<float, 2> rawFilter{};
+ 	float gamma = 1.0;
+ 	float contrastExp = 1.0;
+ 	using ToneCurve = std::array<uint8_t, 256>;
+diff --git a/src/ipa/softisp/algorithms/adjust.cpp b/src/ipa/softisp/algorithms/adjust.cpp
+index 3113854..254324f 100644
+--- a/src/ipa/softisp/algorithms/adjust.cpp
++++ b/src/ipa/softisp/algorithms/adjust.cpp
+@@ -8,6 +8,8 @@
+ 
+ #include "adjust.h"
+ 
++#include <cmath>
++
+ #include <libcamera/base/log.h>
+ #include <libcamera/base/utils.h>
+ 
+@@ -37,14 +39,13 @@ int Adjust::init(IPAContext &context, const ValueNode &tuningData)
+ 	defaultSaturation_ = std::clamp(tuningData["saturation"].get<float>(1.0f), 0.0f, 2.0f);
+ 
+ 	/* Optional, full-range output curve from linear RGB to display RGB. */
+-	if (const auto &node = tuningData["toneCurve"]; node) {
++	auto readCurve = [](const ValueNode &node, DebayerParams::ToneCurve &table) {
+ 		const auto curve = node.get<Pwl>();
+ 		if (!curve || curve->size() < 2 || !curve->domain().contains(0.0) ||
+ 		    !curve->domain().contains(1.0)) {
+ 			LOG(IPASoftIspAdjust, Error) << "Invalid tone curve domain";
+ 			return -EINVAL;
+ 		}
+-		DebayerParams::ToneCurve table;
+ 		double previous = 0.0;
+ 		for (size_t i = 0; i < table.size(); ++i) {
+ 			const double value = curve->eval(static_cast<double>(i) /
+@@ -56,7 +57,27 @@ int Adjust::init(IPAContext &context, const ValueNode &tuningData)
+ 			table[i] = std::lround(value * 255.0);
+ 			previous = value;
+ 		}
+-		toneCurve_ = table;
++		return 0;
++	};
++	if (const auto &node = tuningData["toneCurve"]; node) {
++		if (readCurve(node, toneCurve_.emplace()))
++			return -EINVAL;
++	}
++	if (const auto &bands = tuningData["exposureCurves"]; bands) {
++		for (const auto &entry : bands.asList()) {
++			auto &band = bands_.emplace_back();
++			band.start = entry["start"].get<double>(0);
++			band.end = entry["end"].get<double>(0);
++			if (!toneCurve_ || !(band.end > band.start) ||
++			    readCurve(entry["toneCurve"], band.curve))
++				return -EINVAL;
++		}
++	}
++	if (tuningData["noiseSigma"]) {
++		noise_ = tuningData["noiseSigma"].get<Pwl>();
++		detail_ = tuningData["detailGain"].get<Pwl>();
++		if (!noise_ || !detail_ || noise_->size() < 2 || detail_->size() < 2)
++			return -EINVAL;
+ 	}
+ 
+ 	context.ctrlMap[&controls::Gamma] =
+@@ -142,6 +163,25 @@ void Adjust::prepare(IPAContext &context,
+ 	}
+ 
+ 	params->toneCurve = toneCurve_;
++	const double index = context.activeState.exposureIndex;
++	for (const auto &band : bands_) {
++		if (index <= band.start)
++			break;
++		auto &table = *params->toneCurve;
++		double weight = std::min(1.0, (index - band.start) / (band.end - band.start));
++		for (size_t i = 0; i < table.size(); ++i)
++			table[i] = std::lround(table[i] + weight * (band.curve[i] - table[i]));
++	}
++
++	params->rawFilter = {};
++	if (noise_ && detail_) {
++		double gain = context.activeState.sensorGain;
++		double sigma = noise_->eval(noise_->domain().clamp(gain));
++		double amount = detail_->eval(detail_->domain().clamp(gain));
++		/* 12-bit noise at quarter scale, with an 8-bit sampling floor. */
++		params->rawFilter[0] = std::clamp(sigma / 4095.0, 0.004, 0.055);
++		params->rawFilter[1] = std::clamp(amount * 0.24 / std::sqrt(gain), 0.0, 0.45);
++	}
+ 	params->gamma = (toneCurve_ ? kDefaultGamma : 1.0f) / context.activeState.knobs.gamma;
+ 	const float contrast = context.activeState.knobs.contrast.value_or(defaultContrast_);
+ 	params->contrastExp = tan(std::clamp(contrast * M_PI_4, 0.0, M_PI_2 - 0.00001));
+diff --git a/src/ipa/softisp/algorithms/adjust.h b/src/ipa/softisp/algorithms/adjust.h
+index f85ed3e..540ae76 100644
+--- a/src/ipa/softisp/algorithms/adjust.h
++++ b/src/ipa/softisp/algorithms/adjust.h
+@@ -10,6 +10,8 @@
+ #include "libcamera/internal/matrix.h"
+ 
+ #include <libipa/interpolator.h>
++#include <libipa/pwl.h>
++#include <vector>
+ 
+ #include "algorithm.h"
+ 
+@@ -44,6 +46,12 @@ public:
+ private:
+ 	void applySaturation(Matrix<float, 3, 3> &ccm, float saturation);
+ 
++	struct Band {
++		double start, end;
++		DebayerParams::ToneCurve curve;
++	};
++	std::vector<Band> bands_;
++	std::optional<Pwl> noise_, detail_;
+ 	std::optional<DebayerParams::ToneCurve> toneCurve_;
+ 	float defaultContrast_ = 1.0f;
+ 	float defaultSaturation_ = 1.0f;
+diff --git a/src/ipa/softisp/algorithms/agc.cpp b/src/ipa/softisp/algorithms/agc.cpp
+index ea234bc..62550ae 100644
+--- a/src/ipa/softisp/algorithms/agc.cpp
++++ b/src/ipa/softisp/algorithms/agc.cpp
+@@ -7,6 +7,9 @@
+ 
+ #include "agc.h"
+ 
++#include <algorithm>
++#include <cmath>
++
+ #include <libcamera/base/log.h>
+ 
+ #include <libipa/histogram.h>
+@@ -49,6 +52,7 @@ private:
+ 
+ int Agc::init(IPAContext &context, const ValueNode &tuningData)
+ {
++	exposureIndex_ = tuningData["exposureIndex"].get<bool>(false);
+ 	return agc_.init(tuningData, context.camHelper.get(), {
+ 		.sensorInfo = context.sensorInfo,
+ 		.sensorControls = context.sensorControls,
+@@ -94,11 +98,22 @@ void Agc::process(IPAContext &context,
+ 
+ 		Histogram yHist({ histogram.begin() + blackLevelHistIdx, histogram.end() });
+ 
++		if (exposureIndex_) {
++			/* Approximate CamX index, not physical lux. Zero means unavailable. */
++			auto &state = context.activeState;
++			state.sensorGain = std::max(1.0, frameContext.sensor.gain);
++			double us = context.configuration.agc.lineDuration.get<std::micro>() *
++				    frameContext.sensor.exposure * state.sensorGain;
++			state.exposureIndex = std::max(1.0, std::log(std::max(us, 10.0) / 10.0) /
++							     std::log(1.03));
++		}
++
+ 		agc_.process(context.configuration.agc, context.activeState.agc, frameContext.agc, {{
+ 			.traits = AgcTraits(yHist),
+ 			.yHist = yHist,
+ 			.exposure = frameContext.sensor.exposure,
+ 			.gain = frameContext.sensor.gain,
++			.lux = context.activeState.exposureIndex,
+ 		}}, metadata);
+ 	} else {
+ 		agc_.process(context.configuration.agc, context.activeState.agc, frameContext.agc, {}, metadata);
+diff --git a/src/ipa/softisp/algorithms/agc.h b/src/ipa/softisp/algorithms/agc.h
+index 10484cb..6138fa8 100644
+--- a/src/ipa/softisp/algorithms/agc.h
++++ b/src/ipa/softisp/algorithms/agc.h
+@@ -34,6 +34,7 @@ public:
+ 		     ControlList &metadata) override;
+ 
+ private:
++	bool exposureIndex_ = false;
+ 	AgcAlgorithm agc_;
+ };
+ 
+diff --git a/src/ipa/softisp/algorithms/ccm.cpp b/src/ipa/softisp/algorithms/ccm.cpp
+index 0390744..23d2250 100644
+--- a/src/ipa/softisp/algorithms/ccm.cpp
++++ b/src/ipa/softisp/algorithms/ccm.cpp
+@@ -8,6 +8,8 @@
+ 
+ #include "ccm.h"
+ 
++#include <algorithm>
++
+ #include "libcamera/internal/matrix.h"
+ 
+ namespace libcamera {
+@@ -24,6 +26,17 @@ int Ccm::init(IPAContext &context, const ValueNode &tuningData)
+ 	/* Informs the 'adjust' component that CCM is available to apply Saturation */
+ 	context.ccmEnabled = true;
+ 
++	if (const auto &bands = tuningData["exposureMatrices"]; bands) {
++		for (const auto &entry : bands.asList()) {
++			auto &band = bands_.emplace_back();
++			band.start = entry["start"].get<double>(0);
++			band.end = entry["end"].get<double>(0);
++			if (!(band.end > band.start) ||
++			    band.matrices.readYaml(entry["ccms"], "ct", "ccm"))
++				return -EINVAL;
++		}
++	}
++
+ 	return ccmAlgo_.init(tuningData, context.ctrlMap);
+ }
+ 
+@@ -55,9 +68,21 @@ void Ccm::queueRequest(IPAContext &context,
+ void Ccm::prepare(IPAContext &context, const uint32_t frame,
+ 		  IPAFrameContext &frameContext, [[maybe_unused]] DebayerParams *params)
+ {
+-	if (frameContext.awb.autoEnabled)
++	if (frameContext.awb.autoEnabled) {
+ 		ccmAlgo_.prepare(context.activeState.ccm, frameContext.ccm,
+ 				 frame, frameContext.awb.colourTemperature);
++		const double index = context.activeState.exposureIndex;
++		for (auto &band : bands_) {
++			if (index <= band.start)
++				break;
++			const auto &next = band.matrices.getInterpolated(frameContext.awb.colourTemperature);
++			float weight = std::min(1.0, (index - band.start) / (band.end - band.start));
++			auto &m = frameContext.ccm.ccm;
++			for (size_t i = 0; i < 3; ++i)
++				for (size_t j = 0; j < 3; ++j)
++					m[i][j] += weight * (next[i][j] - m[i][j]);
++		}
++	}
+ 
+ 	/*
+ 	 * \todo: Split out combined matrix into individual parameters in
+diff --git a/src/ipa/softisp/algorithms/ccm.h b/src/ipa/softisp/algorithms/ccm.h
+index 2a2030a..58afccb 100644
+--- a/src/ipa/softisp/algorithms/ccm.h
++++ b/src/ipa/softisp/algorithms/ccm.h
+@@ -7,6 +7,8 @@
+ 
+ #pragma once
+ 
++#include <vector>
++
+ #include <libcamera/controls.h>
+ 
+ #include "libcamera/internal/value_node.h"
+@@ -42,6 +44,11 @@ public:
+ 		     ControlList &metadata) override;
+ 
+ private:
++	struct Band {
++		double start, end;
++		Interpolator<Matrix<float, 3, 3>> matrices;
++	};
++	std::vector<Band> bands_;
+ 	CcmAlgorithm<Q<4, 16>> ccmAlgo_;
+ };
+ 
+diff --git a/src/ipa/softisp/algorithms/lsc.cpp b/src/ipa/softisp/algorithms/lsc.cpp
+index 308939f..56e1098 100644
+--- a/src/ipa/softisp/algorithms/lsc.cpp
++++ b/src/ipa/softisp/algorithms/lsc.cpp
+@@ -36,6 +36,7 @@ int Lsc::init(IPAContext &context, const ValueNode &tuningData)
+ int Lsc::configure(IPAContext &context,
+ 		   [[maybe_unused]] const IPAConfigInfo &configInfo)
+ {
++	lastAppliedCt_ = 0;
+ 	return lscAlgo_.configure(context.activeState.lsc,
+ 				  context.sensorInfo.analogCrop,
+ 				  gridPos_, gridPos_);
+diff --git a/src/ipa/softisp/ipa_context.h b/src/ipa/softisp/ipa_context.h
+index 7ceac36..cbbe08f 100644
+--- a/src/ipa/softisp/ipa_context.h
++++ b/src/ipa/softisp/ipa_context.h
+@@ -39,6 +39,10 @@ struct IPASessionConfiguration {
+ };
+ 
+ struct IPAActiveState {
++	/* Last measured sensor settings, for the next prepare(). */
++	double exposureIndex = 0;
++	double sensorGain = 1;
++
+ 	ipa::awb::ActiveState awb;
+ 	ipa::ccm::ActiveState ccm;
+ 	ipa::agc::ActiveState agc;
+diff --git a/src/ipa/softisp/softisp.cpp b/src/ipa/softisp/softisp.cpp
+index 5601147..c83b193 100644
+--- a/src/ipa/softisp/softisp.cpp
++++ b/src/ipa/softisp/softisp.cpp
+@@ -242,6 +242,8 @@ int IPASoftIsp::configure(const IPAConfigInfo &configInfo, ControlInfoMap *ipaCo
+ 						lineDuration(context_.sensorInfo) /
+ 						lineDuration(configInfo.sensorInfo));
+ 	const auto awbState = context_.activeState.awb.automatic;
++	const double exposureIndex = context_.activeState.exposureIndex;
++	const double sensorGain = context_.activeState.sensorGain;
+ 	const auto afState = context_.activeState.af;
+ 
+ 	context_.sensorInfo = configInfo.sensorInfo;
+@@ -271,6 +273,8 @@ int IPASoftIsp::configure(const IPAConfigInfo &configInfo, ControlInfoMap *ipaCo
+ 			<< ", keeping the AGC and AWB state";
+ 		context_.activeState.agc.automatic = agcState;
+ 		context_.activeState.awb.automatic = awbState;
++		context_.activeState.exposureIndex = exposureIndex;
++		context_.activeState.sensorGain = sensorGain;
+ 	}
+ 
+ 	*ipaControls = { ControlInfoMap::Map(context_.ctrlMap), controls::controls };
+diff --git a/src/libcamera/shaders/bayer_1x_packed.frag b/src/libcamera/shaders/bayer_1x_packed.frag
+index 390a2d5..40d3c9f 100644
+--- a/src/libcamera/shaders/bayer_1x_packed.frag
++++ b/src/libcamera/shaders/bayer_1x_packed.frag
+@@ -94,6 +94,21 @@ float apply_contrast(float value)
+ 		return 1.0 - 0.5 * pow((1.0 - value) / 0.5, contrastExp);
+ }
+ 
++uniform vec2 raw_filter;
++
++/* Same Bayer phase only. Suppress small residuals and limit edge overshoot. */
++float filter_site(float sample0, vec4 neighbours, out float detail)
++{
++    float sigma = raw_filter.x * sqrt(max(0.16, 4.0 * (sample0 - blacklevel.g)));
++    vec4 delta = neighbours - vec4(sample0);
++    vec4 weights = 1.0 - smoothstep(vec4(sigma), vec4(3.0 * sigma), abs(delta));
++    float cleaned = sample0 + dot(weights, delta) / (1.0 + dot(weights, vec4(1.0)));
++    float edge = cleaned - dot(neighbours, vec4(0.25));
++    float strength = smoothstep(sigma, 3.0 * sigma, abs(edge));
++    detail = clamp(edge * strength * raw_filter.y, -0.025, 0.025);
++    return cleaned;
++}
++
+ void main(void)
+ {
+ 	vec3 rgb;
+@@ -216,6 +231,15 @@ void main(void)
+ 	#define fetch(x, y) texture2D(tex_y, vec2(x, y)).r
+ 
+ 	float C = texture2D(tex_y, center_bytes).r;
++	float detail = 0.0;
++	if (raw_filter.x > 0.0) {
++		vec2 px = clamp(center_pixel.x + vec2(-2.0, 2.0), 0.0, tex_size.x - 1.0);
++		vec2 xx = (floor(px * BPP + 0.02) + 0.5) * tex_step.x;
++		vec2 yy = (center_pixel.y + vec2(-1.5, 2.5)) * tex_step.y;
++		vec2 mid = center_bytes + 0.5 * tex_step;
++		C = filter_site(C, vec4(fetch(xx.x, mid.y), fetch(xx.y, mid.y),
++					fetch(mid.x, yy.x), fetch(mid.x, yy.y)), detail);
++	}
+ 	vec4 patterns = vec4(
+ 		fetch(center_bytes.x, ycoords[0]),	/* A0: (0,-1) */
+ 		fetch(xcoords[0], center_bytes.y),	/* B0: (-1,0) */
+@@ -274,7 +298,7 @@ void main(void)
+ 	if (apply_tone_curve)
+ 		rgb = vec3(tone(rgb.r), tone(rgb.g), tone(rgb.b));
+ #endif
+-	rgb = pow(rgb, vec3(gamma));
++	rgb = clamp(pow(rgb, vec3(gamma)) + vec3(detail), 0.0, 1.0);
+ 
+ #if defined (SWAP_BLUE)
+ 	gl_FragColor = vec4(rgb.bgr, 1.0);
+diff --git a/src/libcamera/shaders/bayer_unpacked.frag b/src/libcamera/shaders/bayer_unpacked.frag
+index 65971c6..b606f41 100644
+--- a/src/libcamera/shaders/bayer_unpacked.frag
++++ b/src/libcamera/shaders/bayer_unpacked.frag
+@@ -56,6 +56,21 @@ float apply_contrast(float value)
+         return 1.0 - 0.5 * pow((1.0 - value) / 0.5, contrastExp);
+ }
+ 
++uniform vec2 raw_filter;
++
++/* Same Bayer phase only. Suppress small residuals and limit edge overshoot. */
++float filter_site(float sample0, vec4 neighbours, out float detail)
++{
++    float sigma = raw_filter.x * sqrt(max(0.16, 4.0 * (sample0 - blacklevel.g)));
++    vec4 delta = neighbours - vec4(sample0);
++    vec4 weights = 1.0 - smoothstep(vec4(sigma), vec4(3.0 * sigma), abs(delta));
++    float cleaned = sample0 + dot(weights, delta) / (1.0 + dot(weights, vec4(1.0)));
++    float edge = cleaned - dot(neighbours, vec4(0.25));
++    float strength = smoothstep(sigma, 3.0 * sigma, abs(edge));
++    detail = clamp(edge * strength * raw_filter.y, -0.025, 0.025);
++    return cleaned;
++}
++
+ void main(void) {
+     vec3 rgb;
+ 
+@@ -94,7 +109,7 @@ void main(void) {
+         fetch(xs[2], ys[1]),  // ( 1,-1)
+         fetch(xs[2], ys[2])); // ( 1, 1)
+ 
+-    vec4 PATTERN = (kC.xyz * C).xyzz;
++
+ 
+     // Can also be a dot product with (1,1,1,1) on hardware where that is
+     // specially optimized.
+@@ -126,6 +141,10 @@ void main(void) {
+     #define kE (kA.xywz)
+     #define kF (kB.xywz)
+ 
++    float detail = 0.0;
++    if (raw_filter.x > 0.0)
++        C = filter_site(C, vec4(value.xz, temp.xz), detail);
++    vec4 PATTERN = (kC.xyz * C).xyzz;
+     value += temp;
+ 
+     // There are five filter patterns (identity, cross, checker,
+@@ -189,7 +208,7 @@ void main(void) {
+     if (apply_tone_curve)
+         rgb = vec3(tone(rgb.r), tone(rgb.g), tone(rgb.b));
+ #endif
+-    rgb = pow(rgb, vec3(gamma));
++    rgb = clamp(pow(rgb, vec3(gamma)) + vec3(detail), 0.0, 1.0);
+ 
+ #if defined (SWAP_BLUE)
+     gl_FragColor = vec4(rgb.bgr, 1.0);
+diff --git a/src/libcamera/software_isp/debayer_egl.cpp b/src/libcamera/software_isp/debayer_egl.cpp
+index 4019cd3..fd09809 100644
+--- a/src/libcamera/software_isp/debayer_egl.cpp
++++ b/src/libcamera/software_isp/debayer_egl.cpp
+@@ -132,6 +132,7 @@ int DebayerEGL::getShaderVariableLocations(void)
+ 	awbUniformDataIn_ = glGetUniformLocation(programId_, "awb");
+ 	ccmUniformDataIn_ = glGetUniformLocation(programId_, "ccm");
+ 	blackLevelUniformDataIn_ = glGetUniformLocation(programId_, "blacklevel");
++	rawFilterUniform_ = glGetUniformLocation(programId_, "raw_filter");
+ 	gammaUniformDataIn_ = glGetUniformLocation(programId_, "gamma");
+ 	textureUniformToneCurve_ = glGetUniformLocation(programId_, "tone_curve");
+ 	applyToneCurveUniform_ = glGetUniformLocation(programId_, "apply_tone_curve");
+@@ -564,6 +565,7 @@ void DebayerEGL::setShaderVariableValues(eGLImage &eglImageIn, const DebayerPara
+ 	/*
+ 	 * Gamma
+ 	 */
++	glUniform2fv(rawFilterUniform_, 1, params.rawFilter.data());
+ 	glUniform1f(gammaUniformDataIn_, params.gamma);
+ 	glUniform1i(applyToneCurveUniform_, params.toneCurve.has_value());
+ 	if (params.toneCurve) {
+diff --git a/src/libcamera/software_isp/debayer_egl.h b/src/libcamera/software_isp/debayer_egl.h
+index cb82262..34d1f17 100644
+--- a/src/libcamera/software_isp/debayer_egl.h
++++ b/src/libcamera/software_isp/debayer_egl.h
+@@ -123,6 +123,7 @@ private:
+ 	GLint blackLevelUniformDataIn_;
+ 
+ 	/* Gamma */
++	GLint rawFilterUniform_;
+ 	GLint gammaUniformDataIn_;
+ 	GLint textureUniformToneCurve_;
+ 	GLint applyToneCurveUniform_;
