@@ -24,10 +24,14 @@ play_silence() {
 	su -s /bin/sh user -c '
 		export XDG_RUNTIME_DIR="/run/user/$(id -u)"
 		export PULSE_SERVER="unix:$XDG_RUNTIME_DIR/pulse/native"
+		[ -S "$XDG_RUNTIME_DIR/pulse/native" ] || exit 2
+		sink=alsa_output.platform-sound.HiFi__Speaker__sink
+		# The Pulse socket can exist before WirePlumber publishes the card.
+		timeout 3 pactl get-sink-mute "$sink" >/dev/null 2>&1 || exit 2
 		# Three seconds of stereo S16_LE. Never leave a raw file in /tmp.
 		dd if=/dev/zero bs=19200 count=30 2>/dev/null |
 			timeout 8 pacat --playback --format=s16le --rate=48000 --channels=2 \
-				--device=alsa_output.platform-sound.HiFi__Speaker__sink
+				--device="$sink"
 	'
 }
 
@@ -57,7 +61,7 @@ powered_verify() {
 	return "$verified"
 }
 
-# Do not block the graphical session. Wait for the separate card binder,
+# Do not block the graphical session. Wait for ASoC to register the card,
 # then allow the user's PipeWire session to publish the built-in sink.
 mkdir -p /run/nura-audio
 n=0

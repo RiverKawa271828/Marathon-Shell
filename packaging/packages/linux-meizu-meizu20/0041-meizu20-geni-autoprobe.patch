@@ -1,0 +1,40 @@
+Subject: arm64: keep Meizu 20 GENI I2C8 inaccessible during automatic probe
+
+The old TFA9875 description was removed in c89f7172afbf. Real amps
+are on I2C10. Keep I2C8 disabled explicitly and reject an enabled
+legacy firmware node before accessing the serial engine. The rescue
+boot path can supply a different DTB from the one in this package.
+
+diff --git a/arch/arm64/boot/dts/qcom/sm8550-meizu-20.dts b/arch/arm64/boot/dts/qcom/sm8550-meizu-20.dts
+--- a/arch/arm64/boot/dts/qcom/sm8550-meizu-20.dts
++++ b/arch/arm64/boot/dts/qcom/sm8550-meizu-20.dts
+@@ -1427,6 +1427,11 @@
+ 	status = "okay";
+ };
+ 
++/* No devices here. Accessing this engine can reset the board. */
++&i2c8 {
++	status = "disabled";
++};
++
+ &qupv3_id_1 {
+ 	status = "okay";
+ };
+diff --git a/drivers/i2c/busses/i2c-qcom-geni.c b/drivers/i2c/busses/i2c-qcom-geni.c
+--- a/drivers/i2c/busses/i2c-qcom-geni.c
++++ b/drivers/i2c/busses/i2c-qcom-geni.c
+@@ -1185,6 +1185,14 @@
+ 	int ret;
+ 	struct device *dev = &pdev->dev;
+ 
++	/* A legacy Meizu 20 firmware DT may still advertise phantom amps. */
++	if (of_machine_is_compatible("meizu,meizu-20")) {
++		struct resource *res = platform_get_resource(pdev, IORESOURCE_MEM, 0);
++
++		if (!res || res->start == 0x880000)
++			return -ENODEV;
++	}
++
+ 	gi2c = devm_kzalloc_obj(dev, *gi2c);
+ 	if (!gi2c)
+ 		return -ENOMEM;

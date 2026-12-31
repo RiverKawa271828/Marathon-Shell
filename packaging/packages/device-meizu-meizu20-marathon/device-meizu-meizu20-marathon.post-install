@@ -66,8 +66,13 @@ done
 # Retire only links created by the old device preset. Do not remove
 # administrator overrides or reach a host systemd from an image chroot.
 wants=/etc/systemd/system/multi-user.target.wants
-for unit in devshell.service qbootctl-meizu.service; do
+for unit in devshell.service qbootctl-meizu.service meizu-touch.service \
+		meizu-amps.service meizu-retimer.service meizu-bind-nfc-haptics.service \
+		meizu-sndcard-bind.service meizu-noswr.service; do
 	link="$wants/$unit"
+	if [ "$unit" = meizu-noswr.service ]; then
+		link="/etc/systemd/system/sysinit.target.wants/$unit"
+	fi
 	[ "$(readlink "$link")" = "/usr/lib/systemd/system/$unit" ] || continue
 	if [ "$unit" = qbootctl-meizu.service ]; then
 		target=/usr/lib/systemd/system/qbootctl.service

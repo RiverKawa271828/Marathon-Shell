@@ -134,6 +134,7 @@ echo "    $IMG_KERNEL"
 DTB_PATH=boot/dtbs/qcom/sm8550-meizu-20.dtb
 DTB_NAME=sm8550-meizu-20.dtb
 tar -xOzf "$KERNEL_APK" "$DTB_PATH" > "$WORK/$DTB_NAME"
+python3 "$SCRIPT_DIR/ci/check-meizu20-geni.py" "$WORK/$DTB_NAME"
 if ! debugfs -R "cat /$DTB_PATH" "$ROOT_RAW" 2>/dev/null | cmp -s "$WORK/$DTB_NAME" -; then
     echo "error: the root image's Meizu 20 DTB differs from the kernel APK" >&2
     exit 1

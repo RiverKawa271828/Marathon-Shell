@@ -1,5 +1,6 @@
 [Unit]
 Description=Meizu 20 audio: verify UCM speaker protection
+After=systemd-user-sessions.service
 # WirePlumber needs the user session. Never order the desktop after this check.
 
 [Service]

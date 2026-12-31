@@ -106,9 +106,9 @@ for aport in "$@"; do
     have=$(printf '%s\n' "$db" | awk -v p="$aport" '/^P:/ { n = substr($0, 3) } /^V:/ && n == p { print substr($0, 3) }')
     if [ "$have" = "$want" ]; then echo "ok   package: $aport $have"; else bad "package: $aport is '${have:-not installed}', its aport is $want"; fi
     if [ "$aport" = device-meizu-meizu20-marathon ]; then
-        for unit in devshell.service qbootctl-meizu.service; do
+        for unit in devshell.service qbootctl-meizu.service meizu-{touch,amps,retimer,bind-nfc-haptics,sndcard-bind,noswr}.service; do
             for base in /usr/lib/systemd/system /etc/systemd/system "$CONFEXT/etc/systemd/system"; do
-                if exists "$base/$unit" || exists "$base/multi-user.target.wants/$unit"; then
+                if exists "$base/$unit" || exists "$base/multi-user.target.wants/$unit" || exists "$base/sysinit.target.wants/$unit"; then
                     bad "meizu20: retired unit $unit under $base"
                 fi
             done
@@ -170,6 +170,12 @@ for aport in "$@"; do
         done
 
         kernel_release=$(cat_img /usr/share/kernel/meizu-meizu20/kernel.release)
+        if ! cat_img "/usr/lib/modules/$kernel_release/modules.builtin" | grep -Fx 'kernel/drivers/i2c/busses/i2c-qcom-geni.ko' >/dev/null; then
+            bad "meizu20: GENI I2C is not built in"
+        fi
+        for script in meizu-{touch-load,amps-load,bind-988000,bind-nfc-haptics,sndcard-bind}.sh; do
+            if exists "/usr/lib/meizu20/$script"; then bad "meizu20: retired script $script"; fi
+        done
         module="/usr/lib/modules/$kernel_release/kernel/drivers/media/i2c/dw9768.ko"
         if ! exists "$module.zst" && ! exists "$module"; then
             bad "meizu20: GN5 focus lens module is missing"

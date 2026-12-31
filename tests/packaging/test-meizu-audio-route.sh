@@ -25,7 +25,7 @@ sed -n '/^SectionVerb {/,/^}/p' "${script%/*}/HiFi.conf" |
 diff -u "$work/expected" "$work/actual"
 if grep -Eq '(^|[[:space:]])cset[[:space:]]|drivers_probe|/bind' "$script"; then exit 1; fi
 sed -n '/^dsp_is()/,/^}/p; /^voice_idle()/,/^}/p; /^play_silence()/,/^}/p; /^verify_amp()/,/^}/p; /^powered_verify()/,/^}/p' "$script" |
-	sed "s|/sys/bus/aprbus/devices/\*/voice_route|$work/voice_route|" >"$work/helpers"
+	sed -e 's/\[ -S "\$XDG_RUNTIME_DIR\/pulse\/native" \]/[ "$session" = up ]/' -e "s|/sys/bus/aprbus/devices/\*/voice_route|$work/voice_route|" >"$work/helpers"
 . "$work/helpers"
 CARD=MEIZU20
 echo off >"$work/voice_route"
@@ -47,6 +47,12 @@ su() {
 	timeout() {
 		[ "$XDG_RUNTIME_DIR" = /run/user/2345 ] || return 1
 		[ "$PULSE_SERVER" = unix:/run/user/2345/pulse/native ] || return 1
+		if [ "$1" = 3 ]; then
+			[ "$*" = "3 pactl get-sink-mute alsa_output.platform-sound.HiFi__Speaker__sink" ] &&
+				[ "$sink_ready" = yes ]
+			return
+		fi
+		[ "$sink_ready" = yes ] || touch "$work/early-playback"
 		[ "$*" = "8 pacat --playback --format=s16le --rate=48000 --channels=2 --device=alsa_output.platform-sound.HiFi__Speaker__sink" ] || return 1
 		[ "$(wc -c)" -eq 576000 ] || return 1
 		[ "$session" = up ] || return 1
@@ -59,6 +65,10 @@ su() {
 rcv=0x00,0x00,0x21,0xb2
 mux=3
 session=up
+sink_ready=no
+if powered_verify; then exit 1; else [ "$?" = 2 ]; fi
+[ ! -e "$work/early-playback" ]
+sink_ready=yes
 powered_verify
 [ ! -e "$work/powered" ]
 touch "$work/powered"

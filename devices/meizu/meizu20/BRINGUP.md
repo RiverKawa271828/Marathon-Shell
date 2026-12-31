@@ -73,7 +73,7 @@ trying to make the phone look like a Librem 5.
 | GPU | Adreno 740 | freedreno, kwin + gamescope, UBWC | `gles_level = "3.2"`; MSAA needs measuring |
 | RAM / storage | 12 GB / 512 GB (the unit nura runs) | zram (lzo-rle), ext4 root on `sda22` | `runner_pool = 2`; do not use lz4 zram blindly |
 | Display | BOE B5011A05 AMOLED, 1080×2400, 4-lane DSI, DSC, 60/90/120/144 Hz | `panel-boe-meizu20` driver, brightness, multi-rate | KMS output `DSI-1`, `panel_orientation = "none"` |
-| Touch | Goodix GT9916 on i2c4 0x5d, 1080×2400 native | `goodix_berlin_i2c`, works | evdevtouch; keep nura's geni-i2c bind rule |
+| Touch | Goodix GT9916 on i2c4 0x5d, 1080×2400 native | `goodix_berlin_i2c`, works | evdevtouch with kernel GENI discovery |
 | Audio | 2× Cirrus CS35L45 (SPK/RCV) + VA/TX macros, card `MEIZU20` | UCM2 Speaker/Earpiece/Mic1/Mic2, direct-drive operating point | PipeWire + WirePlumber + `marathon-audiod`; UCM must be carried |
 | Modem | SM8550 integrated 5G (MPSS) over QRTR/QMI | registered 5G, data + SMS, dual-SIM single-active | ModemManager + nura's QRTR/mcfg services |
 | GNSS | modem LOC engine (AFW-gated) | ModemManager patch + XTRA, geoclue `modem-gps` | works through MM; keep the qrtr-wait unit |
@@ -203,10 +203,9 @@ overwrite `boot_b` (Mu). It is not needed for Marathon.
    this phone has one ext4 root on `sda22` and no F2FS — and
    `systemd-repart`, `systemd-boot-update` and `systemd-confext` must stay
    out of the way. The root must grow to fill `sda22`.
-5. Keep the nura device services that the hardware needs (touch bind, amp
-   bind, sndcard bind, sensors, WoWLAN, QRTR wait, qbootctl) in the
-   Marathon overlay. They are listed in
-   [NURA-NOTES.md](NURA-NOTES.md#userspace-inventory).
+5. Use the packaged DTB and the matching kernel. GENI I2C is built in
+   from r224. Keep I2C8 disabled, including on rescue boots. See the
+   [probe verification notes](PORT-DEBT.md#geni-r224).
 
 ## Proposed manifests
 
@@ -251,10 +250,7 @@ The overlay is the device's only rootfs-level seam. It should ship:
 | `greetd-meizu20.toml` + drop-in | auto-login to the shell; keep nura's `getty@tty1` handling in mind |
 | `eglfs-kms.json` | `{"device":"/dev/dri/card0","hwcursor":false,"outputs":[{"name":"DSI-1","mode":"current","primary":true}]}`; add `QT_QPA_EGLFS_KMS_ATOMIC=1` if legacy modeset misbehaves with DSC |
 | `60-meizu20-touch.rules` | the shell's `71-marathon-touch.rules` already ignores touchscreens in libinput; keep it |
-| `70-meizu20-touch-bind.service` | load `i2c_qcom_geni` with `drivers_autoprobe=0`, bind `a90000` (touch), `98c000` (camera hub), `988000` (pm8008i); **never bind `880000.i2c`** |
-| `meizu20-amps.service` / `meizu20-retimer.service` | bind the CS35L45 amps and the retimer before audio |
-| `meizu20-sndcard-bind.service` | bind `snd-sc8280xp` until card `MEIZU20` exists |
-| `meizu20-audio-route.service` | pin the operating point; see the audio section |
+| `meizu-audio-route.service` | verify the UCM protected path after ASoC registration |
 | UCM `MEIZU20/HiFi.conf` | Speaker/Earpiece/Mic1/Mic2, carried from nura |
 | `meizu20-sensorspd.service` + udev trigger | hexagonrpcd sensorspd on `/dev/fastrpc-adsp`; `ACCEL_MOUNT_MATRIX` 180° |
 | `meizu20-sensors-ready.service` | wait for SSC, restart the forked iio-sensor-proxy |
@@ -289,8 +285,8 @@ The detailed, porting-oriented notes are in
   mode, and do not expect Marathon to switch refresh rates on its own.
   Panel corruption history and the `bloff` escape hatch are in
   [PANEL-CORRUPTION.md](https://github.com/RiverKawa271828/nura-meizu-m2381/blob/master/docs/PANEL-CORRUPTION.md).
-- **Touch**: GT9916 is native 1080×2400. The geni-i2c selective bind is
-  mandatory; binding `880000.i2c` hard-resets the phone.
+- **Touch**: GT9916 is native 1080×2400. The kernel probes i2c4 automatically.
+  Leave I2C8 disabled. Never force a bind or scan the unused engine.
 - **Audio**: the card only appears after the ADSP, the amps and the
   machine driver are up (up to several minutes). nura's UCM is usable, but
   nura still runs PulseAudio; Marathon needs PipeWire/WirePlumber and must

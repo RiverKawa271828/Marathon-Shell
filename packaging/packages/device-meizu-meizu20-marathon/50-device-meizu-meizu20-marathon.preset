@@ -3,18 +3,11 @@
 # device-meizu-meizu20 preset (the bring-up history lives there).
 # Use the single slot marker supplied by qbootctl-systemd.
 enable qbootctl.service
-enable meizu-touch.service
-enable meizu-amps.service
-# audio: the SWR chain unit nura started manually (meizu-audio.service)
-# is NOT shipped here - amps/sndcard-bind/audio-route carry the card side;
-# the PipeWire/WirePlumber policy is BRINGUP.md Phase 4.
-enable meizu-retimer.service
 enable meizu-quiet.service
 enable meizu-memsleep.service
 # WoWLAN: sleep keeps the Wi-Fi link (without it sleep deauths; ath12k
 # cold reinit on resume hangs or kills the link).
 enable meizu-wowlan.service
-enable meizu-noswr.service
 enable meizu-grow-rootfs.service
 # runtime power config (THP madvise, cpuidle menu guard, uclamp policy; nura r109-r113).
 enable meizu-power-config.service
@@ -23,11 +16,7 @@ enable meizu-dsp-mount.service
 # sensors readiness gate + accel-ready barrier (greetd holds for it).
 enable meizu-sensors-ready.service
 enable meizu-sensors-barrier.service
-# bind the boot-orphan SEs (a80000 NFC + 994000 haptics) every boot.
-enable meizu-bind-nfc-haptics.service
-# sound card attach floor (verify-retry until /proc/asound/MEIZU20) and
-# the T4c playback operating point. Pure userspace, opens no PCM.
-enable meizu-sndcard-bind.service
+# Verify UCM after the kernel attaches the sound card.
 enable meizu-audio-route.service
 # QFS4008 fingerprint: HAL owns the TA/trial-module setup; fprintd runs
 # with the virtual-device bridge drop-in so it is ready for the shell.

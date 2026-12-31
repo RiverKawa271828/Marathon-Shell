@@ -25,7 +25,7 @@ exec sudo podman run --rm --privileged --network host \
     "${args[@]}" -e MARATHON_BUILD_DIR=/mb -e "MARATHON_DEV_SSH_KEY=${MARATHON_DEV_SSH_KEY:-}" -w /src \
     -e DECKARD_BUILD_DIR=/mb/work -e PILOT_BUILD_DIR=/mb/work -e PACIFIC_BUILD_DIR=/mb/work \
     registry.fedoraproject.org/fedora:44 bash -euc '
-        dnf -y -q install git python3 podman fuse-overlayfs zstd mtools \
+        dnf -y -q install git python3 dtc podman fuse-overlayfs zstd mtools \
             dosfstools e2fsprogs util-linux binutils qemu-img sshpass \
             systemd-ukify erofs-utils gnupg2 apk-tools android-tools \
             qemu-system-aarch64 edk2-aarch64 rsync cpio xz openssl file \

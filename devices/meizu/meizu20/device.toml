@@ -86,7 +86,7 @@ quirks = [
 touch = "Goodix GT9916 on i2c4 0x5d, 1080x2400 native, IRQ GPIO25, reset GPIO24"
 keyboard = "none"
 quirks = [
-  "i2c_qcom_geni must be loaded with drivers_autoprobe=0 and bound only to a90000 (touch), 98c000 (camera hub) and 988000 (pm8008i); binding 880000.i2c hard-resets the phone",
+  "GENI I2C is built in. Keep unused i2c8 (880000) disabled. Touch is on i2c4, CS35L45 amps on i2c10.",
   "the shell reads touchscreens with Qt evdevtouch; 71-marathon-touch.rules makes libinput ignore them, as the shell expects",
 ]
 

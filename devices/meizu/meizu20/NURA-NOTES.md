@@ -124,7 +124,11 @@ Display references in nura:
 GPIO24, `goodix,gt9916` in the mainline `goodix_berlin_i2c` driver.
 Native report size is 1080×2400; no rotation or inversion is needed.
 
-**The geni-i2c trap is critical.** `i2c_qcom_geni` must not be
+> The following workaround and service inventory describe the old Nura
+> baseline. Marathon r224 supersedes manual binding. See the
+> [hardware verification notes](PORT-DEBT.md#geni-r224).
+
+**Historical GENI workaround.** `i2c_qcom_geni` must not be
 autoprobe-loaded. Binding `880000.i2c` hard-resets the phone with no
 panic and no pstore. nura blacklists the module and loads it with
 `drivers_autoprobe=0`, then binds only:

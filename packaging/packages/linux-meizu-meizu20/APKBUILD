@@ -27,7 +27,7 @@
 # dropped (-74.3 mW idle), and build/package narrowed to single DTB + Image.
 pkgname=linux-meizu-meizu20
 pkgver=7.4
-pkgrel=223
+pkgrel=224
 _source_tag=v7.4-r193
 _flavor="meizu-meizu20"
 pkgdesc="Mainline kernel for Meizu 20 (SM8550)"
@@ -101,6 +101,7 @@ source="linux-meizu-meizu20-fork-$_source_tag.tar.gz::https://github.com/RiverKa
 	0038-meizu20-cx-active-tests.patch
 	0039-meizu20-gt9764-defer-and-ramp.patch
 	0040-meizu20-gn5-defer-shared-ois-supply.patch
+	0041-meizu20-geni-autoprobe.patch
 	config-$_flavor.$arch
 	"
 builddir="$srcdir/linux-meizu-meizu20-fork-v$pkgver"
@@ -109,6 +110,8 @@ prepare() {
 	default_prepare
 	cp "$srcdir/config-$_flavor.$arch" .config
 	make ARCH="$_carch" LLVM=1 olddefconfig
+	# Old /etc overlays can retain the GENI module blacklist on upgrades.
+	grep -qx 'CONFIG_I2C_QCOM_GENI=y' .config || return 1
 	if ! grep -qx 'CONFIG_ANDROID_BINDER_IPC_RUST=y' .config; then
 		echo "Deckard requires Rust Binder in the Meizu 20 kernel" >&2
 		return 1
@@ -203,5 +206,6 @@ aa9b83d5ac951e2a5023d4480e5bfe4d381d29fc97ab719403c64d6ead5da73ac375d99b3e128175
 10d343a1b6eb439994d770f5084d19146de1d669971a974381a0db65359cd22bea22f1aaf1c090854d6f3a7e4197525018a94fc1099fe7161f46f379d93aeb75  0012-tee-qcomtee-allow-large-inbound-shm.patch
 834ba7b5944d229833b47a2ad1ee25632a1a256a09d01ca34138a71fdc548c116a24c2cedff2bb19b8a68af4176d64c8f7f2632a4e7ed29f2b72976770c46fcc  0013-meizu20-qfs4008-sensor-irq-module.patch
 e854fa2c5b8f14239711dcab2b0d297c42b9e55198e7c8606a16ddec27f129646bd343448c5fcf79f32a29a2d5981715a37f863ec0bc9c1f86d0aa1ae98d831b  linux-meizu-meizu20-fork-v7.4-r193.tar.gz
-851ff1f84bf6b24e6e888dc1a4ed686cd64f40e0efe0027104353553c8ad03afd33f4721164f961ff7a2ea790a86085330308ce6d8d0b51ccd94b3a1edbbb425  config-meizu-meizu20.aarch64
+036e70eab44ff6b22e943da659bf252fa944f46e4cc9e01ba05b16f1cd9f2d9c98caa3a67675ccf7388100a863df1a12cc9f4e643b37782a743f009074f48826  config-meizu-meizu20.aarch64
+b260637673ba3b2cc7a8b91967112066750b73401b3314896ae78e715ab7153ba6ea7eb08ee9ab63bb1c61d95a604a5d67c5b366968b4e6b2e03e7db7d8ebb0a  0041-meizu20-geni-autoprobe.patch
 "
