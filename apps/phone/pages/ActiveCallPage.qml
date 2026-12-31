@@ -2,6 +2,7 @@ import QtQuick
 import Sailfish.Silica 1.0
 import Marathon.Silica 1.0
 import Marathon.Platform 1.0
+import Nemo.Ngf 1.0
 import "../Phone.js" as Phone
 
 Page {
@@ -144,6 +145,11 @@ Page {
         }
     }
 
+    NonGraphicalFeedback {
+        id: keyFeedback
+        event: "keypad_press"
+    }
+
     Keypad {
         id: keypad
 
@@ -163,6 +169,7 @@ Page {
         scale: root.keypadBeside ? Math.min((root.height - 2 * Theme.paddingLarge) / implicitHeight, root.width * 0.5 / naturalWidth) : Math.min((controls.y - info.y - info.height - 3 * Theme.paddingLarge) / implicitHeight, root.width * 0.7 / naturalWidth)
         transformOrigin: root.keypadBeside ? Item.Right : Item.Bottom
         vanityDialNumbersVisible: false
+        onPressed: keyFeedback.play()
         onClicked: number => root.sendTone(number)
     }
 

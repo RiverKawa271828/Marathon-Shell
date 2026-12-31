@@ -58,7 +58,9 @@ TestCase {
     }
 
     function test_keypadDigitsFillDotsAndDeleteRemoves() {
+        HapticManager.played = [];
         pad("123");
+        compare(HapticManager.played, ["pinDigit", "pinDigit", "pinDigit"]);
         compare(filledDots(), 3);
         mouseClick(findChild(beat, "oobeDelete"));
         compare(filledDots(), 2);

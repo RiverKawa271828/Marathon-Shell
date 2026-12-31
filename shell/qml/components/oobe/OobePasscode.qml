@@ -45,7 +45,7 @@ Item {
         else
             confirmedPin += d;
         error = "";
-        HapticManager.light();
+        HapticManager.pinDigit();
         if (currentPin.length === requiredLength)
             tryAdvance();
     }

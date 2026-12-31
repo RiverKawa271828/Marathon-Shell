@@ -129,7 +129,10 @@ TestCase {
         findChild(page, "speakerButton").clicked(null);
         findChild(page, "keypadButton").clicked(null);
         verify(findChild(page, "dtmfKeypad").visible);
-        findChild(page, "dtmfKeypad").clicked("5");
+        const keypad = findChild(page, "dtmfKeypad");
+        keypad.pressed("5");
+        compare(Telephony.log, ["dial:5551234567", "mute:true", "speaker:true"]);
+        keypad.clicked("5");
         compare(Telephony.log, ["dial:5551234567", "mute:true", "speaker:true", "dtmf:5"]);
         findChild(page, "endCallButton").clicked(null);
         compare(Telephony.log[4], "hangup");

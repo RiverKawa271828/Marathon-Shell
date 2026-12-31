@@ -155,7 +155,7 @@ impl Server {
             status(&emitter, id, FAILED);
             return id;
         };
-        if !crate::haptics::play_menu(event) {
+        if !crate::haptics::play_touch(event) {
             self.vibrate(effect.0);
         }
         status(&emitter, id, PLAYING);

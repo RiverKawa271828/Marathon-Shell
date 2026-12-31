@@ -15,7 +15,7 @@ Page {
     readonly property real keyScale: Math.min(1, (height - 2 * Theme.paddingMedium - Theme.itemSizeLarge - 2.8 * Theme.fontSizeMedium - Theme.paddingLarge) / (5 * Theme.itemSizeLarge + (scientific ? 2 * Theme.itemSizeSmall : 0)))
 
     function tap(k) {
-        feedback.play();
+        keyFeedback.play();
         page.calc.press(k);
     }
 
@@ -64,6 +64,11 @@ Page {
             event.accepted = true;
             page.tap(k);
         }
+    }
+
+    NonGraphicalFeedback {
+        id: keyFeedback
+        event: "keypad_press"
     }
 
     NonGraphicalFeedback {

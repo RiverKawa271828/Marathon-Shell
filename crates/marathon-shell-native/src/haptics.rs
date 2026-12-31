@@ -7,6 +7,7 @@ use std::collections::VecDeque;
 use std::os::fd::AsRawFd;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
+use std::sync::LazyLock;
 use std::time::Duration;
 
 use async_channel::{Receiver, Sender};
@@ -219,34 +220,34 @@ pub(crate) fn vibrate(pattern: &[OwnedValue]) {
     }
 }
 
-// Keep the event name until here. A 10 ms request can also be a keypad press.
-fn menu_preset(event: &str) -> Option<Touch> {
+// The device profile is fixed for this shell session. Avoid allocating a
+// device ID on the input path for every key press.
+static PRESET_ONLY: LazyLock<bool> =
+    LazyLock::new(|| crate::device::VALUES.device_id() == "meizu-meizu20");
+
+// Classify named touch events only. Timed notifications keep their own patterns.
+fn ngf_preset(event: &str) -> Option<Touch> {
     match event {
-        "pulldown_highlight" => Some(Touch::PinDigit),
-        "pulldown_lock" => Some(Touch::Medium),
+        "pulldown_highlight" | "keypad_press" => Some(Touch::PinDigit),
+        "keyboard_press" | "feedback_press_weak" | "feedback_release" => Some(Touch::Light),
+        "feedback_press" => Some(Touch::Navigation),
+        "pulldown_lock" | "feedback_lock" => Some(Touch::Medium),
         _ => None,
     }
 }
 
-// A recognized Meizu menu event is consumed even if no preset is ready.
+// A recognized Meizu touch event is consumed even if no preset is ready.
 // Do not replace a missed short click with continuous rumble.
-pub(crate) fn play_menu(event: &str) -> bool {
-    let Some(touch) = menu_preset(event) else {
+pub(crate) fn play_touch(event: &str) -> bool {
+    let Some(touch) = ngf_preset(event) else {
         return false;
     };
-    if crate::device::VALUES.device_id() != "meizu-meizu20" {
+    if !*PRESET_ONLY {
         return false;
     }
     if let Some(qt) = HAPTICS.get() {
-        qt.queue(move |obj| {
-            if obj.supports_preset(touch) {
-                let mut steps = rumble(touch.preset().1, touch.magnitude());
-                steps[0].touch = Some(touch);
-                steps[0].preset_only = true;
-                obj.play(steps);
-            }
-        })
-        .ok();
+        qt.queue(move |obj| obj.feedback(touch.preset().1, touch))
+            .ok();
     }
     true
 }
@@ -263,7 +264,13 @@ impl Haptics {
             0 => ms,
             max => ms.min(max.into()),
         };
+        // A missing bank or failed upload must never turn a UI click into CONT.
+        let preset_only = *PRESET_ONLY;
+        if preset_only && !self.supports_preset(touch) {
+            return;
+        }
         let mut steps = rumble(ms, touch.magnitude());
+        steps[0].preset_only = preset_only;
         if ms >= touch.preset().1 {
             steps[0].touch = Some(touch);
         }
@@ -348,6 +355,7 @@ impl Haptics {
         }
         let mut steps = rumble(ms, FULL);
         steps[0].touch = Some(touch);
+        steps[0].preset_only = *PRESET_ONLY;
         // The sequence ends itself. Leave room for both waits before cleanup.
         steps[0].wait = 300;
         self.play(steps);
@@ -714,17 +722,25 @@ mod tests {
     }
 
     #[test]
-    fn pulley_events_use_distinct_presets_without_remapping_other_clicks() {
-        use super::{menu_preset, Touch};
+    fn ngf_clicks_use_presets_but_alerts_keep_their_patterns() {
+        use super::{ngf_preset, Touch};
         assert_eq!(
-            menu_preset("pulldown_highlight").map(Touch::preset),
+            ngf_preset("pulldown_highlight").map(Touch::preset),
             Some((10, 16))
         );
         assert_eq!(
-            menu_preset("pulldown_lock").map(Touch::preset),
+            ngf_preset("pulldown_lock").map(Touch::preset),
             Some((13, 10))
         );
-        assert_eq!(menu_preset("keypad_press"), None);
+        assert_eq!(ngf_preset("keypad_press"), Some(Touch::PinDigit));
+        assert_eq!(ngf_preset("feedback_press"), Some(Touch::Navigation));
+        assert_eq!(ngf_preset("feedback_lock"), Some(Touch::Medium));
+        for event in ["keyboard_press", "feedback_press_weak", "feedback_release"] {
+            assert_eq!(ngf_preset(event), Some(Touch::Light));
+        }
+        for event in ["sms", "alarm", "ringtone", "general_warning", "unknown"] {
+            assert_eq!(ngf_preset(event), None);
+        }
         assert_eq!(Touch::Heavy.preset(), (3, 16));
         assert_eq!(Touch::Mismatch.preset(), (31003, 16));
     }

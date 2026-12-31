@@ -113,7 +113,7 @@ Row {
 
     NonGraphicalFeedback {
         id: feedback
-        event: "feedback_press"
+        event: "keyboard_press"
     }
 
     Repeater {

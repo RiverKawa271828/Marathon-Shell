@@ -135,6 +135,7 @@ Item {
                 opacity: enabled ? 1 : 0
                 icon.source: "image://theme/icon-m-backspace"
                 Accessible.name: qsTr("Delete digit")
+                onPressed: keyFeedback.play()
                 onClicked: root.backspace()
                 onPressAndHold: root.phone.dialedNumber = ""
             }
