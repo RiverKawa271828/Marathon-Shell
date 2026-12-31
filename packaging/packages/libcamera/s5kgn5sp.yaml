@@ -82,8 +82,10 @@ algorithms:
       fine-step: 12
       # Flyme's GT9764 module uses 7 ms damping in both directions.
       # Allow two valid SoftISP statistics samples for settling.
-      skip-frames: 5
+      # Require sustained contrast changes before leaving continuous lock.
+      skip-frames: 8
       scan-skip-frames: 2
       scan-from-current: true
-      refocus-threshold: 0.08
+      # Recheck two samples on repeat taps in the same metering window.
+      refocus-threshold: 0.12
 ...

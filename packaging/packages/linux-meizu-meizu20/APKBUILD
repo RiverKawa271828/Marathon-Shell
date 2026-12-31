@@ -27,7 +27,7 @@
 # dropped (-74.3 mW idle), and build/package narrowed to single DTB + Image.
 pkgname=linux-meizu-meizu20
 pkgver=7.4
-pkgrel=226
+pkgrel=227
 _source_tag=v7.4-r193
 _flavor="meizu-meizu20"
 pkgdesc="Mainline kernel for Meizu 20 (SM8550)"
@@ -100,6 +100,7 @@ source="linux-meizu-meizu20-fork-$_source_tag.tar.gz::https://github.com/RiverKa
 	0039-meizu20-gt9764-defer-and-ramp.patch
 	0040-meizu20-gn5-defer-shared-ois-supply.patch
 	0041-meizu20-geni-autoprobe.patch
+	0042-meizu20-gn5-vc1-probe.patch
 	config-$_flavor.$arch
 	"
 builddir="$srcdir/linux-meizu-meizu20-fork-v$pkgver"
@@ -204,4 +205,5 @@ d984067786a88970532a96a40e6cc2ad5b95604d759effbef7fe4d3089ca1979368bcc2efaa48b88
 e854fa2c5b8f14239711dcab2b0d297c42b9e55198e7c8606a16ddec27f129646bd343448c5fcf79f32a29a2d5981715a37f863ec0bc9c1f86d0aa1ae98d831b  linux-meizu-meizu20-fork-v7.4-r193.tar.gz
 036e70eab44ff6b22e943da659bf252fa944f46e4cc9e01ba05b16f1cd9f2d9c98caa3a67675ccf7388100a863df1a12cc9f4e643b37782a743f009074f48826  config-meizu-meizu20.aarch64
 b260637673ba3b2cc7a8b91967112066750b73401b3314896ae78e715ab7153ba6ea7eb08ee9ab63bb1c61d95a604a5d67c5b366968b4e6b2e03e7db7d8ebb0a  0041-meizu20-geni-autoprobe.patch
+a95badddcffe799530c983838f114bfd920da77d5b531a192ae94c44416e116458aa0a1af7087c31f5ddbf82d1ea4665090daf653a598b5d1a37d59c5266c0c9  0042-meizu20-gn5-vc1-probe.patch
 "

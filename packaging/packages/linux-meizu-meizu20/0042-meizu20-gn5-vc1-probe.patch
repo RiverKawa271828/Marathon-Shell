@@ -1,0 +1,74 @@
+Subject: media: camss: opt-in single-route VC1 probe on Meizu 20 GN5
+
+diff --git a/drivers/media/platform/qcom/camss/camss-csid-gen3.c b/drivers/media/platform/qcom/camss/camss-csid-gen3.c
+--- a/drivers/media/platform/qcom/camss/camss-csid-gen3.c
++++ b/drivers/media/platform/qcom/camss/camss-csid-gen3.c
+@@ -9,6 +9,7 @@
+ #include <linux/interrupt.h>
+ #include <linux/io.h>
+ #include <linux/kernel.h>
++#include <linux/moduleparam.h>
+ #include <linux/of.h>
+ 
+ #include "camss.h"
+@@ -265,8 +266,49 @@
+ 	writel(val, csid->base + CSID_RDI_CFG0(port));
+ }
+ 
++/*
++ * M2381 factory mode 1 carries a second RAW10 payload. Sample it alone
++ * on the next fresh GN5 pipeline. Keep the full VC0 buffer allocation:
++ * never assume the advertised 764 lines bound an unverified DMA write.
++ * Close all camera handles before arming and after taking the sample.
++ */
++static unsigned int gn5_vc1_once;
++module_param(gn5_vc1_once, uint, 0600);
++MODULE_PARM_DESC(gn5_vc1_once, "Write 1 for one GN5 VC1 receiver configuration");
++
++static u8 gn5_capture_vc(struct csid_device *csid)
++{
++	const struct v4l2_mbus_framefmt *sink = &csid->fmt[MSM_CSID_PAD_SINK];
++	struct v4l2_subdev *sensor;
++	struct media_pad *pad;
++
++	if (READ_ONCE(gn5_vc1_once) != 1 || csid->testgen.enabled ||
++	    hweight32(csid->phy.en_vc) != 1 ||
++	    sink->width != 4080 || sink->height != 3060 ||
++	    sink->code != MEDIA_BUS_FMT_SGBRG10_1X10 ||
++	    !of_machine_is_compatible("meizu,meizu-20"))
++		return 0;
++
++	pad = camss_find_sensor_pad(&csid->subdev.entity);
++	if (!pad)
++		return 0;
++
++	sensor = media_entity_to_v4l2_subdev(pad->entity);
++	if (!sensor->dev || !of_device_is_compatible(sensor->dev->of_node,
++						     "samsung,s5kgn5sp"))
++		return 0;
++
++	if (cmpxchg(&gn5_vc1_once, 1U, 0U) != 1U)
++		return 0;
++
++	dev_info(csid->camss->dev, "GN5 probe: CSID%u RDI mask %#x VC1 RAW10\n",
++		 csid->id, csid->phy.en_vc);
++	return 1;
++}
++
+ static void csid_configure_stream(struct csid_device *csid, u8 enable)
+ {
++	u8 vc = enable ? gn5_capture_vc(csid) : 0;
+ 	u8 i;
+ 
+ 	__csid_configure_wrapper(csid);
+@@ -274,8 +316,8 @@
+ 	/* Loop through all enabled ports and configure a stream for each */
+ 	for (i = 0; i < MSM_CSID_MAX_SRC_STREAMS; i++)
+ 		if (csid->phy.en_vc & BIT(i)) {
+-			__csid_configure_rdi_stream(csid, enable, i, 0);
+-			__csid_configure_rx(csid, &csid->phy, 0);
++			__csid_configure_rdi_stream(csid, enable, i, vc);
++			__csid_configure_rx(csid, &csid->phy, vc);
+ 			__csid_ctrl_rdi(csid, enable, i);
+ 		}
+ }

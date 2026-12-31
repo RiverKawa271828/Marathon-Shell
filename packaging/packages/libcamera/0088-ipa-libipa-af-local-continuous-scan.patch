@@ -1,0 +1,121 @@
+diff --git a/src/ipa/libipa/af.cpp b/src/ipa/libipa/af.cpp
+--- a/src/ipa/libipa/af.cpp
++++ b/src/ipa/libipa/af.cpp
+@@ -74,7 +74,7 @@
+  * - **interpolate:** Interpolate the peak between the scan steps, so that far
+  *   larger steps do, and wait for frames too dark to measure. Defaults to
+  *   false.
+- * - **scan-from-current:** Start single shots at the current position, probing
++ * - **scan-from-current:** Start scans at the current position, probing
+  *   toward the middle first. Only for non-interpolated scans.
+  * - **refocus-threshold:** On a repeated single-shot trigger with the same
+  *   metering, confirm the previous focus if two fresh samples stay within
+@@ -397,12 +397,11 @@
+ {
+ 	recheckSamples_ = 0;
+ 	state.maxVariance = 0;
+-	const bool local = scanFromCurrent_ && mode_ == controls::AfModeAuto;
+-	state.focus = local ? std::clamp(state.focus, minFocus_, maxFocus_) : minFocus_;
++	state.focus = scanFromCurrent_ ? std::clamp(state.focus, minFocus_, maxFocus_) : minFocus_;
+ 	state.stable = false;
+ 	focus_ = state.focus;
+ 	bestFocus_ = focus_;
+-	reverse_ = local && focus_ - minFocus_ > maxFocus_ - focus_;
++	reverse_ = scanFromCurrent_ && focus_ - minFocus_ > maxFocus_ - focus_;
+ 	maxStep_ = maxFocus_;
+ 	coarseCompleted_ = false;
+ 	samples_.clear();
+@@ -471,9 +470,16 @@
+ 		return;
+ 
+ 	/* Two unmeasurable probes do not justify travelling to an end stop. */
+-	if (scanFromCurrent_ && mode_ == controls::AfModeAuto &&
++	if (scanFromCurrent_ &&
+ 	    samples_.size() == 1 && !state.maxVariance && currentVariance_ <= 0.0) {
+ 		state.focus = samples_.front().first;
++		/* Park in darkness until measurable contrast returns. */
++		if (mode_ == controls::AfModeContinuous) {
++			state.stable = true;
++			afIgnoreFrameReset();
++			if (pauseState_ == controls::AfPauseStatePausing)
++				pauseState_ = controls::AfPauseStatePaused;
++		}
+ 		afState_ = controls::AfStateFailed;
+ 		return;
+ 	}
+@@ -503,9 +509,13 @@
+ 		return;
+ 	}
+ 
+-	focus_ = bestFocus_ > minFocus_ + coarseStep_ ? bestFocus_ - coarseStep_
+-						      : minFocus_;
+-	maxStep_ = std::min(bestFocus_ + coarseStep_, maxFocus_);
++	/*
++	 * With local probes refine the nearest coarse sample, including
++	 * both midpoints. Keep the full interval for other tunings.
++	 */
++	const uint32_t radius = scanFromCurrent_ ? (coarseStep_ + 1) / 2 : coarseStep_;
++	focus_ = bestFocus_ - std::min(radius, bestFocus_ - minFocus_);
++	maxStep_ = bestFocus_ + std::min(radius, maxFocus_ - bestFocus_);
+ 	bestFocus_ = focus_;
+ 	state.focus = focus_;
+ 	state.maxVariance = 0;
+@@ -608,7 +618,7 @@
+ 	 * If contrast did not improve, retrace that step before going the
+ 	 * other way. Never compare statistics from different windows.
+ 	 */
+-	if (scanFromCurrent_ && mode_ == controls::AfModeAuto && !coarseCompleted_ &&
++	if (scanFromCurrent_ && !coarseCompleted_ &&
+ 	    samples_.size() == 2 && currentVariance_ <= samples_.front().second) {
+ 		reverse_ = !reverse_;
+ 		focus_ = samples_.front().first;
+diff --git a/test/ipa/libipa/af.cpp b/test/ipa/libipa/af.cpp
+--- a/test/ipa/libipa/af.cpp
++++ b/test/ipa/libipa/af.cpp
+@@ -164,7 +164,7 @@
+ 		AfAlgorithm af;
+ 		af::ActiveState state{};
+ 		auto tuning = parse("coarse-step: 48\nfine-step: 12\n"
+-				    "scan-skip-frames: 2\nrefocus-threshold: 0.08\n"
++				    "skip-frames: 8\nscan-skip-frames: 2\nrefocus-threshold: 0.12\n"
+ 				    "scan-from-current: true\nmap: [ 0.0, 0, 16.0, 512 ]\n");
+ 		ASSERT_TRUE(tuning && af.init(*tuning, ControlInfoMap{}) == 0);
+ 		af.configure(state, ControlInfoMap{});
+@@ -192,6 +192,37 @@
+ 		flat_ = false;
+ 		ASSERT_TRUE(af.afState() == controls::AfStateFailed);
+ 		ASSERT_TRUE(state.focus == start);
++
++		/* Returning from a tap must not send the lens to the end stop. */
++		af.setMode(state, controls::AfModeContinuous);
++		ASSERT_TRUE(state.focus == start);
++		ASSERT_TRUE(run(af, state, 14) < 14);
++		ASSERT_TRUE(af.afState() == controls::AfStateFocused);
++		const uint32_t locked = state.focus;
++		for (unsigned int i = 0; i < 8; ++i)
++			af.process(state, 0.1);
++		ASSERT_TRUE(af.afState() == controls::AfStateFocused);
++		af.process(state, variance(locked));
++		peak_ = 432;
++		for (unsigned int i = 0; i < 9; ++i)
++			af.process(state, variance(locked));
++		ASSERT_TRUE(af.afState() == controls::AfStateScanning);
++		ASSERT_TRUE(state.focus == locked);
++		ASSERT_TRUE(run(af, state, 24) < 24);
++		ASSERT_TRUE(std::abs(int(state.focus) - int(peak_)) <= 6);
++
++		const uint32_t parked = state.focus;
++		flat_ = true;
++		for (unsigned int i = 0; i < 40; ++i)
++			af.process(state, 0.0);
++		ASSERT_TRUE(af.afState() == controls::AfStateFailed);
++		ASSERT_TRUE(state.focus == parked);
++		flat_ = false;
++		for (unsigned int i = 0; i < 9; ++i)
++			af.process(state, variance(parked));
++		ASSERT_TRUE(af.afState() == controls::AfStateScanning);
++		ASSERT_TRUE(run(af, state, 14) < 14);
++		ASSERT_TRUE(af.afState() == controls::AfStateFocused);
+ 		return TestPass;
+ 	}
+ 
