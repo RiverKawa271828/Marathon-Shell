@@ -19,14 +19,14 @@ mm_state() { mm | sed -n 's/.*| *state: *//p' | head -1; }
 mm_sim_missing() { mm | grep -qi "failed reason: *sim-missing"; }
 have_modem() { timeout 10 mmcli -L 2>/dev/null | grep -q "Modem/"; }
 
-# keeper 延时 start mpss（r101，boot+~35s）——先等 modem 对象出现（10s×12 = 2min 上限）
+# rmtfs -s 启动 mpss——先等 modem 对象出现（10s×12 = 2min 上限）
 i=1
 while [ "$i" -le 12 ]; do
 	have_modem && break
 	sleep 10
 	i=$((i + 1))
 done
-have_modem || { log "no modem object (mpss 未起/keeper 未拉起)——退出不折腾"; exit 0; }
+have_modem || { log "no modem object (mpss 未起/检查 rmtfs)——退出不折腾"; exit 0; }
 
 # failed 死锁 → restart 重扫（一百二十配方），最多 2 轮；其余状态零触碰
 r=1

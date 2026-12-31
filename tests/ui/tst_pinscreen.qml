@@ -61,6 +61,14 @@ TestCase {
         compare(footer.y + footer.height, pinScreen.height - Constants.safeAreaBottom);
     }
 
+    function test_digitKeysRequestPinFeedback() {
+        HapticManager.played = [];
+        for (const digit of ["1", "0"])
+            findChild(pinScreen, "key" + digit).activated();
+        compare(HapticManager.played, ["pinDigit", "pinDigit"]);
+        HapticManager.played = [];
+    }
+
     function test_fourDigitPinSubmitsWithAccept() {
         type("1234");
         wait(200);
@@ -135,6 +143,23 @@ TestCase {
         compare(message.text, "");
     }
 
+    function test_onlyActivePadRequestsHardwareMismatch() {
+        HapticManager.played = [];
+        HapticManager.hasMismatch = true;
+        try {
+            pinScreen.enabled = false;
+            Security.fingerprintMismatch("Fingerprint not recognized");
+            compare(HapticManager.played, []);
+            pinScreen.enabled = true;
+            Security.fingerprintMismatch("Fingerprint not recognized");
+            compare(HapticManager.played, ["31003"]);
+        } finally {
+            pinScreen.enabled = true;
+            HapticManager.hasMismatch = false;
+            HapticManager.played = [];
+        }
+    }
+
     function test_aMissedFingerIsAnErrorUntilTheNextDigit() {
         Security.fingerprintAvailable = true;
         const message = findChild(pinScreen, "pinMessage");
@@ -153,7 +178,9 @@ TestCase {
         wait(500);
         compare(correctSpy.count, 0);
         pinScreen.enabled = true;
+        HapticManager.played = [];
         Security.authenticationSuccess();
+        compare(HapticManager.played, ["medium"]);
         tryCompare(correctSpy, "count", 1, 1000);
     }
 

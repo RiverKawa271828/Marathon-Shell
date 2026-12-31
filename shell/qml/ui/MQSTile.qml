@@ -153,7 +153,7 @@ Item {
         objectName: "busyPulse"
         interval: 500
         repeat: true
-        running: tile.busy && tile.visible && !MMotion.reduceMotion
+        running: MMotion.gate(tile.busy && tile.visible)
         onRunningChanged: bright = true
         onTriggered: bright = !bright
     }

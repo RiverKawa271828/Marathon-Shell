@@ -295,6 +295,17 @@ TestCase {
         verify(!print.touching, "an answer from the sensor ends it");
     }
 
+    function test_hardwareMismatchPlaysOnce() {
+        HapticManager.hasMismatch = true;
+        try {
+            Security.fingerprintMismatch("Fingerprint not recognized");
+            wait(200);
+            compare(HapticManager.played, ["31003"]);
+        } finally {
+            HapticManager.hasMismatch = false;
+        }
+    }
+
     function test_aMissBuzzesTwiceShakesRedAndDrains() {
         Security.fingerprintAvailable = true;
         const print = findChild(lockScreen, "unlockPrint");
@@ -337,8 +348,13 @@ TestCase {
     function test_aMatchFillsThePrintThenDissolves() {
         Security.fingerprintAvailable = true;
         const print = findChild(lockScreen, "unlockPrint");
-        lockScreen.acceptUnlock();
-        compare(HapticManager.played, ["medium"]);
+        Security.matchedFingerprint = true;
+        try {
+            lockScreen.acceptUnlock();
+            compare(HapticManager.played, ["heavy"]);
+        } finally {
+            Security.matchedFingerprint = false;
+        }
         compare(print.coverage, 1);
         verify(!print.touching);
         compare(acceptedSpy.count, 0);
@@ -368,6 +384,7 @@ TestCase {
             mouseMove(lockScreen, 360, y);
             wait(16);
         }
+        compare(HapticManager.played, ["navigation"]);
         mouseRelease(lockScreen, 360, 300);
         verify(pad.enabled, "the swipe unlocked");
         compare(pad.clicks, 0);
@@ -632,6 +649,22 @@ TestCase {
         mouseClick(lockScreen, 360, 400);
         compare(pad.clicks, 1);
         pad.z = 0;
+    }
+
+    function test_callClockCatchesUpOnWake() {
+        const strip = findChild(lockScreen, "callStrip");
+        Modem.callState = "active";
+        try {
+            Display.screenOn = false;
+            strip.callStartedAt = Date.now() - 60000;
+            wait(1100);
+            compare(strip.callElapsed, 0);
+            Display.screenOn = true;
+            tryVerify(() => strip.callElapsed >= 60, 500);
+        } finally {
+            Modem.callState = "idle";
+            Display.screenOn = true;
+        }
     }
 
     function test_theClockClearsTheCallStrip() {

@@ -462,6 +462,7 @@ QtObject {
     // condition is true. Use it like:
     //   SequentialAnimation { running: MMotion.gate(callOverlay.isRinging); ... }
     function gate(cond) {
-        return !reduceMotion && cond;
+        // An item can stay visible while the shell window is hidden.
+        return !reduceMotion && cond && Display.screenOn;
     }
 }

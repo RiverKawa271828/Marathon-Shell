@@ -918,6 +918,8 @@ pub(crate) trait Device {
     #[zbus(property)]
     fn udi(&self) -> zbus::Result<String>;
     #[zbus(property)]
+    fn available_connections(&self) -> zbus::Result<Vec<OwnedObjectPath>>;
+    #[zbus(property)]
     fn state(&self) -> zbus::Result<u32>;
     #[zbus(property)]
     fn active_connection(&self) -> zbus::Result<OwnedObjectPath>;

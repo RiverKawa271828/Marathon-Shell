@@ -1,0 +1,11 @@
+[Unit]
+Description=Avoid standby mobile traffic on validated Meizu 20 Wi-Fi
+After=NetworkManager.service systemd-resolved.service
+
+[Service]
+RuntimeDirectory=meizu-net-standby
+ExecStart=/usr/lib/meizu20/meizu-net-standby
+ExecStopPost=/usr/lib/meizu20/meizu-net-standby restore
+Restart=on-failure
+RestartSec=10
+NoNewPrivileges=yes

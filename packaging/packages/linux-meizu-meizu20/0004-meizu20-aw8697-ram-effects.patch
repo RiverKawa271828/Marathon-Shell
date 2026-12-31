@@ -1,6 +1,8 @@
 Subject: [PATCH] Input: aw8697 - add optional Meizu 20 RAM haptics
 
-Retain ff-memless rumble. Validate and read back the optional stock bank before exposing four finite FF_CUSTOM one-shots.
+Validate the Meizu wave bank before exposing FF_CUSTOM. Use the stock
+voltage and TRIG2 line only on boards opting in. Keep continuous rumble
+and the existing medium preset on bypass.
 
 --- a/drivers/input/misc/aw8697.c
 +++ b/drivers/input/misc/aw8697.c
@@ -12,7 +14,7 @@ Retain ff-memless rumble. Validate and read back the optional stock bank before 
   *
   * Copyright (C) 2026 postmarketOS meizu20 port
   *
-@@ -12,16 +12,21 @@
+@@ -12,16 +12,22 @@
   * waveform itself at the preset resonance frequency (closed-loop zero-cross
   * tracking enabled), ff-memless only varies DRV_LVL and the input core's
   * timer stops playback by driving the level back to zero.
@@ -24,6 +26,7 @@ Retain ff-memless rumble. Validate and read back the optional stock bank before 
  #include <linux/gpio/consumer.h>
  #include <linux/i2c.h>
  #include <linux/input.h>
++#include <linux/ktime.h>
  #include <linux/module.h>
  #include <linux/mutex.h>
 +#include <linux/of.h>
@@ -34,14 +37,25 @@ Retain ff-memless rumble. Validate and read back the optional stock bank before 
  #include <linux/workqueue.h>
  
  #define AW8697_ID_REG				0x00
-@@ -129,6 +134,22 @@
+@@ -129,25 +135,70 @@
  #define AW8697_R_SPARE				0x68
  #define AW8697_TIME_NZC				0x23
  
 +#define AW8697_RAM_FIRMWARE		"awinic/meizu20-aw8697.bin"
 +#define AW8697_RAM_BASE			0x800
 +#define AW8697_RAM_LIMIT		0x2000
-+#define AW8697_RAM_MAX_GAIN		0x60
++#define AW8697_FP_MISMATCH		31003
++#define AW8697_BYPASS_GAIN		0x60
++#define AW8697_FACTORY_GAIN		0x80
++#define AW8697_BSTDBG4_REG		0x3a
++#define AW8697_BST_VOLTAGE_MASK		GENMASK(5, 1)
++#define AW8697_BST_8500MV		((8500 - 6000) / 142)
++#define AW8697_TRG2_WAV_P		0x15
++#define AW8697_TRGCFG1			0x1b
++#define AW8697_TRG2_POLARITY		BIT(3)
++#define AW8697_TRG2_POS_EDGE		BIT(2)
++#define AW8697_TRGCFG2			0x1c
++#define AW8697_TRG2_ENABLE		BIT(1)
 +
 +#define AW8697_SYSCTRL_RAMINIT		BIT(5)
 +#define AW8697_SYSCTRL_PLAY_MODE_RAM	0
@@ -57,16 +71,21 @@ Retain ff-memless rumble. Validate and read back the optional stock bank before 
  struct aw8697 {
  	struct device *dev;
  	struct i2c_client *client;
-@@ -138,16 +159,31 @@
+ 	struct regmap *regmap;
+ 	struct gpio_desc *reset_gpio;
++	struct gpio_desc *trig2;
++	ktime_t started;
++	bool factory_ram;
+ 	struct input_dev *input;
  	struct work_struct play_work;
  	struct mutex lock;
  	u16 level;
 +	int (*rumble_upload)(struct input_dev *, struct ff_effect *, struct ff_effect *);
 +	int (*rumble_playback)(struct input_dev *, int, int);
 +	/* Requested playback and effect metadata use input->event_lock. */
-+	u8 ram_effects[FF_GAIN];
++	u16 ram_effects[FF_GAIN];
 +	int ram_id;
-+	u8 ram_wave;
++	u16 ram_wave;
 +	u8 ram_gain;
 +	bool playing_ram;
  };
@@ -90,7 +109,7 @@ Retain ff-memless rumble. Validate and read back the optional stock bank before 
  {
  	unsigned int val;
  	int err;
-@@ -245,7 +281,7 @@
+@@ -245,7 +296,7 @@
  
  	/* drive level (scaled by ff-memless) + startup overdrive level */
  	err = regmap_write(haptics->regmap, AW8697_DRV_LVL_REG,
@@ -99,18 +118,59 @@ Retain ff-memless rumble. Validate and read back the optional stock bank before 
  	if (err)
  		return err;
  	err = regmap_write(haptics->regmap, AW8697_DRV_LVL_OV_REG,
-@@ -280,17 +316,203 @@
- 				  AW8697_SYSCTRL_STANDBY);
+@@ -253,44 +304,325 @@
+ 	if (err)
+ 		return err;
+ 
+-	/* go */
+-	return regmap_write(haptics->regmap, AW8697_GO_REG, AW8697_GO_BIT);
++	err = regmap_write(haptics->regmap, AW8697_GO_REG, AW8697_GO_BIT);
++	if (!err)
++		haptics->started = ktime_get();
++	return err;
  }
  
+ static int aw8697_stop(struct aw8697 *haptics)
+ {
+ 	unsigned int val;
+-	int err;
++	int err, disarm = 0, standby;
+ 
++	/* Match the vendor minimum interval before deasserting GO. */
++	if (haptics->started && ktime_us_delta(ktime_get(), haptics->started) < 2000)
++		usleep_range(2000, 2500);
++	haptics->started = 0;
++	if (haptics->trig2) {
++		disarm = regmap_clear_bits(haptics->regmap, AW8697_TRGCFG2,
++					   AW8697_TRG2_ENABLE);
++		gpiod_set_value(haptics->trig2, 0);
++	}
+ 	err = regmap_write(haptics->regmap, AW8697_GO_REG, 0);
++	if (!err)
++		err = regmap_read_poll_timeout(haptics->regmap, AW8697_GLB_STATE_REG,
++					       val, (val & GENMASK(3, 0)) ==
++					       AW8697_GLB_STATE_STANDBY,
++					       2500, 2500 * 100);
++	if (err)
++		dev_warn(haptics->dev, "did not enter standby: %d\n", err);
++
++	/* Always request standby and remove boost, including on bus errors. */
++	standby = regmap_update_bits(haptics->regmap, AW8697_SYSCTRL_REG,
++				     AW8697_SYSCTRL_WORK_MODE_MASK | AW8697_SYSCTRL_BST_MODE_MASK,
++				     AW8697_SYSCTRL_STANDBY);
++	return disarm ?: err ?: standby;
++}
++
 +static unsigned int aw8697_ram_samples(unsigned int wave)
 +{
 +	switch (wave) {
 +	case 3:
++	case 10:
 +		return 374;
 +	case 8:
 +		return 139;
 +	case 11:
++	case 12:
 +	case 13:
 +		return 231;
 +	default:
@@ -191,22 +251,79 @@ Retain ff-memless rumble. Validate and read back the optional stock bank before 
 +	return err ?: clear_err;
 +}
 +
-+static int aw8697_start_ram(struct aw8697 *haptics, u8 wave, u8 gain)
++/* Keep the accepted medium/power-key preset on the bypass path. */
++static bool aw8697_boosted(struct aw8697 *haptics, u16 wave)
 +{
-+	const u8 seq[] = { wave, 0 };
++	return haptics->factory_ram && wave != 13;
++}
++
++static int aw8697_prepare_factory_ram(struct aw8697 *haptics)
++{
++	struct device *dev = haptics->dev;
++	u32 mv;
 +	int err;
 +
++	if (device_property_read_u32(dev, "awinic,ram-boost-millivolt", &mv) || mv != 8500)
++		return 0;
++
++	err = regmap_update_bits(haptics->regmap, AW8697_BSTDBG4_REG,
++				 AW8697_BST_VOLTAGE_MASK,
++				 FIELD_PREP(AW8697_BST_VOLTAGE_MASK, AW8697_BST_8500MV));
+ 	if (err)
+ 		return err;
++	haptics->factory_ram = true;
++	haptics->trig2 = devm_gpiod_get_optional(dev, "trig2", GPIOD_OUT_LOW);
++	if (IS_ERR(haptics->trig2)) {
++		err = PTR_ERR(haptics->trig2);
++		haptics->trig2 = NULL;
++		if (err == -EPROBE_DEFER)
++			return err;
++		dev_warn(dev, "TRIG2 unavailable (%d), using GO\n", err);
++		return 0;
++	}
++	if (!haptics->trig2)
++		return 0;
++	if (gpiod_cansleep(haptics->trig2)) {
++		devm_gpiod_put(dev, haptics->trig2);
++		haptics->trig2 = NULL;
++		return 0;
++	}
++	msleep(40);
++	/* Arm only during a hardware-triggered effect, never during CONT. */
++	return regmap_update_bits(haptics->regmap, AW8697_TRGCFG1,
++				  AW8697_TRG2_POLARITY | AW8697_TRG2_POS_EDGE,
++				  AW8697_TRG2_POS_EDGE);
++}
++
++static int aw8697_start_ram(struct aw8697 *haptics, u16 wave, u8 gain)
++{
++	/* Flyme 31003: wait, wave 3, wait, wave 3, end. No user sequences. */
++	static const u8 mismatch[] = { 0x81, 3, 0x8b, 3, 0 };
++	const u8 single[] = { (u8)wave, 0 };
++	const bool double_tap = wave == AW8697_FP_MISMATCH;
++	bool trigger = haptics->trig2 && (wave == 3 || wave == 8 || wave == 11 || wave == 12);
++	int err;
+ 
+-	err = regmap_read_poll_timeout(haptics->regmap, AW8697_GLB_STATE_REG,
+-				       val,
+-				       (val & GENMASK(3, 0)) ==
+-					AW8697_GLB_STATE_STANDBY,
+-				       2500, 2500 * 100);
 +	err = aw8697_stop(haptics);
-+	if (err)
+ 	if (err)
+-		dev_warn(haptics->dev, "did not enter standby: %d\n", err);
 +		return err;
 +	err = regmap_update_bits(haptics->regmap, AW8697_PWMDBG_REG,
 +				 AW8697_PWMDBG_RATE_MASK, FIELD_PREP(AW8697_PWMDBG_RATE_MASK, 2));
 +	if (err)
 +		return err;
-+	err = regmap_bulk_write(haptics->regmap, AW8697_WAVSEQ1_REG, seq, sizeof(seq));
++	err = regmap_bulk_write(haptics->regmap, AW8697_WAVSEQ1_REG,
++				double_tap ? mismatch : single,
++				double_tap ? sizeof(mismatch) : sizeof(single));
 +	if (err)
 +		return err;
-+	err = regmap_write(haptics->regmap, AW8697_WAVLOOP1_REG, 0);
++	err = regmap_bulk_write(haptics->regmap, AW8697_WAVLOOP1_REG,
++				(const u8[]){ 0, 0 }, 2);
 +	if (err)
 +		return err;
 +	err = regmap_write(haptics->regmap, AW8697_RAM_GAIN_REG, gain);
@@ -218,15 +335,50 @@ Retain ff-memless rumble. Validate and read back the optional stock bank before 
 +				 AW8697_SYSCTRL_PLAY_MODE_RAM | AW8697_SYSCTRL_ACTIVE);
 +	if (err)
 +		return err;
-+	return regmap_write(haptics->regmap, AW8697_GO_REG, AW8697_GO_BIT);
++	if (aw8697_boosted(haptics, wave)) {
++		err = regmap_set_bits(haptics->regmap, AW8697_SYSCTRL_REG,
++				      AW8697_SYSCTRL_BST_MODE_MASK);
++		if (err)
++			return err;
++		usleep_range(2000, 2500);
++		err = regmap_clear_bits(haptics->regmap, AW8697_ADCTEST_REG,
++					AW8697_ADCTEST_VBAT_MODE_MASK);
++		if (err)
++			return err;
++	}
++	if (trigger) {
++		err = regmap_write(haptics->regmap, AW8697_TRG2_WAV_P, wave);
++		if (err)
++			return err;
++		err = regmap_set_bits(haptics->regmap, AW8697_TRGCFG2, AW8697_TRG2_ENABLE);
++		if (err)
++			return err;
++		err = gpiod_set_value(haptics->trig2, 1);
++		if (err)
++			return err;
++		udelay(1);
++		err = gpiod_set_value(haptics->trig2, 0);
++		if (err)
++			return err;
++	} else {
++		err = regmap_write(haptics->regmap, AW8697_GO_REG, AW8697_GO_BIT);
++		if (err)
++			return err;
++	}
++	haptics->started = ktime_get();
++	return 0;
 +}
-+
+ 
+-	/* standby; re-mask UVLO like the vendor standby path */
+-	return regmap_update_bits(haptics->regmap, AW8697_SYSCTRL_REG,
+-				  AW8697_SYSCTRL_WORK_MODE_MASK,
+-				  AW8697_SYSCTRL_STANDBY);
 +static bool aw8697_custom(const struct ff_effect *effect)
 +{
 +	return effect->type == FF_PERIODIC && effect->u.periodic.waveform == FF_CUSTOM;
 +}
 +
-+/* FF_CUSTOM data is one s16 containing a stock RAM waveform index. */
++/* FF_CUSTOM data is one s16 containing a stock RAM index or the fixed Flyme mismatch ID. */
 +static int aw8697_upload(struct input_dev *input, struct ff_effect *effect,
 +			 struct ff_effect *old)
 +{
@@ -240,7 +392,7 @@ Retain ff-memless rumble. Validate and read back the optional stock bank before 
 +		return -EINVAL;
 +	if (copy_from_user(&wave, periodic->custom_data, sizeof(wave)))
 +		return -EFAULT;
-+	if (wave <= 0 || !aw8697_ram_samples(wave))
++	if (wave <= 0 || (wave != AW8697_FP_MISMATCH && !aw8697_ram_samples(wave)))
 +		return -EINVAL;
 +
 +	scoped_guard(spinlock_irq, &input->event_lock)
@@ -264,19 +416,21 @@ Retain ff-memless rumble. Validate and read back the optional stock bank before 
 +		haptics->ram_id = id;
 +		haptics->ram_wave = haptics->ram_effects[id];
 +		haptics->ram_gain = input->ff->effects[id].u.periodic.magnitude *
-+				   AW8697_RAM_MAX_GAIN / S16_MAX;
++				   (aw8697_boosted(haptics, haptics->ram_wave) ?
++				    AW8697_FACTORY_GAIN : AW8697_BYPASS_GAIN) / S16_MAX;
 +	} else {
 +		return -EINVAL;
 +	}
 +	schedule_work(&haptics->play_work);
 +	return 0;
-+}
-+
+ }
+ 
  static void aw8697_play_work(struct work_struct *work)
  {
  	struct aw8697 *haptics = container_of(work, struct aw8697, play_work);
 +	u16 level;
-+	u8 wave = 0, gain = 0;
++	u16 wave = 0;
++	u8 gain = 0;
  	int err;
  
  	mutex_lock(&haptics->lock);
@@ -306,7 +460,7 @@ Retain ff-memless rumble. Validate and read back the optional stock bank before 
  
  	mutex_unlock(&haptics->lock);
  
-@@ -310,6 +532,8 @@
+@@ -310,6 +642,8 @@
  	if (level == haptics->level)
  		return 0;
  
@@ -315,7 +469,7 @@ Retain ff-memless rumble. Validate and read back the optional stock bank before 
  	haptics->level = level;
  	schedule_work(&haptics->play_work);
  
-@@ -323,8 +547,12 @@
+@@ -323,8 +657,12 @@
  	cancel_work_sync(&haptics->play_work);
  
  	mutex_lock(&haptics->lock);
@@ -329,17 +483,17 @@ Retain ff-memless rumble. Validate and read back the optional stock bank before 
  	mutex_unlock(&haptics->lock);
  }
  
-@@ -460,7 +688,9 @@
+@@ -460,7 +798,9 @@
  
  static int aw8697_probe(struct i2c_client *client)
  {
 +	const struct firmware *fw;
  	struct aw8697 *haptics;
-+	bool ram_ready = false;
++	bool ram_ready = false, stock_bank;
  	unsigned int id;
  	int err;
  
-@@ -471,6 +701,7 @@
+@@ -471,6 +811,7 @@
  	haptics->dev = &client->dev;
  	haptics->client = client;
  	mutex_init(&haptics->lock);
@@ -347,12 +501,13 @@ Retain ff-memless rumble. Validate and read back the optional stock bank before 
  	INIT_WORK(&haptics->play_work, aw8697_play_work);
  	i2c_set_clientdata(client, haptics);
  
-@@ -501,6 +732,21 @@
+@@ -501,6 +842,25 @@
  		return dev_err_probe(haptics->dev, err,
  				     "Failed to init chip\n");
  
 +	if (of_machine_is_compatible("meizu,meizu-20") &&
 +	    !firmware_request_nowarn(&fw, AW8697_RAM_FIRMWARE, haptics->dev)) {
++		stock_bank = fw->size == 4989 && get_unaligned_be16(fw->data) == 0x168c;
 +		err = aw8697_load_ram(haptics, fw);
 +		release_firmware(fw);
 +		if (err) {
@@ -362,6 +517,9 @@ Retain ff-memless rumble. Validate and read back the optional stock bank before 
 +			if (err)
 +				return err;
 +		} else {
++			err = stock_bank ? aw8697_prepare_factory_ram(haptics) : 0;
++			if (err)
++				return dev_err_probe(haptics->dev, err, "RAM setup failed\n");
 +			ram_ready = true;
 +		}
 +	}
@@ -369,7 +527,7 @@ Retain ff-memless rumble. Validate and read back the optional stock bank before 
  	err = devm_request_threaded_irq(haptics->dev, client->irq, NULL,
  					aw8697_irq, IRQF_ONESHOT, NULL,
  					haptics);
-@@ -522,6 +768,14 @@
+@@ -522,6 +882,14 @@
  		return dev_err_probe(haptics->dev, err,
  				     "Failed to create FF device\n");
  
@@ -384,8 +542,19 @@ Retain ff-memless rumble. Validate and read back the optional stock bank before 
  	err = input_register_device(haptics->input);
  	if (err)
  		return dev_err_probe(haptics->dev, err,
-@@ -548,3 +802,4 @@
+@@ -548,3 +916,4 @@
  MODULE_AUTHOR("postmarketOS meizu20 port");
  MODULE_DESCRIPTION("Awinic AW8697 LRA haptic driver");
  MODULE_LICENSE("GPL");
 +MODULE_FIRMWARE(AW8697_RAM_FIRMWARE);
+--- a/arch/arm64/boot/dts/qcom/sm8550-meizu-20.dts
++++ b/arch/arm64/boot/dts/qcom/sm8550-meizu-20.dts
+@@ -1201,6 +1201,8 @@
+ 		interrupt-parent = <&tlmm>;
+ 		interrupts = <99 IRQ_TYPE_LEVEL_HIGH>;
+ 		reset-gpios = <&tlmm 109 GPIO_ACTIVE_LOW>;
++		trig2-gpios = <&tlmm 167 GPIO_ACTIVE_HIGH>;
++		awinic,ram-boost-millivolt = <8500>;
+ 	};
+ };
+ 

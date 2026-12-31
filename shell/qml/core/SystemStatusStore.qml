@@ -30,7 +30,10 @@ QtObject {
 
     // Fires on each minute's turn, when the shown time changes.
     readonly property Timer clock: Timer {
-        running: true
+        // Nightshade and the e-paper sleep screen still consume minute ticks.
+        running: Display.screenOn || Display.nightshade || Display.sleepScreen
+        onRunningChanged: if (running)
+            root.currentTime = new Date()
         repeat: true
         interval: 60000 - (root.currentTime.getSeconds() * 1000 + root.currentTime.getMilliseconds()) + 5
         onTriggered: root.currentTime = new Date()

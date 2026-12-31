@@ -1,0 +1,153 @@
+#!/usr/bin/python3
+"""Keep the M2381 data bearer registered but quiet on validated Wi-Fi."""
+import json
+from pathlib import Path
+import re
+import socket
+import subprocess
+import sys
+
+NM = "org.freedesktop.NetworkManager"
+ROOT = "/org/freedesktop/NetworkManager"
+DEVICE = NM + ".Device"
+RES = "org.freedesktop.resolve1"
+LINK = RES + ".Link"
+WIFI = "wlp1s0"
+CONFIG = Path("/run/NetworkManager/conf.d/91-meizu20-standby.conf")
+OWNER = Path("/run/meizu-net-standby/dns")
+POLICY = """[device-meizu20-standby]
+match-device=interface-name:qrtr0,interface-name:{cell}
+check-connectivity=no
+"""
+
+
+def bus(*args):
+    result = subprocess.check_output(
+        ["busctl", "--system", "--auto-start=no", "--timeout=4", "--json=short", *args],
+        text=True, timeout=6, stderr=subprocess.DEVNULL)
+    return [json.loads(line)["data"] for line in result.splitlines()]
+
+
+def device(interface, *keys):
+    path = bus("call", NM, ROOT, NM, "GetDeviceByIpIface", "s", interface)[0][0]
+    return bus("get-property", NM, path, DEVICE, *keys)
+
+
+def link(index):
+    return bus("call", RES, "/org/freedesktop/resolve1", RES + ".Manager",
+               "GetLink", "i", str(index))[0][0]
+
+
+def data_link():
+    # QMAP numbering changes when ModemManager reprobes after a SIM swap.
+    for path in bus("call", NM, ROOT, NM, "GetDevices")[0][0]:
+        interface, state, kind, ip = bus("get-property", NM, path, DEVICE,
+                                         "Interface", "State", "DeviceType", "IpInterface")
+        if (interface, state, kind) == ("qrtr0", 100, 8) and re.fullmatch(r"qmapmux[0-9]+[.][0-9]+", ip):
+            return ip
+    return None
+
+
+def eligible():
+    # Global connectivity may come from the modem, e.g. behind a Wi-Fi portal.
+    if bus("get-property", NM, ROOT, NM, "PrimaryConnectionType",
+           "ConnectivityCheckEnabled") != ["802-11-wireless", True]:
+        return False
+    if device(WIFI, "State", "Ip4Connectivity") != [100, 4]:
+        return False
+    default, servers = bus("get-property", RES, link(socket.if_nametoindex(WIFI)),
+                           LINK, "DefaultRoute", "DNS")
+    return default and bool(servers)
+
+
+def set_dns(index, enabled):
+    bus("call", RES, "/org/freedesktop/resolve1", RES + ".Manager",
+        "SetLinkDefaultRoute", "ib", str(index), str(enabled).lower())
+
+
+def restore():
+    # Never change another link, including IMS, if the bearer was replaced.
+    try:
+        if OWNER.exists():
+            number, cell = OWNER.read_text().split()
+            index = int(number)
+            if (index, cell) in socket.if_nameindex():
+                set_dns(index, True)
+            OWNER.unlink()
+    finally:
+        if CONFIG.exists():
+            CONFIG.unlink()
+            bus("call", NM, ROOT, NM, "Reload", "u", "1")
+            print("Mobile connectivity checks restored", flush=True)
+
+
+def update():
+    cell = data_link() if eligible() else None
+    if not cell:
+        restore()
+        return
+    index = socket.if_nametoindex(cell)
+    owner = f"{index} {cell}"
+    policy = POLICY.format(cell=cell)
+    if ((OWNER.exists() and OWNER.read_text() != owner) or
+            (CONFIG.exists() and CONFIG.read_text() != policy)):
+        restore()
+    if not CONFIG.exists():
+        CONFIG.parent.mkdir(exist_ok=True)
+        tmp = CONFIG.with_suffix(".tmp")
+        tmp.write_text(policy)
+        tmp.replace(CONFIG)
+        bus("call", NM, ROOT, NM, "Reload", "u", "1")
+        print("Validated Wi-Fi, pausing mobile connectivity checks", flush=True)
+    if bus("get-property", RES, link(index), LINK, "DefaultRoute") == [True]:
+        OWNER.write_text(owner)
+        set_dns(index, False)
+
+
+def relevant(data):
+    interface, changed, invalid = data
+    keys = set(changed).union(invalid)
+    if interface == NM:
+        return bool(keys & {"PrimaryConnectionType", "PrimaryConnection", "Devices",
+                            "ConnectivityCheckEnabled", "WirelessEnabled", "WwanEnabled"})
+    if interface == DEVICE:
+        return bool(keys & {"State", "Ip4Connectivity", "IpInterface", "Ip4Config"})
+    if interface == LINK:
+        return bool(keys & {"DNS", "DefaultRoute"})
+    return False
+
+
+def reconcile():
+    try:
+        update()
+    except (OSError, subprocess.SubprocessError, ValueError, IndexError):
+        # Interface removal, daemon restart or missing DNS. Prefer connectivity.
+        restore()
+
+
+def main():
+    if sys.argv[1:] == ["restore"]:
+        restore()
+        return
+    args = ["busctl", "--system", "--json=short", "monitor"]
+    for sender, interface in ((NM, NM), (NM, DEVICE), (RES, LINK)):
+        args.append("--match=type='signal',sender='" + sender +
+                    "',interface='org.freedesktop.DBus.Properties',"
+                    "member='PropertiesChanged',arg0='" + interface + "'")
+    for name in (NM, RES):
+        args.append("--match=type='signal',sender='org.freedesktop.DBus',"
+                    "member='NameOwnerChanged',arg0='" + name + "'")
+    with subprocess.Popen(args, stdout=subprocess.PIPE, text=True) as monitor:
+        try:
+            reconcile()
+            for line in monitor.stdout:
+                event = json.loads(line)
+                if event.get("member") == "NameOwnerChanged" or relevant(event["payload"]["data"]):
+                    reconcile()
+        finally:
+            monitor.terminate()
+    raise SystemExit(1)
+
+
+if __name__ == "__main__":
+    main()

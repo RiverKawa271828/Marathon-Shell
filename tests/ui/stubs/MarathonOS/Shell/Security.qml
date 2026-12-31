@@ -15,6 +15,10 @@ QtObject {
     property bool enrolling: false
     property string fingerprintBlocked: ""
     property bool fingerprintTouching: false
+    property bool matchedFingerprint: false
+    function lastUnlockWasFingerprint() {
+        return matchedFingerprint;
+    }
     property bool hasTrackpadCombo: false
     property bool recordingCombo: false
     property string recordedCombo: ""

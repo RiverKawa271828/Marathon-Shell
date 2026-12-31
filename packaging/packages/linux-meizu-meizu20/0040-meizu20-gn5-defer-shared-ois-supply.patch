@@ -1,0 +1,116 @@
+diff --git a/drivers/media/i2c/s5kgn5sp.c b/drivers/media/i2c/s5kgn5sp.c
+--- a/drivers/media/i2c/s5kgn5sp.c
++++ b/drivers/media/i2c/s5kgn5sp.c
+@@ -25,6 +25,7 @@
+ #include <linux/gpio/consumer.h>
+ #include <linux/i2c.h>
+ #include <linux/module.h>
++#include <linux/of.h>
+ #include <linux/pm_runtime.h>
+ #include <linux/property.h>
+ #include <linux/regulator/consumer.h>
+@@ -2135,8 +2136,9 @@
+ 	struct regmap *regmap;
+ 	struct clk *mclk;
+ 	struct gpio_desc *reset_gpio;
++	bool identify_on_resume;
+ 	struct regulator *vdda;		/* analog 2.2V  = pm8008i L7 */
+-	struct regulator *vdda2;	/* AF rail 3.13V = pm8008j L7 (stock
++	struct regulator *vdda2;	/* Shared GN5/OIS rail, PM8008J L7 (stock
+ 					 * powerSetting 4th op; probed dead
+ 					 * without it — same bus x2) */
+ 	struct regulator *vddd;		/* digital 0.92V = pm8008i L2 */
+@@ -2749,10 +2751,30 @@
+ 	return 0;
+ }
+ 
++static int s5kgn5sp_runtime_resume(struct device *dev)
++{
++	struct s5kgn5sp *sensor = to_s5kgn5sp(dev_get_drvdata(dev));
++	int ret;
++
++	ret = s5kgn5sp_power_on(dev);
++	if (ret || !sensor->identify_on_resume)
++		return ret;
++
++	/* Verify the ID before allowing the first register table upload. */
++	ret = s5kgn5sp_identify_sensor(sensor);
++	if (ret) {
++		s5kgn5sp_power_off(dev);
++		return ret;
++	}
++	sensor->identify_on_resume = false;
++	return 0;
++}
++
+ static int s5kgn5sp_probe(struct i2c_client *client)
+ {
+ 	struct s5kgn5sp *s5kgn5sp;
+ 	unsigned long freq;
++	bool defer_power;
+ 	int ret;
+ 
+ 	s5kgn5sp = devm_kzalloc(&client->dev, sizeof(*s5kgn5sp), GFP_KERNEL);
+@@ -2794,6 +2816,10 @@
+ 
+ 	s5kgn5sp->vdda2 = devm_regulator_get_optional(s5kgn5sp->dev, "vdda2");
+ 
++	if (IS_ERR(s5kgn5sp->vdda2))
++		return dev_err_probe(s5kgn5sp->dev, PTR_ERR(s5kgn5sp->vdda2),
++				     "cannot get GN5/OIS supply\n");
++
+ 	if (IS_ERR(s5kgn5sp->vdda))
+ 		return dev_err_probe(s5kgn5sp->dev, PTR_ERR(s5kgn5sp->vdda),
+ 				     "cannot get vdda regulator\n");
+@@ -2808,6 +2834,14 @@
+ 		return dev_err_probe(s5kgn5sp->dev, PTR_ERR(s5kgn5sp->vddio),
+ 				     "cannot get vddio regulator\n");
+ 
++	/* L7J also powers the OIS. Avoid cycling it for enumeration. */
++	defer_power = IS_ENABLED(CONFIG_PM) && !no_probe && !keep_power &&
++		      of_machine_is_compatible("meizu,meizu-20");
++	if (defer_power) {
++		s5kgn5sp->identify_on_resume = true;
++		goto init_controls;
++	}
++
+ 	/* The sensor must be powered on to read the CHIP_ID register */
+ 	ret = s5kgn5sp_power_on(s5kgn5sp->dev);
+ 	if (ret)
+@@ -2830,6 +2864,7 @@
+ 			"no_probe=1: skipping chip-id, holding full power state\n");
+ 	}
+ 
++init_controls:
+ 	s5kgn5sp->mode = &s5kgn5sp_supported_modes[0];
+ 	ret = s5kgn5sp_init_controls(s5kgn5sp);
+ 	if (ret) {
+@@ -2858,7 +2893,8 @@
+ 		goto media_entity_cleanup;
+ 	}
+ 
+-	pm_runtime_set_active(s5kgn5sp->dev);
++	if (!defer_power)
++		pm_runtime_set_active(s5kgn5sp->dev);
+ 	pm_runtime_enable(s5kgn5sp->dev);
+ 
+ 	ret = v4l2_async_register_subdev_sensor(&s5kgn5sp->sd);
+@@ -2887,7 +2923,8 @@
+ 	v4l2_ctrl_handler_free(s5kgn5sp->sd.ctrl_handler);
+ 
+ power_off:
+-	s5kgn5sp_power_off(s5kgn5sp->dev);
++	if (!defer_power)
++		s5kgn5sp_power_off(s5kgn5sp->dev);
+ 
+ 	return ret;
+ }
+@@ -2910,7 +2947,7 @@
+ }
+ 
+ static const struct dev_pm_ops s5kgn5sp_pm_ops = {
+-	SET_RUNTIME_PM_OPS(s5kgn5sp_power_off, s5kgn5sp_power_on, NULL)
++	SET_RUNTIME_PM_OPS(s5kgn5sp_power_off, s5kgn5sp_runtime_resume, NULL)
+ };
+ 
+ static const struct of_device_id s5kgn5sp_of_match[] = {

@@ -705,7 +705,7 @@ Rectangle {
         commitDistance: Silica.Theme.itemSizeMedium
         settleDuration: MMotion.reduceMotion ? MMotion.micro : MMotion.moderate
         onWillCommitChanged: if (backDrag.active)
-            HapticManager.tick()
+            HapticManager.navigation()
     }
 
     GestureTracker {
@@ -715,7 +715,7 @@ Rectangle {
         commitDistance: 0.15 * Math.min(navBar.width, Constants.screenHeight)
         settleDuration: MMotion.reduceMotion ? MMotion.micro : MMotion.moderate
         onWillCommitChanged: if (minimizeDrag.active)
-            HapticManager.tick()
+            HapticManager.navigation()
     }
 
     // A still touch lights the pill, and asks Pilot once the charge is up;
@@ -744,7 +744,7 @@ Rectangle {
         ScriptAction {
             script: {
                 navMouseArea.pilotAsked = true;
-                HapticManager.medium();
+                HapticManager.pilotActivation();
                 navBar.pilotRequested();
             }
         }

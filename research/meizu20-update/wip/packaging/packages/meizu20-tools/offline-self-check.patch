@@ -1,0 +1,1008 @@
+diff --git a/gui/SelfCheckText.js b/gui/SelfCheckText.js
+new file mode 100644
+index 0000000..cbab217
+--- /dev/null
++++ b/gui/SelfCheckText.js
+@@ -0,0 +1,37 @@
++// SPDX-License-Identifier: GPL-3.0-or-later
++.pragma library
++const english = {
++    "Cirrus 固件件数":"Cirrus firmware files", "libqmi 定位接口":"libqmi location API",
++    "不匹配":"Mismatch", "匹配":"Match", "不可用":"Unavailable", "可用":"Available",
++    "不同文件":"Different files", "同一文件":"Same file", "传感器进程与磁盘文件":"IIO executable",
++    "内核代际":"Kernel build", "启动参数":"Boot arguments", "失败单元数":"Failed units",
++    "安装数据库不可读或格式异常":"Cannot read the package database", "已安装":"Installed",
++    "当前用户无法核实进程文件":"Permission required to compare files",
++    "扬声器与听筒配置件数":"Speaker and receiver profiles",
++    "高通 GNSS 初始化服务 (modem-gnss)":"Qualcomm GNSS setup (modem-gnss)", "Wi-Fi 驱动与接口":"Wi-Fi driver and interface", "未找到":"Not found",
++    "未见记录或日志受限，不代表音频实测结果":"No accessible protection record. Audio still needs testing.",
++    "本次启动音频保护记录":"Audio protection this boot", "查看系统失败单元":"Review failed units",
++    "核对 modem-gnss 配置":"Check modem-gnss settings",
++    "核对传感器子包":"Check sensor packages", "核对启动镜像与内核包":"Check the boot image and kernel package",
++    "核对启动项":"Check the boot entry", "核对固件目录":"Check the firmware directory",
++    "核对本地安装包":"Check the installed package", "核对音频配置":"Check audio profiles",
++    "检查传感器服务":"Check the sensor service", "检查内核包和模块索引":"Check kernel modules and their index",
++    "检查升级后进程":"Check the running service after upgrade", "检查定位接口依赖":"Check location API dependencies",
++    "禁用或不存在":"Disabled or absent", "稍后复查服务状态":"Check service status again later",
++    "缺包":"Missing", "距离传感器":"Proximity sensor",
++    "运行内核模块目录":"Kernel module directory", "已识别":"Detected",
++    "未发现节点或访问受限":"Device not visible or access restricted", "DSI 屏幕与背光":"DSI display and backlight",
++    "Adreno 图形处理器":"Adreno GPU", "UFS 存储":"UFS storage", "USB-C 控制器":"USB-C controller",
++    "温度传感器":"Thermal sensors", "蓝牙":"Bluetooth", "红外发射器":"Infrared transmitter",
++    "QFS4008 指纹驱动":"QFS4008 fingerprint driver", "相机采集控制器":"Camera capture controller",
++    "音频播放与录音节点":"Audio playback and capture devices", "双环灯控制器":"Both ring light controllers",
++    "双功放驱动":"Both amplifier drivers", "触摸屏":"Touchscreen", "电源键与侧键":"Power and side keys",
++    "振动马达驱动":"Haptic motor driver", "电池与 USB 供电":"Battery and USB power",
++    "硬件时钟":"Hardware clock", "Iris 视频编解码":"Iris video encoder and decoder",
++    "检查协处理器状态":"Check remote processor state", "加速度计":"Accelerometer", "环境光传感器":"Ambient light sensor"
++}
++function translate(value, zh) {
++    if (zh || !value) return value
++    if (value.startsWith("未安装 ")) return "Not installed: " + value.slice(4)
++    return english[value] || value
++}
+diff --git a/gui/SelfCheckView.qml b/gui/SelfCheckView.qml
+new file mode 100644
+index 0000000..444b2e9
+--- /dev/null
++++ b/gui/SelfCheckView.qml
+@@ -0,0 +1,234 @@
++// SPDX-License-Identifier: GPL-3.0-or-later
++pragma ComponentBehavior: Bound
++import QtQuick
++import QtQuick.Controls.Basic
++import QtQuick.Layouts
++import QtQuick.Dialogs as Dialogs
++import "SelfCheckText.js" as Words
++
++Flickable {
++    id: page
++    property bool zh: Qt.locale().name.startsWith("zh")
++    property bool copied: false
++    readonly property string pageTitle: tr2("整机自检", "Device self-check")
++    readonly property bool ready: selfCheck && typeof upgradeProbe !== "undefined"
++    readonly property bool busy: ready && selfCheck.busy
++    readonly property var result: ready ? selfCheck.report : ({})
++    readonly property var rows: result.rows || []
++    readonly property var labels: zh ? ({"pass":"通过","fail":"失败","unknown":"无法判定","skip":"不适用"})
++                                     : ({"pass":"Pass","fail":"Fail","unknown":"Unknown","skip":"N/A"})
++    readonly property bool marathon: page.StackView.view !== null
++    readonly property color ink: marathon ? "#f2f4f8" : palette.text
++    readonly property color faint: Qt.alpha(ink, 0.72)
++    readonly property color accent: marathon ? "#38bdf8" : palette.highlight
++    contentWidth: width
++    contentHeight: column.implicitHeight + 28
++    boundsBehavior: Flickable.StopAtBounds
++    clip: true
++    ScrollBar.vertical: ScrollBar {}
++    function tr2(c, e) { return zh ? c : e }
++    function word(value) { return Words.translate(value, zh) }
++    function count(status) { return rows.filter(row => row.status === status).length }
++    function summary() {
++        let lines = [pageTitle + " · " + result.date]
++        for (let row of rows)
++            lines.push(labels[row.status] + " · " + word(row.name) + " · " + word(row.actual)
++                       + " / " + word(row.expected))
++        return lines.join("\n")
++    }
++
++    component Line: Label {
++        Layout.fillWidth: true
++        wrapMode: Text.Wrap
++        textFormat: Text.PlainText
++        color: page.ink
++        font.pixelSize: 15
++    }
++    component ActionButton: Button {
++        id: action
++        Layout.fillWidth: true
++        implicitHeight: Math.max(46, contentItem.implicitHeight + 20)
++        opacity: enabled ? 1 : 0.55
++        background: Rectangle {
++            radius: 10
++            color: Qt.alpha(page.accent, action.down || action.highlighted ? 0.23 : 0.09)
++            border.width: action.activeFocus ? 1 : 0
++            border.color: page.accent
++        }
++        contentItem: Text {
++            text: action.text
++            font.pixelSize: 15
++            font.bold: action.highlighted
++            wrapMode: Text.Wrap
++            horizontalAlignment: Text.AlignHCenter
++            verticalAlignment: Text.AlignVCenter
++            color: page.ink
++        }
++    }
++    property bool inspecting: false
++    property var upgrade: ({})
++    function inspectUpgrade(url) {
++        if (inspecting || busy) return
++        upgrade = ({})
++        inspecting = true
++        upgradeProbe.inspect(url)
++    }
++    Connections {
++        target: upgradeProbe
++        function onFinished(report) {
++            page.upgrade = report
++            page.inspecting = false
++        }
++    }
++    Dialogs.FileDialog {
++        id: picker
++        title: page.tr2("选择魅族 20 升级包", "Select Meizu 20 update")
++        nameFilters: ["Marathon (*.m20)"]
++        onAccepted: page.inspectUpgrade(selectedFile)
++    }
++    Dialog {
++        id: auth
++        parent: Overlay.overlay
++        modal: true
++        width: Math.min(360, parent.width - 32)
++        x: (parent.width - width) / 2
++        y: Math.max(12, (parent.height - height) / 4)
++        title: page.pageTitle
++        standardButtons: Dialog.Ok | Dialog.Cancel
++        contentItem: TextField {
++            id: password
++            placeholderText: page.tr2("系统用户密码", "System user password")
++            echoMode: TextInput.Password
++            inputMethodHints: Qt.ImhHiddenText | Qt.ImhSensitiveData | Qt.ImhNoPredictiveText
++            onAccepted: if (text.length) auth.accept()
++            onTextChanged: if (auth.opened) auth.standardButton(Dialog.Ok).enabled = text.length > 0
++        }
++        onOpened: {
++            standardButton(Dialog.Ok).enabled = false
++            password.forceActiveFocus()
++            Qt.inputMethod.show()
++        }
++        onAccepted: {
++            page.copied = false
++            selfCheck.start(password.text)
++            password.clear()
++        }
++        onClosed: password.clear()
++    }
++    ColumnLayout {
++        id: column
++        x: 16
++        y: 12
++        width: page.width - 32
++        spacing: 10
++        RowLayout {
++            Line { text: page.tr2("离线检查", "Offline check"); font.bold: true; font.pixelSize: 19 }
++            ActionButton {
++                Layout.fillWidth: false
++                Layout.preferredWidth: 88
++                text: page.zh ? "English" : "中文"
++                onClicked: { page.zh = !page.zh; page.copied = false }
++            }
++        }
++        Line {
++            color: page.faint
++            text: !page.ready ? page.tr2("请重新打开工具箱以加载新版。", "Reopen the toolbox to load the update.")
++                : page.tr2("整机自检包含 IIO 核对，需输入系统用户密码。升级包预检无需密码。", "Device checks include IIO and require your password. Update previews do not.")
++        }
++        ActionButton {
++            enabled: page.ready && !page.busy && !page.inspecting
++            highlighted: true
++            text: page.busy ? page.tr2("检查中…", "Checking…")
++                : page.rows.length ? page.tr2("重新检查", "Run again") : page.tr2("开始自检", "Start check")
++            onClicked: auth.open()
++        }
++        ActionButton {
++            enabled: page.ready && !page.busy && !page.inspecting
++            objectName: "inspectUpdate"
++            text: page.inspecting ? page.tr2("正在校验…", "Checking…")
++                                  : page.tr2("检查本地升级包", "Check local update")
++            onClicked: picker.open()
++        }
++        Line {
++            visible: !!page.upgrade.error
++            text: page.upgrade.error || ""
++            color: "#ff928c"
++        }
++        Line {
++            visible: !!page.upgrade.package
++            text: !visible ? "" : page.tr2("基础镜像匹配 · ", "Base matches · ") + page.upgrade.base
++                + "\n" + page.upgrade.package + " · " + Math.ceil(page.upgrade.size / 1024) + " KiB"
++                + "\n" + page.upgrade.before + " → " + page.upgrade.after
++                + (page.upgrade.sameVersion ? page.tr2("（同版本重编译）", " (rebuild)") : "")
++                + "\n" + page.tr2("文件校验通过，尚未验证发布者签名。仅预检，不会安装。",
++                                 "Checksums match. Publisher not verified. Preview only.")
++        }
++        Line {
++            visible: page.ready && !page.busy && selfCheck.authorizationFailed
++            text: page.tr2("授权或检查失败，请重试。原有结果未更新。", "Authorization or check failed. Previous results are unchanged.")
++        }
++        Line {
++            visible: !page.busy && (page.rows.length > 0 || page.result.state === "error")
++            font.bold: true
++            text: ({"pass":page.tr2("自动项通过", "Automated checks passed"),
++                    "fail":page.tr2("有项目失败", "Some checks failed"),
++                    "unknown":page.tr2("检查不完整", "Checks incomplete"),
++                    "error":page.tr2("自检未完成，请重试", "Check interrupted. Retry.")})[page.result.state] || ""
++        }
++        Line {
++            visible: page.rows.length > 0
++            text: (page.result.date || "") + "\n"
++                + ["pass","fail","unknown","skip"].map(k => page.labels[k] + " " + page.count(k)).join("  ·  ")
++        }
++        ActionButton {
++            visible: !page.busy && page.rows.length > 0
++            text: page.copied ? page.tr2("已复制", "Copied") : page.tr2("复制脱敏摘要", "Copy redacted summary")
++            onClicked: { selfCheck.copySummary(page.summary()); page.copied = true }
++        }
++        Line {
++            color: page.faint
++            text: page.tr2("硬件识别只确认节点或服务。通话、解锁、挂睡唤醒、四摄、定位、音质、振动、灯效、红外和 NFC 实卡仍需手测。",
++                "Detection confirms devices or services only. Test calls, unlock, wake, all four cameras, GNSS, audio, haptics, lights, IR and NFC cards manually.")
++        }
++        Repeater {
++            model: page.zh ? ["启动与软件", "系统服务", "传感器与音频", "硬件识别"] :
++                             ["Boot and packages", "System services", "Sensors and audio", "Hardware detection"]
++            ColumnLayout {
++                id: group
++                required property int index
++                required property string modelData
++                readonly property var items: page.rows.filter(row => row.group === group.index)
++                Layout.fillWidth: true
++                visible: items.length > 0
++                spacing: 2
++                Line { text: group.modelData; font.bold: true; topPadding: 12; bottomPadding: 6 }
++                Repeater {
++                    model: group.items
++                    ItemDelegate {
++                        id: entry
++                        required property var modelData
++                        property bool expanded: false
++                        Layout.fillWidth: true
++                        enabled: !page.busy
++                        text: page.labels[modelData.status] + " · " + page.word(modelData.name)
++                        background: Rectangle {
++                            radius: 6
++                            color: Qt.alpha(page.ink, entry.down ? 0.14 : 0.05)
++                        }
++                        contentItem: ColumnLayout {
++                            Line { text: entry.text; font.bold: entry.modelData.status === "fail" }
++                            Line {
++                                color: page.faint
++                                visible: text.length > 0
++                                text: entry.expanded ? page.tr2("期望 ", "Expected: ") + page.word(entry.modelData.expected)
++                                        + "\n" + page.tr2("实测 ", "Actual: ") + page.word(entry.modelData.actual)
++                                    : page.word(entry.modelData.reason)
++                            }
++                        }
++                        onClicked: expanded = !expanded
++                    }
++                }
++            }
++        }
++    }
++}
+diff --git a/gui/main.cpp b/gui/main.cpp
+index bfd63c4..c0c3566 100644
+--- a/gui/main.cpp
++++ b/gui/main.cpp
+@@ -61,6 +61,8 @@ extern "C" {
+ #include <QObject>
+ #include <QTimer>
+ #include <QElapsedTimer>
++#include <QSet>
++#include <QEventLoop>
+ #include <QNetworkInterface>
+ #include <QAbstractSocket>
+ #include <QJsonArray>
+@@ -768,12 +770,20 @@ private:
+ 	QString m_constellations;
+ };
+ 
+-/* Network details page data source (r35, 2026-12-01).  Read-only view of the
+- * kernel's view of the network: QNetworkInterface for names/flags/addresses,
+- * /sys/class/net/<if>/operstate for the link state, `ip -4 route show
+- * default` for the gateway and /etc/resolv.conf for DNS.  2 s poll; no
+- * privileges, no external calls.  Interfaces without an address are skipped
+- * (the device has dozens of dormant rmnet netdevs). */
++/* Poll only while a network view is visible. During Wi-Fi resume even an
++ * ip link query may block on RTNL. Bound the entire asynchronous snapshot
++ * and never queue a second child while the first is still exiting. */
++static void stopChildOnExit(QProcess &child, QObject *owner)
++{
++	// QProcess may emit finished() from its destructor after the owner's
++	// result buffers are gone. Disconnect before destroying any members.
++	QObject::disconnect(&child, nullptr, owner, nullptr);
++	if (child.state() != QProcess::NotRunning) {
++		child.kill();
++		child.waitForFinished(1000);
++	}
++}
++
+ class NetCtl : public QObject {
+ 	Q_OBJECT
+ 	Q_PROPERTY(QVariantList interfaces MEMBER m_interfaces NOTIFY changed)
+@@ -781,29 +791,77 @@ class NetCtl : public QObject {
+ 	Q_PROPERTY(QString dns MEMBER m_dns NOTIFY changed)
+ 	Q_PROPERTY(QString updated MEMBER m_updated NOTIFY changed)
+ public:
++	~NetCtl() override { stopChildOnExit(query, this); }
++
+ 	explicit NetCtl(QObject *parent = nullptr) : QObject(parent) {
+-		m_timer = new QTimer(this);
+-		connect(m_timer, &QTimer::timeout, this, &NetCtl::refresh);
+-		m_timer->start(2000);
+-		refresh();
++		retry.setSingleShot(true);
++		timeout.setSingleShot(true);
++		connect(&retry, &QTimer::timeout, this, &NetCtl::refresh);
++		connect(&timeout, &QTimer::timeout, this, [this] {
++			cancelled = true;
++			query.kill();
++		});
++		connect(&query, &QProcess::errorOccurred, this, [this](QProcess::ProcessError error) {
++			if (error == QProcess::FailedToStart) complete(false);
++		});
++		connect(&query, &QProcess::finished, this, [this](int code, QProcess::ExitStatus status) {
++			if (cancelled || code != 0 || status != QProcess::NormalExit) {
++				complete(false);
++				return;
++			}
++			output[step] = query.readAllStandardOutput();
++			if (++step < commands.size()) {
++				query.start("ip", commands.at(step));
++				return;
++			}
++			publish(output[0], output[1], output[2]);
++			complete(true);
++		});
++	}
++
++	Q_INVOKABLE void watch(QObject *page, bool visible) {
++		if (visible) {
++			if (pages.contains(page)) return;
++			pages.insert(page);
++			if (pages.size() == 1) refresh();
++		} else {
++			pages.remove(page);
++			if (!pages.isEmpty()) return;
++			retry.stop();
++			if (pending) {
++				cancelled = true;
++				query.kill();
++			}
++		}
+ 	}
+ 
+ 	Q_INVOKABLE void refresh() {
+-		/* QNetworkInterface returned 0 interfaces and `ip -j` JSON came back
+-		 * empty inside the app (2026-12-01) while `ip route` worked, so use
+-		 * the plain -o text output on the same QProcess path. */
+-		auto run = [](const QStringList &args) -> QByteArray {
+-			QProcess p;
+-			p.start(QStringLiteral("ip"), args);
+-			if (!p.waitForFinished(3000))
+-				return {};
+-			return p.readAllStandardOutput();
+-		};
+-		const QByteArray addrOut = run({QStringLiteral("-o"), QStringLiteral("addr"),
+-						QStringLiteral("show")});
+-		const QByteArray linkOut = run({QStringLiteral("-o"), QStringLiteral("link"),
+-						QStringLiteral("show")});
++		if (pending || pages.isEmpty()) return;
++		retry.stop();
++		pending = true;
++		cancelled = false;
++		step = 0;
++		timeout.start(3000);
++		query.start("ip", commands.first());
++	}
++signals:
++	void finished(bool success);
+ 
++private:
++	void complete(bool success) {
++		timeout.stop();
++		pending = false;
++		if (!pages.isEmpty()) {
++			if (!success) {
++				m_updated = tr("Unavailable · last successful update: %1").arg(lastSuccess);
++				emit changed();
++			}
++			retry.start(2000);
++		}
++		emit finished(success);
++	}
++
++	void publish(const QByteArray &addrOut, const QByteArray &linkOut, const QByteArray &routeOut) {
+ 		QMap<QString, QVariantMap> byName;
+ 		QStringList order;
+ 		auto ensure = [&](const QString &name) {
+@@ -875,15 +933,6 @@ public:
+ 		QVariantList list;
+ 		for (const QString &name : order) {
+ 			QVariantMap e = byName.value(name);
+-			/* Prefer the operational state from sysfs (link state is admin). */
+-			QFile op(QStringLiteral("/sys/class/net/") + name + QStringLiteral("/operstate"));
+-			if (op.open(QIODevice::ReadOnly)) {
+-				const QString o = QString::fromLatin1(op.readAll()).trimmed();
+-				/* "unknown"/"dormant" is normal for virtual netdevs; keep the
+-				 * admin link state (UP/DOWN) we parsed from `ip -o link`. */
+-				if (o == QStringLiteral("up") || o == QStringLiteral("down"))
+-					e.insert(QStringLiteral("state"), o);
+-			}
+ 			if (e.value(QStringLiteral("ipv4")).toString().isEmpty()
+ 			    && e.value(QStringLiteral("ipv6")).toString().isEmpty())
+ 				continue;
+@@ -905,12 +954,7 @@ public:
+ 				  return ar != br ? ar < br : an < bn;
+ 			  });
+ 
+-		QProcess route;
+-		route.start(QStringLiteral("ip"),
+-			    {QStringLiteral("-4"), QStringLiteral("route"),
+-			     QStringLiteral("show"), QStringLiteral("default")});
+-		route.waitForFinished(500);
+-		m_defaultRoute = QString::fromLatin1(route.readAllStandardOutput()).trimmed();
++		m_defaultRoute = QString::fromLatin1(routeOut).trimmed();
+ 
+ 		QStringList dns;
+ 		QFile rr(QStringLiteral("/etc/resolv.conf"));
+@@ -926,7 +970,7 @@ public:
+ 			}
+ 		}
+ 		m_dns = dns.join(QStringLiteral(", "));
+-		m_updated = QTime::currentTime().toString(QStringLiteral("HH:mm:ss"));
++		m_updated = lastSuccess = QTime::currentTime().toString(QStringLiteral("HH:mm:ss"));
+ 		m_interfaces = list;
+ 		emit changed();
+ 	}
+@@ -939,7 +983,16 @@ private:
+ 	QString m_defaultRoute;
+ 	QString m_dns;
+ 	QString m_updated;
+-	QTimer *m_timer = nullptr;
++	QString lastSuccess = QStringLiteral("—");
++	QSet<QObject *> pages;
++	QTimer retry, timeout;
++	QProcess query;
++	bool pending = false, cancelled = false;
++	qsizetype step = 0;
++	QByteArray output[3];
++	const QList<QStringList> commands = {
++		{"-o", "addr", "show"}, {"-o", "link", "show"}, {"-4", "route", "show", "default"}
++	};
+ };
+ 
+ #include "morse.h"
+@@ -1218,23 +1271,174 @@ private:
+ 	bool m_failed = false;
+ };
+ 
++#include <QClipboard>
++#include <QCoreApplication>
++#include <QFileInfo>
++#include <QJsonDocument>
++#include <QJsonObject>
++#include <QProcess>
++#include <QTimer>
++#include <QUrl>
++
++// Read-only research component. No shell, privileged process or bundle extraction.
++class UpgradeProbe : public QObject {
++    Q_OBJECT
++public:
++    explicit UpgradeProbe(QObject *parent = nullptr) : QObject(parent) {
++        timeout.setSingleShot(true);
++        connect(&timeout, &QTimer::timeout, &process, &QProcess::kill);
++        connect(&process, &QProcess::errorOccurred, this, [this](QProcess::ProcessError e) {
++            if (e == QProcess::FailedToStart) fail();
++        });
++        connect(&process, &QProcess::finished, this, [this](int code, QProcess::ExitStatus status) {
++            timeout.stop();
++            const auto result = QJsonDocument::fromJson(process.readAllStandardOutput()).object();
++            if (status != QProcess::NormalExit || (code != 0 && !result.contains("error")) || result.isEmpty())
++                fail();
++            else
++                emit finished(result.toVariantMap());
++        });
++    }
++    Q_INVOKABLE void inspect(const QUrl &url) {
++        if (process.state() != QProcess::NotRunning) return;
++        const QFileInfo file(url.toLocalFile());
++        if (!url.isLocalFile() || !file.isFile() || file.suffix() != "m20") {
++            fail();
++            return;
++        }
++        timeout.start(60000);
++        process.start("/usr/bin/python3", {"-I", QCoreApplication::applicationDirPath() + "/../libexec/meizu20-update-study",
++                                          "inspect", "--", file.absoluteFilePath()});
++    }
++signals:
++    void finished(const QVariantMap &report);
++private:
++    void fail() {
++        timeout.stop();
++        emit finished({{"error", QStringLiteral("无法读取升级包，请重新选择。")}});
++    }
++    QProcess process;
++    QTimer timeout;
++};
++#include <QSaveFile>
++#include <QJsonDocument>
++#include <QJsonObject>
++#include <QStandardPaths>
++#include <QTimer>
++
++class SelfCheck : public QObject {
++	Q_OBJECT
++	Q_PROPERTY(bool busy READ busy NOTIFY changed)
++	Q_PROPERTY(QVariantMap report READ report NOTIFY changed)
++	Q_PROPERTY(bool authorizationFailed MEMBER authFailed NOTIFY changed)
++public:
++	~SelfCheck() override { stopChildOnExit(process, this); }
++	SelfCheck() {
++		m_report = readReport();
++		if (m_report.value("state") == "running")
++			m_report.clear();
++		connect(&process, &QProcess::finished, this, [this](int code, QProcess::ExitStatus status) {
++			// Exit 1/2 also describe valid failed/incomplete reports.
++			finish(status == QProcess::NormalExit && code >= 0 && code <= 2);
++		});
++		connect(&process, &QProcess::errorOccurred, this, [this](QProcess::ProcessError error) {
++			if (error == QProcess::FailedToStart)
++				finish(false);
++		});
++		deadline.setSingleShot(true);
++		connect(&deadline, &QTimer::timeout, &process, &QProcess::kill);
++	}
++	bool busy() const { return running; }
++	QVariantMap report() const { return m_report; }
++	Q_INVOKABLE void start(const QString &password) {
++		if (running || password.isEmpty() || password.contains('\n') || password.contains('\r'))
++			return;
++		authFailed = false;
++		running = true;
++		emit changed();
++		// No desktop polkit agent on Marathon. Ignore cached credentials and
++		// pass the password only over the child's private stdin pipe.
++		QStringList args{"-k", "-S", "-p", "", "--", "/usr/bin/python3", "-I",
++		                 "/usr/bin/meizu20-self-check"};
++		process.setWorkingDirectory("/");
++		deadline.start(40000);
++		process.start("/usr/sbin/sudo", args);
++		QByteArray input = password.toUtf8();
++		input.append('\n');
++		process.write(input);
++		process.closeWriteChannel();
++		input.fill(0);
++	}
++	Q_INVOKABLE void copySummary(const QString &summary) {
++		if (!running && !m_report.value("rows").toList().isEmpty())
++			QGuiApplication::clipboard()->setText(summary);
++	}
++signals:
++	void changed();
++private:
++	QString reportPath() const {
++		return QStandardPaths::writableLocation(QStandardPaths::RuntimeLocation)
++			+ "/meizu20-self-check.json";
++	}
++	QVariantMap readReport() const {
++		QFile file(reportPath());
++		if (!file.open(QIODevice::ReadOnly)) return {};
++		return parseReport(file.read(65536));
++	}
++	QVariantMap parseReport(const QByteArray &bytes) const {
++		QFile boot("/proc/sys/kernel/random/boot_id");
++		if (!boot.open(QIODevice::ReadOnly)) return {};
++		auto data = QJsonDocument::fromJson(bytes).object();
++		if (data.value("schema").toInt() != 4
++		    || data.value("run").toString().isEmpty()
++		    || data.value("boot").toString() != QString::fromLatin1(boot.readAll().trimmed())) return {};
++		return data.toVariantMap();
++	}
++	void storeReport(const QVariantMap &current) {
++		QSaveFile file(reportPath());
++		const auto bytes = QJsonDocument::fromVariant(current).toJson(QJsonDocument::Compact);
++		if (file.open(QIODevice::WriteOnly) && file.setPermissions(QFile::ReadOwner | QFile::WriteOwner)
++		    && file.write(bytes) == bytes.size() && file.commit())
++			m_report = current;
++		else
++			authFailed = true;
++		emit changed();
++	}
++	void finish(bool ok) {
++		deadline.stop();
++		running = false;
++		const auto result = parseReport(process.readAllStandardOutput());
++		const auto rows = result.value("rows").toList();
++		if (!ok || rows.isEmpty() ||
++		    !QStringList{"pass", "unknown", "fail"}.contains(result.value("state").toString())) {
++			authFailed = true;
++		} else {
++			storeReport(result);
++			return;
++		}
++		emit changed();
++	}
++	QTimer deadline;
++	QProcess process;
++	QVariantMap m_report;
++	bool running = false, authFailed = false;
++};
++
+ int main(int argc, char **argv) {
+ 	QGuiApplication app(argc, argv);
+ 	/* Headless diagnostic for the Network page: prints exactly what NetCtl
+ 	 * would hand to QML (interfaces + route + DNS) and exits. */
+-	if (argc > 1 && QString::fromLocal8Bit(argv[1]) == QStringLiteral("--dump-net")) {		auto timed = [](const QStringList &args) {
+-			QElapsedTimer et; et.start();
+-			QProcess p; p.start(QStringLiteral("ip"), args);
+-			const bool ok = p.waitForFinished(5000);
+-			const QByteArray out = p.readAllStandardOutput();
+-			fprintf(stderr, "probe %s: ok=%d rc=%d ms=%lld len=%d\n",
+-				qPrintable(args.join(' ')), ok, p.exitCode(),
+-				(long long)et.elapsed(), (int)out.size());
+-		};
+-		timed({QStringLiteral("-o"), QStringLiteral("addr"), QStringLiteral("show")});
+-		timed({QStringLiteral("-o"), QStringLiteral("link"), QStringLiteral("show")});
+-		fprintf(stderr, "PATH=%s\n", qPrintable(qEnvironmentVariable("PATH")));
++	if (argc > 1 && QString::fromLocal8Bit(argv[1]) == QStringLiteral("--dump-net")) {
+ 		NetCtl n;
++		QEventLoop loop;
++		bool success = false;
++		QObject::connect(&n, &NetCtl::finished, &loop, [&](bool result) {
++			success = result;
++			loop.quit();
++		});
++		QTimer::singleShot(0, &n, [&] { n.watch(&n, true); });
++		loop.exec();
++		if (!success) return 1;
+ 		const QVariantList l = n.property("interfaces").toList();
+ 		fprintf(stderr, "NetCtl dump: %d interfaces\n", (int)l.size());
+ 		for (const QVariant &v : l) {
+@@ -1294,10 +1498,13 @@ int main(int argc, char **argv) {
+ 
+ 	NfcCtl nfc;
+ 	InfraredCtl infrared;
+-	QQmlApplicationEngine engine;
++	SelfCheck selfCheck;
++	UpgradeProbe upgradeProbe;
+ 	RingCtl ctl;
+ 	GnssCtl gnss;
+ 	NetCtl net;
++	// Destroy pages before their context objects, including inactive stack entries.
++	QQmlApplicationEngine engine;
+ 	ctl.refresh();
+ 	gnss.load_pref();
+ 	engine.rootContext()->setContextProperty(QStringLiteral("ringctl"), &ctl);
+@@ -1305,6 +1512,8 @@ int main(int argc, char **argv) {
+ 	engine.rootContext()->setContextProperty(QStringLiteral("netctl"), &net);
+ 	engine.rootContext()->setContextProperty(QStringLiteral("nfcctl"), &nfc);
+ 	engine.rootContext()->setContextProperty(QStringLiteral("infrared"), &infrared);
++	engine.rootContext()->setContextProperty(QStringLiteral("selfCheck"), &selfCheck);
++	engine.rootContext()->setContextProperty(QStringLiteral("upgradeProbe"), &upgradeProbe);
+ 	engine.load(QUrl::fromLocalFile(qmlPath));
+ 	if (engine.rootObjects().isEmpty())
+ 		return 1;
+diff --git a/gui/marathon/Main.qml b/gui/marathon/Main.qml
+index 43b3dc7..0db1bf1 100644
+--- a/gui/marathon/Main.qml
++++ b/gui/marathon/Main.qml
+@@ -98,9 +98,15 @@ ApplicationWindow {
+ 			clip: true
+ 
+ 			readonly property var entries: [
++				{
++					title: Qt.locale().name.startsWith("zh") ? "整机自检" : "Device self-check",
++					desc: Qt.locale().name.startsWith("zh") ? "一键检查系统与硬件" : "Check system and hardware offline",
++					badge: "CHK",
++					page: "SelfCheckView.qml"
++				},
+ 				{
+ 					title: qsTr("Light Show"),
+-					desc: ringctl.bootMode === "off"
++					desc: !ringctl ? "" : ringctl.bootMode === "off"
+ 						? qsTr("Boot LED animation off")
+ 						: qsTr("Boot LED animation: %1").arg(ringctl.bootMode),
+ 					badge: "LED",
+diff --git a/gui/marathon/NetworkPage.qml b/gui/marathon/NetworkPage.qml
+index 0e91e69..7a4bd5c 100644
+--- a/gui/marathon/NetworkPage.qml
++++ b/gui/marathon/NetworkPage.qml
+@@ -9,6 +9,10 @@ import "Style.js" as Style
+ 
+ Flickable {
+ 	id: page
++	readonly property bool watching: visible && Qt.application.state === Qt.ApplicationActive
++	onWatchingChanged: if (netctl) netctl.watch(page, watching)
++	Component.onCompleted: if (netctl) netctl.watch(page, watching)
++	Component.onDestruction: if (netctl) netctl.watch(page, false)
+ 
+ 	readonly property string pageTitle: qsTr("Network")
+ 	contentWidth: width
+diff --git a/meizu20-self-check b/meizu20-self-check
+new file mode 100755
+index 0000000..a48aa88
+--- /dev/null
++++ b/meizu20-self-check
+@@ -0,0 +1,264 @@
++#!/usr/bin/python3
++# SPDX-License-Identifier: GPL-3.0-or-later
++"""Offline, unprivileged Plasma acceptance checks. No raw command output in reports."""
++import argparse
++import fcntl
++import json
++import os
++from pathlib import Path
++import re
++import subprocess
++import tempfile
++import time
++import uuid
++
++PACKAGES = """linux-meizu-meizu20 device-meizu-meizu20 firmware-meizu-meizu20
++meizu20-tools iio-sensor-proxy libcamera libcamera-ipa hexagonrpcd modemmanager
++81voltd callaudiod libfprint neardevil gst-iris-meizu20""".split()
++MARATHON_PACKAGES = """linux-meizu-meizu20 device-meizu-meizu20 firmware-meizu-meizu20
++device-meizu-meizu20-marathon marathon-shell meizu20-tools iio-sensor-proxy-meizu20
++libcamera libcamera-ipa hexagonrpcd-meizu20 modemmanager-meizu20 81voltd libfprint
++tqftpserv-meizu20 gst-iris-meizu20""".split()
++OPTIONAL = {"neardevil": "plasma-mobile", "gst-iris-meizu20": "gst-plugins-good"}
++UNITS = ["ModemManager", "iio-sensor-proxy", "meizu-audio-route", "ringlight-sensor", "meizu-wowlan"]
++VERSION = r"[0-9][A-Za-z0-9._+~-]{0,79}-r[0-9]+"
++
++
++
++def read(path):
++    try:
++        return Path(path).read_text().strip()
++    except (OSError, UnicodeError):
++        return None
++
++
++def installed(data):
++    result = {}
++    for block in (data or "").strip().split("\n\n"):
++        fields = dict(line.split(":", 1) for line in block.splitlines()
++                      if line.startswith(("P:", "V:")))
++        if not fields.get("P") or not fields.get("V") or fields["P"] in result:
++            return None
++        result[fields["P"]] = fields["V"]
++    return result
++
++
++def command(*args):
++    try:
++        proc = subprocess.run(args, capture_output=True, timeout=2, text=True,
++                              env=dict(os.environ, LC_ALL="C", PATH="/usr/bin:/bin:/usr/sbin:/sbin"))
++        if proc.returncode == 0:
++            return proc.stdout.strip()
++    except (OSError, UnicodeError, subprocess.TimeoutExpired):
++        pass
++    return None
++
++
++def hardware(path, run, add):
++    """Only enumerate registered devices. Never open hardware or change power state."""
++    def node(key, label, *patterns):
++        try:
++            found = all(any(path("/").glob(pattern)) for pattern in patterns)
++        except OSError:
++            found = False
++        add("hw." + key, label, "已识别", "已识别" if found else None, "未发现节点或访问受限")
++
++    def names(key, label, pattern, expected):
++        values = [read(f) for f in path("/").glob(pattern)]
++        present = all(any(v and v.startswith(prefix) for v in values) for prefix in expected)
++        add("hw." + key, label, "已识别", "已识别" if present else None, "未发现节点或访问受限")
++
++    drivers = "sys/bus/platform/drivers/"
++    for key, label, patterns in [
++        ("display", "DSI 屏幕与背光", ["sys/class/drm/card*-DSI-*", "sys/class/backlight/*"]),
++        ("gpu", "Adreno 图形处理器", [drivers + "adreno/*.gpu", "dev/dri/renderD*"]),
++        ("storage", "UFS 存储", [drivers + "ufshcd-qcom/*.ufshc", "sys/block/sda"]),
++        ("usb", "USB-C 控制器", ["sys/class/typec/port[0-9]", "sys/class/udc/*"]),
++        ("thermal", "温度传感器", ["sys/class/thermal/thermal_zone*"]),
++        ("wifi", "Wi-Fi 驱动与接口", ["sys/class/ieee80211/phy*/device/driver",
++                                   "sys/class/ieee80211/phy*/device/net/wl*"]),
++        ("bluetooth", "蓝牙", ["sys/class/bluetooth/hci*"]),
++        ("nfc", "NFC", ["sys/class/nfc/nfc*"]),
++        ("ir", "红外发射器", ["dev/meizu-ir", "sys/class/rc/rc*"]),
++        ("finger", "QFS4008 指纹驱动", [drivers + "meizu-qfs4008-trial/qfs4008-trial"]),
++        ("camera", "相机采集控制器", [drivers + "qcom-camss/*.isp", "dev/media*"]),
++        ("audio", "音频播放与录音节点", ["sys/class/sound/pcm*p", "sys/class/sound/pcm*c"]),
++        ("flash", "双环灯控制器", ["sys/class/leds/white:flash_1", "sys/class/leds/white:flash_2"]),
++        ("amps", "双功放驱动", ["sys/bus/i2c/drivers/cs35l45/*-0030", "sys/bus/i2c/drivers/cs35l45/*-0031"]),
++    ]:
++        node(key, label, *patterns)
++    inputs = "sys/class/input/event*/device/name"
++    names("touch", "触摸屏", inputs, ["Goodix Berlin"])
++    names("keys", "电源键与侧键", inputs, ["pmic_pwrkey", "gpio-keys"])
++    names("haptics", "振动马达驱动", inputs, ["aw8697-haptics"])
++    names("power", "电池与 USB 供电", "sys/class/power_supply/*/type", ["Battery", "USB"])
++    names("rtc", "硬件时钟", "sys/class/rtc/*/name", ["rtc-pm8xxx"])
++    names("iris", "Iris 视频编解码", "sys/class/video4linux/*/name", ["qcom-iris-decoder", "qcom-iris-encoder"])
++    for name in ("modem", "adsp", "cdsp"):
++        states = [read(f.parent / "state") for f in path("/sys/class/remoteproc").glob("*/name")
++                  if read(f) == name]
++        state = states[0] if len(states) == 1 else None
++        add("hw." + name, name.upper(), "running", state if state in
++            ("running", "crashed", "offline", "suspended") else None, "检查协处理器状态",
++            "unknown" if state in ("offline", "suspended") else None)
++    for prop, label in [("HasAccelerometer", "加速度计"), ("HasAmbientLight", "环境光传感器")]:
++        value = run("busctl", "--auto-start=no", "get-property", "net.hadess.SensorProxy",
++                    "/net/hadess/SensorProxy", "net.hadess.SensorProxy", prop)
++        add("hw." + prop, label, "可用", {"b true": "可用", "b false": "不可用"}.get(value),
++            "检查传感器服务")
++
++
++def qmi_compatible(directory):
++    # Resolve the installed library without pinning its package release or SONAME.
++    import ctypes
++    try:
++        libraries = {p.resolve(strict=True) for p in directory.glob("libqmi-glib.so.[0-9]*")}
++        if len(libraries) != 1:
++            return None
++        lib = ctypes.CDLL(str(libraries.pop()))
++        return all(hasattr(lib, "qmi_message_loc_register_events_input_set_client_" + suffix)
++                   for suffix in ("string_id", "type"))
++    except (ImportError, OSError):
++        return None
++
++
++def check(root=Path("/"), run=command, progress=lambda _: None):
++    def path(name):
++        return root / name.lstrip("/")
++
++    marathon = path("/usr/share/ringlight/self-check-marathon").exists()
++    packages = MARATHON_PACKAGES if marathon else PACKAGES
++    rows = []
++    group = 0
++    report = dict(schema=4, rows=rows, run=str(uuid.uuid4()),
++                  boot=read(path("/proc/sys/kernel/random/boot_id")), state="running",
++                  date=time.strftime("%Y-%m-%d %H:%M:%S"))
++
++    def add(key, name, want, got, reason="", status=None):
++        if not status:
++            status = "unknown" if None in (want, got) else "pass" if want == got else "fail"
++        rows.append(dict(id=key, group=group, name=name, expected=want or "—", actual=got or "—",
++                         status=status, reason=reason if status in ("fail", "unknown") else ""))
++    progress(report)
++    cmd = read(path("/proc/cmdline"))
++    flag = "marathon.boot=1" if marathon else "nura.boot=1"
++    add("boot", "启动参数", flag,
++        (flag if flag in cmd.split() else "未找到") if cmd else None,
++        "核对启动项")
++    kernel = re.search(r"#(\d+)\b", read(path("/proc/sys/kernel/version")) or "")
++    raw = read(path("/lib/apk/db/installed"))
++    db = installed(raw)
++    package = (db or {}).get(PACKAGES[0], "")
++    revision = re.fullmatch(VERSION, package)
++    want = "#" + str(int(package.split("-r")[-1]) + 1) if revision else None
++    add("kernel", "内核代际", want, kernel[0] if kernel else None,
++        "核对启动镜像与内核包")
++    release = read(path("/proc/sys/kernel/osrelease"))
++    match = None
++    if db and re.fullmatch(r"[0-9][a-zA-Z0-9._+-]*", release or ""):
++        directory = "usr/lib/modules/" + release
++        owner = next((block for block in raw.split("\n\n")
++                      if "\nP:" + PACKAGES[0] + "\n" in "\n" + block), "")
++        try:
++            index = path(directory + "/modules.dep")
++            match = "F:" + directory in owner.splitlines() and index.stat().st_size > 0
++        except FileNotFoundError:
++            match = False
++        except OSError:
++            pass
++    add("modules", "运行内核模块目录", "匹配", None if match is None else
++        "匹配" if match else "不匹配", "检查内核包和模块索引")
++    for p in packages:
++        if db and not marathon and p in OPTIONAL and OPTIONAL[p] not in db:
++            add(p, p, None, "未安装 " + OPTIONAL[p], status="skip")
++            continue
++        got = db.get(p, "缺包") if db else None
++        if got != "缺包" and not re.fullmatch(VERSION, got or ""):
++            got = None
++        add(p, p, "已安装", got, "安装数据库不可读或格式异常" if not got else "核对本地安装包",
++            "unknown" if not got else "fail" if got == "缺包" else "pass")
++    proxy = "iio-sensor-proxy-meizu20" if marathon else "iio-sensor-proxy"
++    for p in (proxy + "-systemd", proxy + "-udev"):
++        add(p, p, "已安装", ("已安装" if p in db else "缺包") if db else None, "核对传感器子包")
++    compatible = qmi_compatible(path("/usr/lib")) if db and "libqmi" in db else False if db else None
++    add("libqmi", "libqmi 定位接口", "可用", None if compatible is None else
++        "可用" if compatible else "不可用", "检查定位接口依赖")
++    progress(report)
++    group = 1
++    for unit in UNITS:
++        state = run("systemctl", "show", "-p", "ActiveState", "--value", unit + ".service")
++        if state not in ("active", "inactive", "failed", "activating", "deactivating", "reloading"):
++            state = None
++        add("service." + unit, unit, "active", state, "稍后复查服务状态",
++            "unknown" if state in ("activating", "deactivating", "reloading") else None)
++        progress(report)
++    failed = run("systemctl", "show", "-p", "NFailedUnits", "--value")
++    count = failed if re.fullmatch("[0-9]+", failed or "") else None
++    add("failed", "失败单元数", "0", count, "查看系统失败单元")
++    old = run("systemctl", "show", "modem-gnss.service", "-p", "LoadState,UnitFileState")
++    fields = dict(s.split("=", 1) for s in (old or "").splitlines() if "=" in s)
++    state = "not-found" if fields.get("LoadState") == "not-found" else fields.get("UnitFileState")
++    known = ("disabled", "masked", "not-found", "enabled", "enabled-runtime")
++    add("legacy", "高通 GNSS 初始化服务 (modem-gnss)", "禁用或不存在", state if state in known else None,
++        "核对 modem-gnss 配置", "pass" if state in known[:3] else "fail" if state in known else "unknown")
++    group = 2
++    prox = run("busctl", "--auto-start=no", "get-property", "net.hadess.SensorProxy",
++               "/net/hadess/SensorProxy", "net.hadess.SensorProxy", "HasProximity")
++    add("prox", "距离传感器", "可用", {"b true": "可用", "b false": "不可用"}.get(prox),
++        "检查传感器服务")
++    pid = run("systemctl", "show", "iio-sensor-proxy.service", "-p", "MainPID", "--value")
++    same = None
++    if re.fullmatch("[1-9][0-9]*", pid or ""):
++        try:
++            same = path("/proc/" + pid + "/exe").samefile(path("/usr/libexec/iio-sensor-proxy"))
++        except OSError:
++            pass
++    add("exe", "传感器进程与磁盘文件", "同一文件", None if same is None else
++        "同一文件" if same else "不同文件", "当前用户无法核实进程文件" if same is None else "检查升级后进程")
++    progress(report)
++    fw = path("/lib/firmware")
++    try:
++        cirrus = str(sum(f.is_file() for f in (fw / "cirrus").iterdir() if not f.name.startswith(".")))
++    except FileNotFoundError:
++        cirrus = "0"
++    except OSError:
++        cirrus = None
++    add("cirrus", "Cirrus 固件件数", "6", cirrus, "核对固件目录")
++    try:
++        files = {f.name for f in fw.iterdir() if f.name in ("spk-music.txt", "rcv-music.txt") and f.is_file()}
++        fast = str(len(files))
++    except OSError:
++        fast = None
++    add("fast", "扬声器与听筒配置件数", "2", fast, "核对音频配置")
++    log = run("journalctl", "-b", "-u", "meizu-audio-route.service", "--no-pager",
++              "-g", "CSPL protection RUNNING", "-n", "1", "-o", "cat")
++    add("cspl", "本次启动音频保护记录", "RUNNING",
++        "RUNNING" if "CSPL protection RUNNING" in (log or "") else None,
++        "未见记录或日志受限，不代表音频实测结果")
++    group = 3
++    hardware(path, run, add)
++    states = {row["status"] for row in rows}
++    report["state"] = "fail" if "fail" in states else "unknown" if "unknown" in states else "pass"
++    return report
++
++
++def save(file, obj):
++    with tempfile.NamedTemporaryFile("w", dir=file.parent, delete=False) as tmp:
++        json.dump(obj, tmp, ensure_ascii=False)
++    os.replace(tmp.name, file)
++
++
++if __name__ == "__main__":
++    parser = argparse.ArgumentParser()
++    parser.add_argument("--service", action="store_true")
++    args = parser.parse_args()
++    if args.service:
++        directory = Path(os.environ["XDG_RUNTIME_DIR"])
++        with (directory / "meizu20-self-check.lock").open("w") as lock:
++            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
++            file = directory / "meizu20-self-check.json"
++            save(file, check(progress=lambda obj: save(file, obj)))
++    else:
++        result = check()
++        print(json.dumps(result, ensure_ascii=False, indent=2))
++        raise SystemExit({"pass": 0, "fail": 1, "unknown": 2}[result["state"]])
+diff --git a/meizu20-self-check.service b/meizu20-self-check.service
+new file mode 100644
+index 0000000..86ad8f7
+--- /dev/null
++++ b/meizu20-self-check.service
+@@ -0,0 +1,9 @@
++[Unit]
++Description=Meizu 20 offline self-check
++
++[Service]
++Type=oneshot
++ExecStart=/usr/bin/meizu20-self-check --service
++TimeoutStartSec=35s
++UMask=0077
++NoNewPrivileges=yes

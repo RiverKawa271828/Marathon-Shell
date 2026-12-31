@@ -155,7 +155,9 @@ impl Server {
             status(&emitter, id, FAILED);
             return id;
         };
-        self.vibrate(effect.0);
+        if !crate::haptics::play_menu(event) {
+            self.vibrate(effect.0);
+        }
         status(&emitter, id, PLAYING);
         let timer = Self::start(id, effect, &emitter);
         self.playing.insert(

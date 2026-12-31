@@ -66,7 +66,7 @@ Item {
     signal idleExpired(string reason)
 
     function acceptUnlock() {
-        HapticManager.medium();
+        HapticManager.unlockFeedback(Security.lastUnlockWasFingerprint());
         fingerprintMatched = true;
         fingerprintReading = false;
         fingerprintMissed = false;
@@ -360,7 +360,8 @@ Item {
 
             Timer {
                 interval: 1000
-                running: lockNowBar.visible && lockNowBar.callStartedAt > 0
+                running: Display.screenOn && lockNowBar.visible && lockNowBar.callStartedAt > 0
+                triggeredOnStart: true
                 repeat: true
                 onTriggered: {
                     lockNowBar.callElapsed = Math.floor((Date.now() - lockNowBar.callStartedAt) / 1000);
@@ -949,8 +950,13 @@ Item {
     Connections {
         function onFingerprintMismatch(message) {
             lockScreen.fingerprintReading = false;
-            HapticManager.heavy();
-            secondBuzz.restart();
+            if (!lockScreen.enabled || !lockScreen.visible)
+                return;
+            secondBuzz.stop();
+            if (!HapticManager.fingerprintMismatch()) {
+                HapticManager.heavy();
+                secondBuzz.restart();
+            }
             lockScreen.fingerprintMissed = true;
             lockScreen.fingerprintNote = message;
             noteTimer.restart();
@@ -1134,7 +1140,7 @@ Item {
         onValueChanged: if (unlockDrag.active || unlockDrag.settling)
             lockScreen.swipeProgress = unlockDrag.progress
         onWillCommitChanged: if (unlockDrag.active)
-            HapticManager.tick()
+            HapticManager.navigation()
         onSettled: {
             if (!unlockDrag.unlocking)
                 return;

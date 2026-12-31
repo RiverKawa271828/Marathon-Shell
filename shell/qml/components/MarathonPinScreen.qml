@@ -205,7 +205,7 @@ Item {
                 return;
             Logger.info("PinScreen", " Authentication successful, hiding spinner");
             pinScreen.authenticating = false;
-            HapticManager.medium();
+            HapticManager.unlockFeedback(Security.lastUnlockWasFingerprint());
             pinScreen.pin = "";
             pinScreen.password = "";
             passwordTextInput.text = "";
@@ -228,7 +228,10 @@ Item {
         }
 
         function onFingerprintMismatch(message) {
-            HapticManager.heavy();
+            if (!pinScreen.enabled || !pinScreen.visible)
+                return;
+            if (!HapticManager.fingerprintMismatch())
+                HapticManager.heavy();
             pinScreen.error = message;
         }
 
@@ -477,7 +480,7 @@ Item {
                             pressFeedback: !MColors.eink
                             takesPress: MColors.eink
                             onActivated: {
-                                HapticManager.light();
+                                HapticManager.pinDigit();
                                 pinScreen.handleInput(pinKey.digit);
                             }
                         }
@@ -524,7 +527,7 @@ Item {
                         pressFeedback: !MColors.eink
                         takesPress: MColors.eink
                         onActivated: {
-                            HapticManager.light();
+                            HapticManager.pinDigit();
                             pinScreen.handleInput("0");
                         }
                     }

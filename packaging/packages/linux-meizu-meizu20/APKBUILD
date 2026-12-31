@@ -27,7 +27,7 @@
 # dropped (-74.3 mW idle), and build/package narrowed to single DTB + Image.
 pkgname=linux-meizu-meizu20
 pkgver=7.4
-pkgrel=222
+pkgrel=223
 _source_tag=v7.4-r193
 _flavor="meizu-meizu20"
 pkgdesc="Mainline kernel for Meizu 20 (SM8550)"
@@ -99,6 +99,8 @@ source="linux-meizu-meizu20-fork-$_source_tag.tar.gz::https://github.com/RiverKa
 	0036-meizu20-sta-idle.patch
 	0037-meizu20-qfs-resolve-supplies.patch
 	0038-meizu20-cx-active-tests.patch
+	0039-meizu20-gt9764-defer-and-ramp.patch
+	0040-meizu20-gn5-defer-shared-ois-supply.patch
 	config-$_flavor.$arch
 	"
 builddir="$srcdir/linux-meizu-meizu20-fork-v$pkgver"
@@ -158,6 +160,8 @@ package() {
 sha512sums="
 03f49b792f1b65e440503a772a9da81601ddb64a877f55e461c5d616de3b8b66b8835bfbd3631479ecf0cc94fa4eb66ee0e7cffae4a8f68940240006e8b4dfca  0037-meizu20-qfs-resolve-supplies.patch
 8a3c04ef7c084cf4b41cf2cd7b3e7506c3c07e0b3ac3111304f4ef3b9d4396ac57c8323d1cfc4cbebd92eca76ad2d10dd06846cc29c2343a6cb9348292466d8b  0038-meizu20-cx-active-tests.patch
+69fca28d97522efb301b2437f8468c3f3e0c858f72cefde09963f14e70fc7a6dfebf24967d6920f63c8c829e1def4a690b3d51cf62b5591f6a03f19787d523e1  0039-meizu20-gt9764-defer-and-ramp.patch
+1a5e7e30ccc7286c07548a9af584f8bd4c83aab49013c1ae09ca879a821d14d4171802c141252eade270881d058a8836b5b5e6c449a37378a8ae50a859b57205  0040-meizu20-gn5-defer-shared-ois-supply.patch
 81f03f4c5a40b709d49b4634b8a512dab1aa94025030e6a1491074f75a4e0367a54da7112e756495a81d1a520da0a193e3c1679fdb1c0df81c2be51856056723  0035-meizu20-ibs-gate-tx.patch
 3908bd4b235183816ea926f0f50f9fa285cebf84abc6b4a23a3fca4a9feaf821fac00fdcab6568c08c0c84c9c031650f2870770c8cdbf2cecbdd9da7566084c3  0036-meizu20-sta-idle.patch
 e8c239d7d3cfe498c666a9f41dc4c9d43f93f04728a55853db227a8a2abfa3b1134fd8cb34e815c1debb8391f7fa62c0e2c86a343d81c941edc07563bbdeec39  0032-meizu20-bt-uart-rx-wake.patch
@@ -188,7 +192,7 @@ b82c187ea755d73241c980da2d3b0f96982b20787ecb228bfeb5cd20c1a0b8792d852ed7d7a7e27d
 1a54c2fdaead9ec26bfa078e600f65a049adeb2e820b6daa3d41859ba2eb758442210260c2ecad1281224d806255934ae811bb8265e46101e70d228588b7a74c  0001-dt-bindings-media-add-giantec-gt9764.patch
 dce5479e63a7542427b4943234e68bff5e029dfeb797cba5b55ab5ee390d5ee99c8ae84db968eaf3b4166f03f6125d2d1f02379c11d444ba5cffb1f2c71a6eb0  0002-meizu20-connect-gn5-focus-lens.patch
 29af26d68221b65ccb3f990201920b037c414dddf133577e6204c9ff80d9559ee5fb4b1904dde4e645ee2b4d5c7abdc42bab4b88c59b722ad07d794170fd3f4e  0003-meizu20-audioreach-voice.patch
-11e89751c5fb79695212c1ff749d9a5677b128605d333ead94398b7633470c13d209ffbd2198d456fe9e6d8770cd812a3a96639c2c14ab2888557d0d685e49cc  0004-meizu20-aw8697-ram-effects.patch
+bfcb37a5207470c596c547f095460505dca4bb7e5043788dee86b7050112053f6f311e8982b19e495c7b7cf008c95832641e768669a43091f5794e7ca5522c53  0004-meizu20-aw8697-ram-effects.patch
 128222efd39c48c09c5a4b189ba9971db6abc99770c7768d9aff86051036fbdc64416a327803b4b104971f0634c7932e82d8b4a95c0b11dca5c722644511f1a0  0005-meizu20-defer-front-flash.patch
 ef03390f37b885ea501fd46366e5ed45d8aed063561498128c593ec5dca63b5fbb2d0fc1e1f0afe188298c11bf849c861221d64ce298991f3e375ce1f83fed2a  0006-meizu20-use-root-port-reset-gpios.patch
 8d7290e7186c2621db559c09ddd6b0cc357de0183fe21ad9a9afb55ceee1b85b3e355e0dcefe8031ab7fda53eda1d3892ce75952aeb1e7d054452dcc0d0f0a76  0007-meizu20-power-cycle-gd2-between-streams.patch

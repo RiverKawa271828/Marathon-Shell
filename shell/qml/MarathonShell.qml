@@ -2584,7 +2584,7 @@ Item {
     Connections {
         function onQuickSettingsOpenChanged() {
             if (UIStore.quickSettingsOpen)
-                HapticManager.tick();
+                HapticManager.navigation();
         }
 
         target: UIStore

@@ -87,6 +87,9 @@ pub mod qobject {
         #[qsignal]
         #[cxx_name = "authenticationSuccess"]
         fn authentication_success(self: Pin<&mut Self>);
+        #[qinvokable]
+        #[cxx_name = "lastUnlockWasFingerprint"]
+        fn last_unlock_was_fingerprint(self: &Security) -> bool;
         #[qsignal]
         #[cxx_name = "authenticationFailed"]
         fn authentication_failed(self: Pin<&mut Self>, reason: &QString);
@@ -267,6 +270,7 @@ pub struct SecurityRust {
     boot_unlocked: bool,
     // An attempt is in flight; another is refused, not raced.
     checking: bool,
+    last_unlock_fingerprint: bool,
     stop_fingerprint: Option<Sender<()>>,
     // Ticks the lockout countdown while set.
     counting_down: Arc<AtomicBool>,
@@ -366,6 +370,10 @@ impl cxx_qt::Initialize for Security {
 }
 
 impl Security {
+    fn last_unlock_was_fingerprint(&self) -> bool {
+        self.last_unlock_fingerprint
+    }
+
     fn auth_mode(&self) -> i32 {
         // SystemPassword 0, QuickPIN 1.
         i32::from(self.has_quick_pin)
@@ -551,6 +559,9 @@ impl Security {
                         }
                     }
                 }
+                // Both the lock screen and the PIN pad handle this signal.
+                self.as_mut().rust_mut().last_unlock_fingerprint =
+                    matches!(secret, Secret::Fingerprint);
                 self.authentication_success();
             }
             Some(message) => self.fail(&message),

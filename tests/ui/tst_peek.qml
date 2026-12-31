@@ -55,6 +55,13 @@ TestCase {
         mouseRelease(peek, x, y + 1, Qt.LeftButton, Qt.NoModifier, 40);
     }
 
+    function test_openFeedbackOnlyOnTransition() {
+        HapticManager.played = [];
+        peek.openPeek();
+        peek.openPeek();
+        compare(HapticManager.played, ["navigation"]);
+    }
+
     function test_shortPullFallsBack() {
         pull(peek.iconsStop * 0.3);
         tryCompare(peek, "peekProgress", 0);

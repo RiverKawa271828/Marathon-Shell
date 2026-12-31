@@ -1,0 +1,18 @@
+# China Mobile 46002 on M2381. Explicit CMNET avoids waiting for provider lookup.
+[connection]
+id=meizu-mobile-data-cmcc
+uuid=2c23e028-5dda-4ade-97a6-3fdc2230320d
+type=gsm
+autoconnect=false
+
+[gsm]
+apn=cmnet
+sim-operator-id=46002
+home-only=true
+
+[ipv4]
+dns-search=cellular
+method=auto
+
+[ipv6]
+method=disabled

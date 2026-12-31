@@ -32,7 +32,7 @@
 # modprobe config to allow both the PAS remoteprocs and IPA to probe.
 pkgname=device-meizu-meizu20-marathon
 pkgver=1.0.0
-pkgrel=45
+pkgrel=48
 pkgdesc="Meizu 20 Marathon session, UI profile and hardware services"
 url="https://github.com/RiverKawa271828/Marathon-Shell"
 arch="aarch64"
@@ -104,11 +104,12 @@ source="device-profile.conf meizu20-shell-session meizu20-eglfs-kms.json
  meizu-sim-watch
  meizu-sim-watch.service
  meizu-sleep-probe
+ meizu-wait-ipa meizu-net-standby meizu-net-standby.service
  cell-keeper.sh cell-keeper.service cell-mm-rescue.sh cell-mm-rescue.service
  cell-switch.sh mm-dial.sh mm-dial.service 10-unlimited-retry.conf
  00-meizu20-net-unmanaged.conf meizu20-resolved-fallback.conf
  meizu20-tftp-root.conf meizu20-sensors-tempjson.conf meizu20-gnss.conf
- meizu-mobile-data-cbnet.nmconnection meizu-mobile-data-cmnet.nmconnection
+ meizu-mobile-data-cbnet.nmconnection meizu-mobile-data-cmnet.nmconnection meizu-mobile-data-cmcc.nmconnection
  meizu-gnss-xtra.c meizu-gnss-qrtr-wait.service meizu-gnss-xtra.service meizu-gnss-xtra.timer
  qbootctl-meizu.service devshell.service
  meizu20-retire-mmrescue.conf meizu-power-config.sh meizu-power-config.service meizu-background-a510.conf
@@ -128,6 +129,21 @@ build() {
 _gnss() {
 	pkgdesc="Meizu 20 GNSS XTRA injection helper"
 	amove usr/libexec/meizu20/meizu-gnss-xtra usr/libexec/meizu20/meizu-call-idle
+}
+
+_mobile_policy() {
+	local units="$pkgdir/usr/lib/systemd/system"
+	install -Dm755 "$srcdir/meizu-wait-ipa" "$pkgdir/usr/lib/meizu20/meizu-wait-ipa"
+	install -Dm755 "$srcdir/meizu-net-standby" "$pkgdir/usr/lib/meizu20/meizu-net-standby"
+	install -Dm644 "$srcdir/meizu-net-standby.service" "$units/meizu-net-standby.service"
+	install -Dm644 "$srcdir/cell-keeper.service" "$units/cell-keeper.service"
+	mkdir -p "$units/multi-user.target.wants"
+	ln -s ../meizu-net-standby.service "$units/multi-user.target.wants/"
+	install -Dm755 "$srcdir/cell-keeper.sh" "$pkgdir/usr/lib/meizu20/cell-keeper.sh"
+	install -Dm644 "$srcdir/10-unlimited-retry.conf" \
+		"$pkgdir/usr/lib/systemd/system/rmtfs.service.d/10-unlimited-retry.conf"
+	install -Dm644 "$srcdir/00-meizu20-net-unmanaged.conf" \
+		"$pkgdir/usr/lib/NetworkManager/conf.d/00-meizu20-net-unmanaged.conf"
 }
 
 package() {
@@ -259,7 +275,7 @@ package() {
 	install -Dm755 "$srcdir/nm-initrd-generator.sh" \
 		"$pkgdir/etc/systemd/system-generators/nm-initrd-generator.sh"
 
-	# Cellular: keeper = registration self-heal; mm-rescue = boot-time
+	# Cellular: keeper = dual-SIM boot setup; mm-rescue = boot-time
 	# MM failed-state rescue; data plane = NM standard form (the gsm
 	# profiles autoconnect), mm-dial ships for manual rescue only.
 	for tool in meizu-cell-health meizu-sim-watch meizu-sleep-probe; do
@@ -272,20 +288,16 @@ package() {
 	mkdir -p "$units/sleep.target.wants" "$units/multi-user.target.wants"
 	ln -s ../meizu-cell-resume.service "$units/sleep.target.wants/"
 	ln -s ../meizu-sim-watch.service "$units/multi-user.target.wants/"
-	install -Dm755 "$srcdir/cell-keeper.sh" "$pkgdir/usr/lib/meizu20/cell-keeper.sh"
+	_mobile_policy
 	install -Dm755 "$srcdir/cell-mm-rescue.sh" "$pkgdir/usr/lib/meizu20/cell-mm-rescue.sh"
 	install -Dm755 "$srcdir/mm-dial.sh" "$pkgdir/usr/lib/meizu20/mm-dial.sh"
 	install -Dm755 "$srcdir/cell-switch.sh" "$pkgdir/usr/bin/cell-switch.sh"
-	install -Dm644 "$srcdir/10-unlimited-retry.conf" \
-		"$pkgdir/usr/lib/systemd/system/rmtfs.service.d/10-unlimited-retry.conf"
-	install -Dm644 "$srcdir/00-meizu20-net-unmanaged.conf" \
-		"$pkgdir/usr/lib/NetworkManager/conf.d/00-meizu20-net-unmanaged.conf"
 	install -Dm644 "$srcdir/meizu20-resolved-fallback.conf" \
 		"$pkgdir/usr/lib/systemd/resolved.conf.d/meizu20-fallback-dns.conf"
 	# The gsm profiles live in the distro keyfile dir, not /etc: NM
 	# autoconnects them all the same, and a release image must not bake
 	# connections into /etc (check-release-image.sh gate).
-	for nmprof in meizu-mobile-data-cbnet meizu-mobile-data-cmnet; do
+	for nmprof in meizu-mobile-data-cbnet meizu-mobile-data-cmnet meizu-mobile-data-cmcc; do
 		install -Dm600 "$srcdir/$nmprof.nmconnection" \
 			"$pkgdir/usr/lib/NetworkManager/system-connections/$nmprof.nmconnection"
 	done
@@ -358,7 +370,7 @@ package() {
 		meizu-quiet meizu-grow-rootfs meizu-power-config \
 		meizu-dsp-mount devshell meizu-sensorspd meizu-sensors-ready \
 		meizu-sensors-barrier meizu-bind-nfc-haptics meizu-sndcard-bind \
-		meizu-audio-route meizu-call-audio cell-keeper mm-dial cell-mm-rescue \
+		meizu-audio-route meizu-call-audio mm-dial cell-mm-rescue \
 		meizu-gnss-qrtr-wait meizu-gnss-xtra; do
 		install -Dm644 "$srcdir/$u.service" "$pkgdir/usr/lib/systemd/system/$u.service"
 	done
@@ -372,10 +384,14 @@ package() {
 }
 
 sha512sums="
+cbbfd47408bb348d2badc73d363a49b6b73fe116133d07158aefa7a5508575f776704a151e944cb74a7731ac48eb6c804e68ec565bc1bee7bc46dba956b69f72  meizu-mobile-data-cmcc.nmconnection
+9058fcffc5ee2a83571f8565ca6b3be9c6fa4b33f130da2d8f16649f068b03d250063026310e0ee8b845f46e04d5c58186e8434728944da1f595e360d8a34849  meizu-wait-ipa
+ed0b793ca0719efb19e19f407fe940f2e664916a25d7205550efe09f52dd9381e77728cd09f10f87cfd26927040eb38fac4f06b8729a16b5c773ba3df377da99  meizu-net-standby.service
+bc06c3c8208daf06646764ed087880472bf5ff686d3dcdb1f1eab7cd2e57813369caa27a1defccddbf214c051181ae5fdf95a0f27f68b9b255d45cceb28a8c42  meizu-net-standby
 468d9ce1131a09337a22d364f73551d7749cc34972ba369cfc5c078081263604b362af240142dd871072122aa6ed3ad9893509131da6d13e2bc8ce9c164a8253  meizu-call-idle.c
 d721f3fdc304d4f4df14655143690c3736d41087939f4136e6916ef5502381c5b584be2b6e7dffc3c17e78fe32503bda86bc71d68397abf07d51ce8a85bd319d  meizu-sleep-probe
-9fbee4495a0a6069663a12ef2450325e90724cc93950a29814c111fa14665d096a50c69ca6395e0f8cfad3aedebbb4926a4a791f8463ae3eb339fd801b8deb5e  meizu-sim-watch.service
-7b47df4381c5ab8e1e7844858d5ba796ab6f1ba460eb245a124264d01039201f02f6b977b196992695f6955b736bcb232651ed97e0fb3aa378bf8b67b32b2e22  meizu-sim-watch
+3516bb717f9857d53a53846216dc9e906aa1a9e0bddcc3dec9d7e95625a453f7dea9ea4b9712a2ff226fcfefbf99c0ef3e9558d1b8fa27c00120ed5232cbc9b9  meizu-sim-watch.service
+c6e685bf8720daa49dca58700569cbaab2a8ac550c02fd69faa760b9f13adf9f5219095ff4ea4559fe4d8a8e2e9ed8bca05cd25e5864b888ca196b68174086d9  meizu-sim-watch
 7cf061b6a01c16b5b99952a97aa82821337e47fd0eb35fbb56570b57ee090f0c1fe9b94214f2957301d98a65a748ba0276db122f4ddfe2a8e07b88f0e7083eb4  meizu-cell-check.service
 cafabd6a41539551542df30ffbaab7beacd718809df445640ad97c5c5f8a7d63e94b2d2297a59ec999f96d1eb26f9f19b8618a3899f496ddba3009ec7c6f7f17  meizu-cell-resume.service
 33f87a0b53239d31f927a48a27923f5c2cc8fdea90d4764bbccf0cf49b0016292b4e6a8bf283003f5326c66ae4750934440723cf4321cfca29f71c62a4740cf5  meizu-cell-health
@@ -438,15 +454,15 @@ aa684e2cb113d7abe78b45935d52b9bf38b0660198ae43be3ad4d7176f4ad7eaa9ad974a574bb2af
 210e6694e0373e5d4f3615fa667e4f884dd48a9a375962fb30071f13d5190375f6ea5b2b7b2e593d7fa58a4f56855e0a9d2d1813c3e943bc9df48c89fab5bb2f  meizu20-uinput.conf
 75dce58f57c82fd4558f98d877069f610b506d9d2696353af57ad5149be7dcaa08bef1d6d71a56aea209bc4d74ac98aa32929ff6ab1282cc2aa2c91092612cd7  meizu20-remoteproc.conf
 6c99adc35a7c5d96808ce2f4344550023c43030efb7485f0b06737fceb42247aa4d004d1fd5c4843a53ad19d69ca410502f709f930c2cb9bf1cf06b20e0416df  nm-initrd-generator.sh
-db01bd2824ccd259a0f5abf3c6476c20e702d20e2d726e64dd4138e97801567ae8dfbd3eaec791565ce140097083c0fc35bdce6a05301dcca6d46c8acd55a990  cell-keeper.sh
-ce94bef84bd129f01227649d42cf5553f46beb2aabc036adfad85e56c92d4b6b4a410c02fd374a0db3386bb3dbefce1c1de810717312ad87767a8f11d1055211  cell-keeper.service
-7cee95f7ef188fe53146fbf69a1f179cd5e98fde8347ae1a16092637763c65d954f7671fbd42dce7076acbb45ed3cfd7b78db2896fbe35ce53bd59753d46fe3d  cell-mm-rescue.sh
+b60f6ff3fc82aa27adcc29f381c0ab2f000083e55005194de977b73ad404a46a23db4cf68bdccdacf12c8c610dd04e1297c8164c1d470e17883ae53b2de9948f  cell-keeper.sh
+188348400a84e883d510f038c200cf839193719a7be588a9713496edd489e7d9d7d469c0513365839f3285eafd1a2fec7e76595f0581ae6d94bfcad4a9c4252b  cell-keeper.service
+4f9b0fdac8c123ba4568f862756c5d9ba1bff41257daf3bbc2e5587e6f42bb584b4602ca3fca0b69b2c3a166591e8873336e9024b50e83523f74713b3e0e5e97  cell-mm-rescue.sh
 50f76a1b3a07e6024745ceacc686ec3ac591774ef31a1798ec32fa45342b8231cc210bcbe3ab7d3ca8442ac2ac7550b1c37d34b81e67dba9e3b96546b6230cdb  cell-mm-rescue.service
-5ac57ec600a8bb2dab55297c6191c09e935966fb7c93eebd0a1636f237907cb2ff9aaf95aabcbb41328ff34a9435da9d5ef52b3fa20f4fd86dde7e92a78624b6  cell-switch.sh
-dbf2d1c1ee587d39a6b7cf63233a587ad99341596735c6db4a8eda647c23e9ca9c0b7997e8ef5c7d0a2f576e8e1be3c9908783557efea0b9ba1527a83e12725a  mm-dial.sh
+4ee422ee3cc9758138d0a54ddb837471db08795efdff18c9b6518515a830500c0bfc1aaf932bc289ebf690b52f69ce29bc9f22806b99c106d4643c8f2f007aba  cell-switch.sh
+e9dea5f31c48889df00eecac9890f5dd33a49a4cb43734d586e113fbbd5537f09b221de194a60e9486da6750fc314d478dd516f60d65d0a23f555ce2f248eee8  mm-dial.sh
 d1835c1db6fa1d8c5e963edbc7921a4987268e9785a6c314917463b2a3da30fb7634068d8a4b408169d08ae67b20e9f362030e3c4527809174b2834dbbb2e5a3  mm-dial.service
-d2d7ab5a091bb2bac791497d462e6a9ea01f5a335c37becf77a50849c4d20885e7cfda86544a2047d6a995370c0e496ec8188dfcd73f6913068a3159ff557de1  10-unlimited-retry.conf
-2a19289ecec6ef5c6f7de694b96bcc2664d09cae9597daf8f08446bdf9f83d4e4e5b28bcd073b0f42f55ad64cad397244d00da42758bf0c54c05dec4bbe07eda  00-meizu20-net-unmanaged.conf
+cc0618aaecdcf2052ad953f232ad5fa007f50cd3b5b983ed6943fc3d1f0c9795a1fdef8b101b97e15d2d98224f0520430e4d6ba1f4d6bbf5794863b00a5aef9a  10-unlimited-retry.conf
+4314b553127203338169e97f61fda7dee5b0b6233c4ce552c001e0e94b8369026f80de7a7c7f4c968d9167fca4bfde9aa0c3710447791e3bce211c7989712fe6  00-meizu20-net-unmanaged.conf
 e5f0783b40cb7d304ff3da2ed5f7f9a658029c2c0a91976ad08fe9b9447b0c022aba174707f5cb6da9b137a7b60aefc112face4902ddeafc22ee73fb13cacb84  meizu20-resolved-fallback.conf
 877a424cd96715ee647c0324755c66a72068a9293f549303e37d1f907fdf6c0ff35e98691a847823481a605e534d93e61dc8086160de3b1cc6716aa91ae31704  meizu20-tftp-root.conf
 93733153b93ad2d1149f26841978e38360189a29565899d24c578e91e99192d99c0add9a25697ce32db418c8bb1269db1f19c7a1f6c736da215be0f5b174abc5  meizu20-sensors-tempjson.conf

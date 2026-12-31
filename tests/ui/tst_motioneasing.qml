@@ -1,6 +1,7 @@
 import QtQuick
 import QtTest
 import MarathonOS.RealMotion as Real
+import MarathonOS.Shell
 
 TestCase {
     id: root
@@ -8,6 +9,28 @@ TestCase {
     name: "MotionEasing"
 
     property real value: 0
+
+    property bool requested: true
+    readonly property bool animating: Real.MMotion.gate(requested)
+
+    function test_screenOffStopsMotion() {
+        const previous = Display.screenOn;
+        try {
+            Display.screenOn = true;
+            compare(animating, !Real.MMotion.reduceMotion);
+            Display.screenOn = false;
+            compare(animating, false);
+            Display.screenOn = true;
+            compare(animating, !Real.MMotion.reduceMotion);
+            Display.screenOn = false;
+            requested = false;
+            Display.screenOn = true;
+            compare(animating, false);
+        } finally {
+            requested = true;
+            Display.screenOn = previous;
+        }
+    }
 
     function sample(curve, progress) {
         anim.easing.bezierCurve = curve;

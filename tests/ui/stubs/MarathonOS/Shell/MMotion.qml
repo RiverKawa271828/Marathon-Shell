@@ -41,7 +41,7 @@ QtObject {
     }
     // As the shell's: reduced motion stops the decorative animations.
     function gate(running) {
-        return !reduceMotion && running;
+        return !reduceMotion && running && Display.screenOn;
     }
     function exitDurationFor(role) {
         return 0;
