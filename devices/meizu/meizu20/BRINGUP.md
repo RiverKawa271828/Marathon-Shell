@@ -253,7 +253,7 @@ The overlay is the device's only rootfs-level seam. It should ship:
 | `meizu-audio-route.service` | verify the UCM protected path after ASoC registration |
 | UCM `MEIZU20/HiFi.conf` | Speaker/Earpiece/Mic1/Mic2, carried from nura |
 | `meizu20-sensorspd.service` + udev trigger | hexagonrpcd sensorspd on `/dev/fastrpc-adsp`; `ACCEL_MOUNT_MATRIX` 180° |
-| `meizu20-sensors-ready.service` | wait for SSC, restart the forked iio-sensor-proxy |
+| `iio-sensor-proxy.service` | FastRPC udev activation, QRTR service 400 discovery, then publish the sensor list over D-Bus independently of greetd |
 | `meizu20-wowlan.service` | `iw dev wlan0 wowlan enable magic-packet` at boot |
 | `meizu20-gnss-qrtr-wait.service` | start ModemManager only after the LOC QRTR service appears |
 | `meizu20-gnss-xtra.timer` | XTRA injection (boot + 12 h) |

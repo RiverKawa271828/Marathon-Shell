@@ -106,13 +106,20 @@ for aport in "$@"; do
     have=$(printf '%s\n' "$db" | awk -v p="$aport" '/^P:/ { n = substr($0, 3) } /^V:/ && n == p { print substr($0, 3) }')
     if [ "$have" = "$want" ]; then echo "ok   package: $aport $have"; else bad "package: $aport is '${have:-not installed}', its aport is $want"; fi
     if [ "$aport" = device-meizu-meizu20-marathon ]; then
-        for unit in devshell.service qbootctl-meizu.service meizu-{touch,amps,retimer,bind-nfc-haptics,sndcard-bind,noswr}.service; do
+        for unit in devshell.service qbootctl-meizu.service meizu-{touch,amps,retimer,bind-nfc-haptics,sndcard-bind,noswr,sensors-ready,sensors-barrier}.service; do
             for base in /usr/lib/systemd/system /etc/systemd/system "$CONFEXT/etc/systemd/system"; do
-                if exists "$base/$unit" || exists "$base/multi-user.target.wants/$unit" || exists "$base/sysinit.target.wants/$unit"; then
+                if exists "$base/$unit" || exists "$base/multi-user.target.wants/$unit" ||
+                   exists "$base/sysinit.target.wants/$unit" || exists "$base/graphical.target.wants/$unit"; then
                     bad "meizu20: retired unit $unit under $base"
                 fi
             done
         done
+        if exists /usr/lib/systemd/system/multi-user.target.wants/iio-sensor-proxy.service; then
+            bad "meizu20: login must not wait for SSC discovery"
+        fi
+        cat_img /usr/lib/systemd/system/iio-sensor-proxy.service |
+            grep -Fx 'Environment=MEIZU_WAIT_FOR_SSC=1' >/dev/null ||
+            bad "meizu20: missing QRTR sensor activation"
         exists /usr/lib/systemd/system/qbootctl.service ||
             bad "meizu20: missing boot slot marker from qbootctl-systemd"
         cat_img /usr/lib/systemd/system-preset/50-device-meizu-meizu20-marathon.preset |
@@ -173,7 +180,7 @@ for aport in "$@"; do
         if ! cat_img "/usr/lib/modules/$kernel_release/modules.builtin" | grep -Fx 'kernel/drivers/i2c/busses/i2c-qcom-geni.ko' >/dev/null; then
             bad "meizu20: GENI I2C is not built in"
         fi
-        for script in meizu-{touch-load,amps-load,bind-988000,bind-nfc-haptics,sndcard-bind}.sh; do
+        for script in meizu-{touch-load,amps-load,bind-988000,bind-nfc-haptics,sndcard-bind,sensors-ready,sensors-barrier}.sh; do
             if exists "/usr/lib/meizu20/$script"; then bad "meizu20: retired script $script"; fi
         done
         module="/usr/lib/modules/$kernel_release/kernel/drivers/media/i2c/dw9768.ko"

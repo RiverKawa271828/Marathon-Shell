@@ -13,9 +13,6 @@ enable meizu-grow-rootfs.service
 enable meizu-power-config.service
 # read-only dsp mount feeding the audiopd file service.
 enable meizu-dsp-mount.service
-# sensors readiness gate + accel-ready barrier (greetd holds for it).
-enable meizu-sensors-ready.service
-enable meizu-sensors-barrier.service
 # Verify UCM after the kernel attaches the sound card.
 enable meizu-audio-route.service
 # QFS4008 fingerprint: HAL owns the TA/trial-module setup; fprintd runs

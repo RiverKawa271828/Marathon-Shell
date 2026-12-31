@@ -12,20 +12,26 @@ if grep -q 'systemctl unmask' meizu-wowlan.service; then exit 1; fi
 grep -Fxq 'CONFIG_I2C_QCOM_GENI=y' ../linux-meizu-meizu20/config-meizu-meizu20.aarch64
 if grep -Eq 'blacklist[[:space:]]+i2c[-_]qcom[-_]geni' ../device-meizu-meizu20/modprobe.conf; then exit 1; fi
 if grep -En '/drivers_autoprobe|/drivers_probe|/drivers/[^/]+/(un)?bind' ./*.sh ./*.service; then exit 1; fi
-for u in touch amps retimer bind-nfc-haptics sndcard-bind noswr; do
+for u in touch amps retimer bind-nfc-haptics sndcard-bind noswr sensors-ready sensors-barrier; do
     test ! -e "meizu-$u.service"
     if grep -Fq "meizu-$u.service" "$preset" APKBUILD; then exit 1; fi
 done
 
+# A Type=dbus dependency here would indirectly block login again.
+if grep -Fq 'multi-user.target.wants/iio-sensor-proxy.service' APKBUILD; then exit 1; fi
+grep -Fq 'SYSTEMD_WANTS}="meizu-sensorspd.service"' 72-meizu20-fastrpc-sensorspd.rules
+
 # Run only the isolated symlink migration against a disposable filesystem.
-mkdir "$work/wants" "$work/vendor" "$work/sysinit"
+mkdir "$work/graphical" "$work/wants" "$work/vendor" "$work/sysinit"
 sed -n '/^wants=/,/^done$/p' *.post-install |
-    sed "s|/etc/systemd/system/multi-user.target.wants|$work/wants|g;s|/etc/systemd/system/sysinit.target.wants|$work/sysinit|g;s|/usr/lib/systemd/system|$work/vendor|g" > "$work/migrate"
+    sed "s|/etc/systemd/system/multi-user.target.wants|$work/wants|g;s|/etc/systemd/system/sysinit.target.wants|$work/sysinit|g;s|/etc/systemd/system/graphical.target.wants|$work/graphical|g;s|/usr/lib/systemd/system|$work/vendor|g" > "$work/migrate"
 cd "$work/wants"
 for unit in devshell.service qbootctl-meizu.service; do
     ln -s "$work/vendor/$unit" "$unit"
 done
 ln -s "$work/vendor/meizu-noswr.service" "$work/sysinit/meizu-noswr.service"
+ln -s "$work/vendor/meizu-sensors-ready.service" meizu-sensors-ready.service
+ln -s "$work/vendor/meizu-sensors-barrier.service" "$work/graphical/meizu-sensors-barrier.service"
 ln -s "$work/vendor/meizu-touch.service" meizu-touch.service
 if sh "$work/migrate"; then exit 1; fi
 test -L qbootctl-meizu.service
@@ -33,6 +39,8 @@ touch "$work/vendor/qbootctl.service"
 sh "$work/migrate"
 test -f qbootctl.service
 test ! -L meizu-touch.service
+test ! -L meizu-sensors-ready.service
+test ! -L "$work/graphical/meizu-sensors-barrier.service"
 test ! -L "$work/sysinit/meizu-noswr.service"
 test ! -L qbootctl-meizu.service
 test ! -L devshell.service

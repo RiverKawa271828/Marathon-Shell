@@ -1,0 +1,150 @@
+Subject: meizu20: discover SSC on QRTR announcement before exposing SensorProxy
+
+The FastRPC device exists well before QMI service 400. Subscribe to the
+kernel lookup instead of racing the DSP or blocking the login session.
+Complete coldplug before clients can read the public sensor properties.
+
+--- a/src/iio-sensor-proxy.c
++++ b/src/iio-sensor-proxy.c
+@@ -33,6 +33,55 @@
+ #include "orientation.h"
+ 
+ #include "iio-sensor-proxy-resources.h"
++
++#ifdef HAS_LIBSSC
++#include <sys/socket.h>
++#include <linux/qrtr.h>
++
++/* FastRPC appears before the sensor PD publishes QMI SSC. A lookup
++ * returns existing servers and future announcements on the same socket.
++ * systemd bounds startup. No desktop unit waits for this service. */
++static gboolean
++wait_for_ssc (void)
++{
++	const guint32 service = GUINT32_TO_LE (400);
++	struct qrtr_ctrl_pkt pkt = { .cmd = GUINT32_TO_LE (QRTR_TYPE_NEW_LOOKUP),
++				      .server.service = service };
++	struct sockaddr_qrtr ns = { 0 };
++	socklen_t len = sizeof ns;
++	int fd = socket (AF_QIPCRTR, SOCK_DGRAM | SOCK_CLOEXEC, 0);
++	gboolean ready = FALSE;
++
++	if (fd < 0)
++		return FALSE;
++	if (getsockname (fd, (struct sockaddr *) &ns, &len) < 0)
++		goto out;
++	ns.sq_port = QRTR_PORT_CTRL;
++	if (sendto (fd, &pkt, sizeof pkt, 0, (struct sockaddr *) &ns, len) < 0)
++		goto out;
++	for (;;) {
++		struct sockaddr_qrtr src = { 0 };
++		ssize_t n;
++
++		len = sizeof src;
++		n = recvfrom (fd, &pkt, sizeof pkt, 0, (struct sockaddr *) &src, &len);
++		if (n < 0 && errno == EINTR)
++			continue;
++		if (n < 0)
++			break;
++		if (n == sizeof pkt && src.sq_port == QRTR_PORT_CTRL &&
++		    src.sq_node == ns.sq_node &&
++		    pkt.cmd == GUINT32_TO_LE (QRTR_TYPE_NEW_SERVER) &&
++		    pkt.server.service == service && pkt.server.port != 0) {
++			ready = TRUE;
++			break;
++		}
++	}
++out:
++	close (fd);
++	return ready;
++}
++#endif
+ 
+ #define SENSOR_PROXY_DBUS_NAME          "net.hadess.SensorProxy"
+ #define SENSOR_PROXY_DBUS_PATH          "/net/hadess/SensorProxy"
+@@ -773,6 +822,8 @@
+ 	exit (0);
+ }
+ 
++static void discover_sensors (SensorData *data);
++
+ static void
+ bus_acquired_handler (GDBusConnection *connection,
+ 		      const gchar     *name,
+@@ -813,14 +864,14 @@
+ 		data->clients[i] = create_clients_hash_table ();
+ 
+ 	data->connection = g_object_ref (connection);
+-}
+-
+-static void
+-name_acquired_handler (GDBusConnection *connection,
+-		       const gchar     *name,
+-		       gpointer         user_data)
+-{
+-	SensorData *data = user_data;
++	/* g_bus_own_name requests the public name after this callback returns.
++	 * Do not expose transient HasAccelerometer=false during coldplug. */
++	discover_sensors (data);
++}
++
++static void
++discover_sensors (SensorData *data)
++{
+ 	PropertiesMask initial_properties = PROP_ALL;
+ 	PropertiesMask initial_compass_properties = PROP_ALL_COMPASS;
+ 	guint i;
+@@ -881,7 +932,7 @@
+ 	return;
+ 
+ bail:
+-	data->ret = 0;
++	data->ret = EXIT_FAILURE;
+ 	g_message ("No sensors or missing kernel drivers for the sensors. Exiting");
+ 	g_main_loop_quit (data->loop);
+ }
+@@ -908,7 +959,7 @@
+ 					SENSOR_PROXY_DBUS_NAME,
+ 					flags,
+ 					bus_acquired_handler,
+-					name_acquired_handler,
++					NULL,
+ 					name_lost_handler,
+ 					data,
+ 					NULL);
+@@ -1282,6 +1333,15 @@
+ 		g_debug ("Starting iio-sensor-proxy version "VERSION);
+ 	}
+ 
++#ifdef HAS_LIBSSC
++	if (g_getenv ("MEIZU_WAIT_FOR_SSC")) {
++		if (!wait_for_ssc ()) {
++			g_warning ("Cannot subscribe to the SSC service");
++			return EXIT_FAILURE;
++		}
++		g_message ("SSC service available, discovering sensors");
++	}
++#endif
+ 	data = g_new0 (SensorData, 1);
+ 	data->previous_orientation = ORIENTATION_UNDEFINED;
+ 	data->previous_tilt = TILT_UNDEFINED;
+--- a/data/iio-sensor-proxy.service.in
++++ b/data/iio-sensor-proxy.service.in
+@@ -1,7 +1,17 @@
+ [Unit]
+ Description=IIO Sensor Proxy service
+ 
++# FastRPC udev activation runs independently of the desktop.
++After=meizu-sensorspd.service
++Wants=meizu-sensorspd.service
++StartLimitIntervalSec=120
++StartLimitBurst=4
++
+ [Service]
++Environment=MEIZU_WAIT_FOR_SSC=1
++TimeoutStartSec=75
++Restart=on-failure
++RestartSec=3
+ Type=dbus
+ BusName=net.hadess.SensorProxy
+ ExecStart=@libexecdir@/iio-sensor-proxy

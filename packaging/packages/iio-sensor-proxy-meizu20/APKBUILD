@@ -13,13 +13,14 @@
 # 0008 = temporal vote (round 139, user: STILL too sensitive): a candidate
 # orientation must hold 400ms before commit — upstream committed on a
 # single sample; this is the last missing piece of the Android trio.
+# 0009 waits for the SSC QRTR announcement without holding up greetd.
 # Device-scoped fork: provides iio-sensor-proxy and replaces Alpine's
 # daemon and its systemd/udev splits, but only the Meizu 20 overlay
 # depends on it, so no other device's image can pick it up.
 maintainer="ri <ri@example.com>"
 pkgname=iio-sensor-proxy-meizu20
 pkgver=3.9
-pkgrel=10
+pkgrel=11
 pkgdesc="IIO sensors to D-Bus proxy with the Meizu 20 SSC fixes"
 url="https://gitlab.freedesktop.org/hadess/iio-sensor-proxy"
 arch="all"
@@ -37,6 +38,7 @@ makedepends="
 	meson
 	polkit-dev
 	libssc-dev
+	linux-headers
 	"
 subpackages="$pkgname-openrc $pkgname-systemd $pkgname-udev $pkgname-dbg"
 # Alpine mirrors the exact upstream archive. GitLab can return an HTML page to CI.
@@ -48,6 +50,7 @@ source="https://distfiles.alpinelinux.org/distfiles/v3.24/iio-sensor-proxy-$pkgv
 	0006-iio-sensor-proxy-broadcast-sensor-availability.patch
 	0007-iio-sensor-proxy-orientation-hysteresis.patch
 	0008-iio-sensor-proxy-orientation-hold-vote.patch
+	0009-meizu20-discover-ssc-before-owning-bus-name.patch
 	iio-sensor-proxy-meizu20.trigger
 	"
 
@@ -72,6 +75,7 @@ package() {
 }
 
 sha512sums="
+f94059be3d2e7deb9603de4dc3a8b3f34d7aeec8619b6313fc4adc2f144d6bd398a729de46b3edaca00c5add284bbaed3150c8c605d4de81d300b41e39b8fb8b  0009-meizu20-discover-ssc-before-owning-bus-name.patch
 a89c842f8db2a1a36c1c7c990434bb57fd905224459170cba2ec56e79f1272acc4cac4221937704d5e9247f957d86fde716d25e2d1ccb80d88fa643b47edfda6  iio-sensor-proxy-$pkgver.tar.gz
 b25df94e249ca46fe96926e5a866c20dc913fa52a2d9259fb7a3594861c6b2f246fc7fef8a21f5b021f3a71401f734ae27210137b0b1917a7daaffb5e3221f2e  iio-sensor-proxy.initd
 0ec9c31e5438074488af8d7c2fa52fe5b17f627b54442a9ceb222f435dd7b633eb8dc63fed91e4c221699a89c8ef64349225e9dd4fb2182fa05c816b577951c1  0003-iio-sensor-proxy-start-preclaimed-coldplug-sensor.patch
