@@ -75,8 +75,7 @@ def snapshot(root=Path("/")):
         fields(debug / "clk" / name, "clk_prepare_count clk_enable_count", name, state)
     for folder in (debug / "bluetooth").glob("hci*/ibs"):
         name = folder.parent.name
-        fields(folder, "tx_vote rx_vote tx_ibs_state rx_ibs_state tx_idle_delay wake_retrans "
-               "idle_tx_enabled",
+        fields(folder, "tx_vote rx_vote tx_ibs_state rx_ibs_state tx_idle_delay wake_retrans",
                name, state)
         fields(folder, "ibs_sent_sleeps ibs_recv_sleeps ibs_sent_wakes ibs_recv_wakes "
                "ibs_sent_wake_acks ibs_recv_wake_acks votes_on votes_off idle_tx_gates", name, counters)
@@ -84,7 +83,6 @@ def snapshot(root=Path("/")):
     # current_link_speed would access hardware during an idle measurement.
     wlan = root / "sys/bus/pci/devices/0000:01:00.0"
     if read(wlan / "vendor") == "0x17cb" and read(wlan / "device") == "0x1107":
-        fields(root / "sys/module/ath12k/parameters", "meizu20_sta_idle_ms", "wlan", state)
         fields(wlan / "link", "l0s_aspm l1_aspm l1_1_aspm l1_2_aspm l1_1_pcipm l1_2_pcipm clkpm",
                "wlan.link", state)
         fields(wlan / "power", "runtime_status control wakeup", "wlan", state)

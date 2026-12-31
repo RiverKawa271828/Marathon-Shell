@@ -294,6 +294,20 @@ def verify_file(path, record):
     require(actual == expected, '文件与 APK 记录不符 ' + str(path))
 
 
+def link_target(name, info, files):
+    """Accept local aliases and same-name systemd wants links only."""
+    links = re.findall(rb'^\s*Fast link dest: "([^"]+)"\s*$', info, re.M)
+    require(len(links) == 1, '无法读取短链接 ' + name)
+    target = links[0].decode('ascii')
+    if re.fullmatch(r'[a-zA-Z0-9._+-]+', target) and target not in ('.', '..'):
+        return target
+    unit = re.fullmatch(r'usr/lib/systemd/system/[a-zA-Z0-9_.@+-]+\.target\.wants/'
+                        r'([a-zA-Z0-9_.@+-]+\.service)', name)
+    require(unit and target == '../' + unit[1] and
+            'usr/lib/systemd/system/' + unit[1] in files, '不支持的系统链接 ' + name)
+    return target
+
+
 def plan(root, folder, work, new, hashes, stage=False):
     esp = unpack(folder, hashes, work)
     image = work/'root.ext4'
@@ -348,8 +362,7 @@ def plan(root, folder, work, new, hashes, stage=False):
         mode, _ = metadata(after[name])
         if mode == 0o777:
             info = subprocess.check_output(['debugfs','-R','stat /'+name,image],stderr=subprocess.PIPE)
-            link, = re.findall(rb'Fast link dest: "([a-zA-Z0-9._+-]+)"',info)
-            dest.symlink_to(link.decode())
+            dest.symlink_to(link_target(name, info, after))
         else:
             commands.append(f'dump /{name} {name}\n')
     subprocess.run(['debugfs','-f','-',image], cwd=new, input=''.join(commands), text=True,

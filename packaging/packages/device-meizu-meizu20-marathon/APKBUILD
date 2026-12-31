@@ -26,20 +26,23 @@
 # mesa is Alpine's stock (no fork): this is a freedreno/Adreno device and
 # the fork's only functional patch is panfrost/Q25-specific (jolla posture;
 # the fork stays in the tree for the Q25 and the MP01).
-# The install hooks shadow mkinitfs's no-firmware.conf in the rootfs
+# The install hooks shadow the initramfs package's no-firmware.conf in the rootfs
 # modprobe config to allow both the PAS remoteprocs and IPA to probe.
 pkgname=device-meizu-meizu20-marathon
 pkgver=1.0.0
-pkgrel=53
+pkgrel=64
 pkgdesc="Meizu 20 Marathon session, UI profile and hardware services"
 url="https://github.com/RiverKawa271828/Marathon-Shell"
 arch="aarch64"
 license="Apache-2.0"
 options="!check !strip"
 subpackages="$pkgname-gnss:_gnss"
+# The r71 updater rejects versioned dependencies on its own toolbox, even
+# during toolbox self-update. Image CI checks the exact toolbox APK instead.
 depends="
 	$pkgname-gnss
 	device-meizu-meizu20>=1-r2
+	postmarketos-duranium-initramfs
 	marathon-phone
 	neard neard-systemd
 	marathon-android
@@ -65,8 +68,7 @@ depends="
 	python3
 	curl
 	alsa-ucm-conf
-	meizu20-tools>=0.2.0-r72
-	iw
+	meizu20-tools
 	gst-iris-meizu20
 	"
 makedepends="build-base dconf pkgconf libqmi-dev glib-dev"
@@ -75,24 +77,23 @@ source="device-profile.conf meizu20-shell-session meizu20-eglfs-kms.json
  greetd-meizu20.toml 50-meizu20-session.conf 60-meizu20-watchdog.conf
  50-device-meizu-meizu20-marathon.preset
  deckard.cfg
- meizu-quiet.service meizu20-power.conf 85-meizu20-power.rules meizu-wowlan@.service
+ 60-meizu20-console.conf meizu20-power.conf 85-meizu20-power.rules meizu-wowlan@.service
  10-meizu-no-watchdog.conf 10-meizu-watchdog-relax.conf 10-meizu-journald-sync.conf
- meizu-grow-rootfs.service meizu-dsp-mount.service meizu-dsp-mount.sh
+ meizu-dsp-mount.service meizu-dsp-mount.sh
  71-meizu20-fastrpc-rootpd.rules
  meizu-sensorspd.service 72-meizu20-fastrpc-sensorspd.rules meizu-sensors-root.tgz
  90-meizu20-fastrpc-sensor-types.rules
  70-meizu20-vibra.rules
  MEIZU20.conf HiFi.conf MEIZU20-tplg.bin
- meizu-audio-route.sh meizu-audio-route.service
+ meizu-audio-route.sh meizu-audio-route.service 80-meizu20-audio.rules
  meizu-call-audio meizu-call-audio.service
  voice-earpiece.mzv voice-speaker.mzv
 	voice-tx.cal
  dconf-profile-user meizu20-camera.dconf libcamera-configuration.yaml
  60-meizu20-ir.rules
  75-meizu20-idle-pm.rules
- 73-meizu20-dma-heap.rules meizu20-dma-heap.conf 60-meizu20-uinput.rules meizu20-uinput.conf
+ 73-meizu20-dma-heap.rules meizu20-dma-heap.conf 60-meizu20-uinput.rules
  meizu20-remoteproc.conf
- nm-initrd-generator.sh
  meizu-call-idle.c
  meizu-cell-health
  meizu-cell-resume.service
@@ -100,14 +101,14 @@ source="device-profile.conf meizu20-shell-session meizu20-eglfs-kms.json
  meizu-sim-watch
  meizu-sim-watch.service
  meizu-sleep-probe
- meizu-wait-ipa meizu-net-standby meizu-net-standby.service
- cell-keeper.sh cell-keeper.service cell-mm-rescue.sh cell-mm-rescue.service
+ meizu-net-standby meizu-net-standby.service
+ cell-keeper.sh cell-keeper.service
  cell-switch.sh mm-dial.sh mm-dial.service 10-unlimited-retry.conf
  00-meizu20-net-unmanaged.conf meizu20-resolved-fallback.conf
  meizu20-tftp-root.conf meizu20-sensors-tempjson.conf meizu20-gnss.conf
  meizu-mobile-data-cbnet.nmconnection meizu-mobile-data-cmnet.nmconnection meizu-mobile-data-cmcc.nmconnection
- meizu-gnss-xtra.c meizu-gnss-qrtr-wait.service meizu-gnss-xtra.service meizu-gnss-xtra.timer
- meizu20-retire-mmrescue.conf meizu-session.conf meizu-session-floor.service meizu-background-ceiling.service meizu-background-a510.conf
+ meizu-gnss-xtra.c meizu-gnss-qrtr-wait meizu-gnss-qrtr-wait.service meizu-gnss-xtra.service meizu-gnss-xtra.timer
+ meizu-session.conf meizu-session-floor.service meizu-background-ceiling.service meizu-background-a510.conf
  fprintd-vdev.conf fingerprint-sensor.conf
  marathon-fp-hal.service hal.conf marathon-fp-hal qfs4008-tee-probe fingerprint.elf
  "
@@ -128,7 +129,6 @@ _gnss() {
 
 _mobile_policy() {
 	local units="$pkgdir/usr/lib/systemd/system"
-	install -Dm755 "$srcdir/meizu-wait-ipa" "$pkgdir/usr/lib/meizu20/meizu-wait-ipa"
 	install -Dm755 "$srcdir/meizu-net-standby" "$pkgdir/usr/lib/meizu20/meizu-net-standby"
 	install -Dm644 "$srcdir/meizu-net-standby.service" "$units/meizu-net-standby.service"
 	install -Dm644 "$srcdir/cell-keeper.service" "$units/cell-keeper.service"
@@ -229,13 +229,12 @@ package() {
 		"$pkgdir"/usr/share/alsa/ucm2/conf.d/sm8550/Meizu-MEIZU20-m2381-meizu20.conf
 	install -Dm644 "$srcdir/MEIZU20-tplg.bin" \
 		"$pkgdir/usr/lib/firmware/qcom/sm8550/MEIZU20-tplg.bin"
+	install -Dm644 "$srcdir/80-meizu20-audio.rules" "$pkgdir/usr/lib/udev/rules.d/80-meizu20-audio.rules"
 	install -Dm755 "$srcdir/meizu-audio-route.sh" "$pkgdir/usr/lib/meizu20/meizu-audio-route.sh"
 
-	# Input/output plumbing: uinput for Steam Input gamepads, dma-heap
-	# for libcamera's allocator, the NM initrd-generator shadow.
+	# BlueZ loads uinput and uhid. Keep the seat ACL for virtual input.
 	install -Dm644 "$srcdir/60-meizu20-uinput.rules" "$pkgdir/usr/lib/udev/rules.d/60-meizu20-uinput.rules"
-	install -Dm644 "$srcdir/meizu20-uinput.conf" "$pkgdir/usr/lib/modules-load.d/meizu20-uinput.conf"
-	# PAS remoteproc early load: mkinitfs 3.12.9's no-firmware.conf
+	# PAS remoteproc early load: the initramfs package's no-firmware.conf
 	# blacklists qcom_q6v5_pas in the rootfs, so alias-based autoload
 	# (udev coldplug) silently skips it and the ADSP never starts.
 	install -Dm644 "$srcdir/meizu20-remoteproc.conf" "$pkgdir/usr/lib/modules-load.d/meizu20-remoteproc.conf"
@@ -243,12 +242,8 @@ package() {
 	install -Dm644 "$srcdir/75-meizu20-idle-pm.rules" "$pkgdir/usr/lib/udev/rules.d/75-meizu20-idle-pm.rules"
 	install -Dm644 "$srcdir/73-meizu20-dma-heap.rules" "$pkgdir/usr/lib/udev/rules.d/73-meizu20-dma-heap.rules"
 	install -Dm644 "$srcdir/meizu20-dma-heap.conf" "$pkgdir/usr/lib/modules-load.d/meizu20-dma-heap.conf"
-	install -Dm755 "$srcdir/nm-initrd-generator.sh" \
-		"$pkgdir/etc/systemd/system-generators/nm-initrd-generator.sh"
 
-	# Cellular: keeper = dual-SIM boot setup; mm-rescue = boot-time
-	# MM failed-state rescue; data plane = NM standard form (the gsm
-	# profiles autoconnect), mm-dial ships for manual rescue only.
+	# NetworkManager owns GSM autoconnect. Keep mm-dial for manual diagnosis.
 	for tool in meizu-cell-health meizu-sim-watch meizu-sleep-probe; do
 		install -Dm755 "$srcdir/$tool" "$pkgdir/usr/lib/meizu20/$tool"
 	done
@@ -260,7 +255,6 @@ package() {
 	ln -s ../meizu-cell-resume.service "$units/sleep.target.wants/"
 	ln -s ../meizu-sim-watch.service "$units/multi-user.target.wants/"
 	_mobile_policy
-	install -Dm755 "$srcdir/cell-mm-rescue.sh" "$pkgdir/usr/lib/meizu20/cell-mm-rescue.sh"
 	install -Dm755 "$srcdir/mm-dial.sh" "$pkgdir/usr/lib/meizu20/mm-dial.sh"
 	install -Dm755 "$srcdir/cell-switch.sh" "$pkgdir/usr/bin/cell-switch.sh"
 	install -Dm644 "$srcdir/meizu20-resolved-fallback.conf" \
@@ -279,9 +273,8 @@ package() {
 
 	# tmpfiles: the modem's TFTP firmware root (/readonly/firmware/image
 	# -> the firmware apk's meizu dir; tqftpserv serves it), the sensor
-	# temp.json writable path, the XTRA state dir, and cell-mm-rescue
-	# graphical.target migration cleanup (nura r108).
-	for t in meizu20-tftp-root meizu20-sensors-tempjson meizu20-gnss meizu20-retire-mmrescue; do
+	# temp.json writable path and the XTRA state dir.
+	for t in meizu20-tftp-root meizu20-sensors-tempjson meizu20-gnss; do
 		install -Dm644 "$srcdir/$t.conf" "$pkgdir/usr/lib/tmpfiles.d/$t.conf"
 	done
 
@@ -343,9 +336,12 @@ package() {
 	# Boot services (fresh-install enablement via the preset).
 	install -Dm644 "$srcdir/50-device-meizu-meizu20-marathon.preset" \
 		"$pkgdir/usr/lib/systemd/system-preset/50-device-meizu-meizu20-marathon.preset"
-	for u in meizu-quiet meizu-grow-rootfs \
-		meizu-dsp-mount meizu-sensorspd \
-		meizu-audio-route meizu-call-audio mm-dial cell-mm-rescue \
+	# Use systemd to grow the mounted root after remount.
+	ln -s ../systemd-growfs-root.service "$units/multi-user.target.wants/"
+	install -Dm644 "$srcdir/60-meizu20-console.conf" "$pkgdir/usr/lib/sysctl.d/60-meizu20-console.conf"
+	install -Dm755 "$srcdir/meizu-gnss-qrtr-wait" "$pkgdir/usr/lib/meizu20/meizu-gnss-qrtr-wait"
+	for u in meizu-dsp-mount meizu-sensorspd \
+		meizu-audio-route meizu-call-audio mm-dial \
 		meizu-gnss-qrtr-wait meizu-gnss-xtra; do
 		install -Dm644 "$srcdir/$u.service" "$pkgdir/usr/lib/systemd/system/$u.service"
 	done
@@ -360,7 +356,6 @@ cb0bdc15c000aaeacfd0959832fa1b82c2aae747ae7b55916b38242a4869e02ced9a870b949bb941
 544a0e6a79a33dabb3ca9f6ee827b828269cafa294d0aa364e7c1119f0eeca3991d824445ae7530cf662151e772a044bfcef94afe70f8b7ae073cb90d981096e  85-meizu20-power.rules
 05c14d62437a399c226772117e2e9160eb1f8de90491c54ffb842fa23e8aeda444fbf2a81d131d0bb5050e594880b5adefa0ff1e32a4215a59b8fd7b167ffd90  meizu20-power.conf
 cbbfd47408bb348d2badc73d363a49b6b73fe116133d07158aefa7a5508575f776704a151e944cb74a7731ac48eb6c804e68ec565bc1bee7bc46dba956b69f72  meizu-mobile-data-cmcc.nmconnection
-9058fcffc5ee2a83571f8565ca6b3be9c6fa4b33f130da2d8f16649f068b03d250063026310e0ee8b845f46e04d5c58186e8434728944da1f595e360d8a34849  meizu-wait-ipa
 ed0b793ca0719efb19e19f407fe940f2e664916a25d7205550efe09f52dd9381e77728cd09f10f87cfd26927040eb38fac4f06b8729a16b5c773ba3df377da99  meizu-net-standby.service
 bc06c3c8208daf06646764ed087880472bf5ff686d3dcdb1f1eab7cd2e57813369caa27a1defccddbf214c051181ae5fdf95a0f27f68b9b255d45cceb28a8c42  meizu-net-standby
 468d9ce1131a09337a22d364f73551d7749cc34972ba369cfc5c078081263604b362af240142dd871072122aa6ed3ad9893509131da6d13e2bc8ce9c164a8253  meizu-call-idle.c
@@ -369,7 +364,7 @@ d721f3fdc304d4f4df14655143690c3736d41087939f4136e6916ef5502381c5b584be2b6e7dffc3
 c6e685bf8720daa49dca58700569cbaab2a8ac550c02fd69faa760b9f13adf9f5219095ff4ea4559fe4d8a8e2e9ed8bca05cd25e5864b888ca196b68174086d9  meizu-sim-watch
 7cf061b6a01c16b5b99952a97aa82821337e47fd0eb35fbb56570b57ee090f0c1fe9b94214f2957301d98a65a748ba0276db122f4ddfe2a8e07b88f0e7083eb4  meizu-cell-check.service
 cafabd6a41539551542df30ffbaab7beacd718809df445640ad97c5c5f8a7d63e94b2d2297a59ec999f96d1eb26f9f19b8618a3899f496ddba3009ec7c6f7f17  meizu-cell-resume.service
-33f87a0b53239d31f927a48a27923f5c2cc8fdea90d4764bbccf0cf49b0016292b4e6a8bf283003f5326c66ae4750934440723cf4321cfca29f71c62a4740cf5  meizu-cell-health
+d04d78abea01f9d7a1d56dac4220d44522519fa0a14822a208eb6d921231b833ecb2f1f583d7265a2f4e43b500ac3711b755e310630dc831129575a807b512a6  meizu-cell-health
 e218f4122c739bf5b4554e73f3d6b25d421d846ae3e60c31ce155690c192705a587f28f3c509fac5b725bb20f7494e31cb03c933bee398698688603df8f7ef2f  75-meizu20-idle-pm.rules
 dead2c8dcb7063c1d54fde1b9ecdc9db65a438acff9e79e57e317be9c83534f4d608b1822904b0f8273ce0ead75461253923043f460570d4e84fb087085f2566  60-meizu20-ir.rules
 e6d96e677a1544fb9396af78e1447e2dfae42ff1ac40842e5ab449985484f6b3020bbcf15efeb49d15c100d92872ac2d635684239a26690e90f3cd76852176bc  voice-earpiece.mzv
@@ -386,15 +381,14 @@ aa42f11814a3110af42e535c8f32c0f972a7a8b166e27f6a817332c4273bfcee6ea755eb0e515683
 27a65df3d34733fd82a5459c9bd44358d9c4bb8c0a0d9e431b84b791db29cc0ec5761e6e86d9d74cc428301224c156bd094b1532c055ff48cf4291d93e841ebe  greetd-meizu20.toml
 eb67142506ac19a38f6578fbda84126fe4d0bacf9df3c796f9d5cccf44eee4d6e936c8ec6333cded2e52ac27ee9cd1bce2daea19a9e0394a42790597d4b85255  50-meizu20-session.conf
 ef5c1273c56ab1bd18cf183ed41efd948da8ecef6688f45d5c31cb23ca6e17e82da386a14499c6bf0a2f83833c7bbb52b92d3515ef9fdb3be0306279eeff7c93  60-meizu20-watchdog.conf
-456d6fc4c33ecba5758a8283ea9365fd6c2ca2c03086ee83a3854d7df6cd69a9d9db84d4fb9bb168d86b4fbd8f12a36c2910dafaa8d4188cf17cd4d48074155e  50-device-meizu-meizu20-marathon.preset
+1815d92caa51eb7336f218a9ba38fe824a0ef493259f4aa549cb4bfb61731f3cbc8dc2843ccbcdec3746d89ce229ed217911683e5c3831aebdd8a8a3b95bcf1d  50-device-meizu-meizu20-marathon.preset
 efc26aed138aad77b16de657c74395ba92aef8c5855554de88069f7e3956b7705a427c366b0d0f79113fdf26d779babe52da8d6befdb81370b01f42323917362  deckard.cfg
-af0221ede8c923a5556a43e5ce95643e3a43abd84267ba61c48e39b88f1a1e6bc835fbfb29fb0cc1dfa15b207d37783965e974be4d97df7780b14d5c5ba7a5c0  meizu-quiet.service
+986b1b07c250403a596c2db78e8fb11addc0cda2c105d74e960b89f527a5b261798505d07e2ea87d5fe5273800386540dca7ae8a2a5ecb7953111f613af4ef9b  60-meizu20-console.conf
 aef03c236f25dd9fe445bd7ad0f17e3ef08ce5a2ae1d8e96e60c54c645c23e7ca7ab4850f19db667cfaa448f520434ba60efe15205a1aeaf984698a6d033bbb0  10-meizu-no-watchdog.conf
 590870cf1a1a649e1a8172d2b2b96cf174863ab176c488256c972c7669d189447b16b17f6405ab018442022305860296d960b199903cfea9922d45453676ecce  10-meizu-watchdog-relax.conf
 2460cc1105306e6c058c4fada082b6942176ce00da00e1db197e997e9e7ef36901dd88ace9a8c0057c98ee7d92049e878bc94da086001394758a8925da18d853  10-meizu-journald-sync.conf
-b7db62b317a1fb0cf2010358ece27b9da5763a9f62e455c9582abb177aef5bf60025b437f8a7df3f7906d83bdb169803c6f8bd7e5beea570f44a295bf676d9fa  meizu-grow-rootfs.service
-d8e490072aa3f10e1493f0ea0ea0f7c260d6fd644c258151203a8153633068a048db7d1db8a14755155f98acafba5d9e7da298f05528aa4a26e30ebfe4930b91  meizu-dsp-mount.service
-4b739042531fcefd6fcf7f7520157414d4f264495e72d3dc3e7a2cf657ec198a03c21ce11bb8358aba4d1cd696e70d6125511ffd7fb311374ca5caff4ddc5fe6  meizu-dsp-mount.sh
+80c93de0937b7d42b22bb4162260c2b17642bca8c6e46c729e93a8d091265e2ba7c8e8b5a1bc890137d6e7b856097bd349e8f97409972845d4a57f6791fb84cd  meizu-dsp-mount.service
+c8828dc66ced6352a8eed12fa18242867c7e771af6da6433ad2cafa909c241354414bdf7c45a57ac12b78428c2baca98d8b869f0949e661186d5765902afc8c7  meizu-dsp-mount.sh
 c979e37311a45a64500f7b405f6f78ccbf718eadc3f9b9444e654ec204d6d7a009b04aa3c9d38c40e8221dbe886e105018c70d9418cf12e88a51af7622f4c944  71-meizu20-fastrpc-rootpd.rules
 6ed2a948dd0cbfdec531426102422c281a9e55a103cb44f29dc7b7c335052a987443b10d24738b209716bfad8981919025f85b717b4bab4c03d7af1f050812e9  meizu-sensorspd.service
 4657aceaca40f66fcb7a4dc7fce117ac6b3cabe449ee3aa1a37751ae90c1b03470b9225182f9ec100efc1dfa6d7db1d710960401a728c6a196a444d60149520b  72-meizu20-fastrpc-sensorspd.rules
@@ -404,22 +398,18 @@ c979e37311a45a64500f7b405f6f78ccbf718eadc3f9b9444e654ec204d6d7a009b04aa3c9d38c40
 36812c5705c5626293a70c5a4c4c7c25e1c9fc872ff8504423283dd823193ca49b8fd74e436f178ffa47cf5a7b5f9b9264118da763d94ecd224434b6cdfb3adb  MEIZU20.conf
 cc369c15e040461df790614b4e077d7ff271e284504d2fcb44ca5d76e9861b0fa12bd8efbbd16a603795dd92ade46e9802cb9ee20cb1845698767860a0006a11  HiFi.conf
 fef61344781e2847dc390a180683ea2cfaa22ed6668ded78f2db5f5878903f26e892fd30e8c2d6ccb469f6a7fe1ac4f318ab19be284f93d2a30956fc0fac763b  MEIZU20-tplg.bin
-08f43a396b8efeba4ceef98a9102718f6dbfcfa757adbfccb2d6869b9303c34d6b829af8f15adc1b100afc163c50044ae59ee4848642cfa0dc62904e113953c0  meizu-audio-route.sh
-20d95fecbc01252557a94168fc4974bb15599c02797feb1def7d3693a45a4f4ee5ac12e5ff63bbbb54dfee5c0f1c8436f04a133b4b13624127d72ed77fbb69a0  meizu-audio-route.service
+8f2535ff946fdd7c16884c481acef093fbf7a6a3f544891d0968a0f5f4ad195fb265fac283d1a7872db94b406a7ccf4a17e3b87c9c871c9279b7e1af8ef82faa  meizu-audio-route.sh
+e17e0bade74d0c0e048b42dcbfa5b656679cd3fb4e512843116946215a8c8f86dc603bc200929f0308eff8a1c98a7d9093142fbb8c2d6e9fc51e65bb4b8183b9  meizu-audio-route.service
 d025e59f3120a0f1b0bd93aea2527cb196160608861d30bdd75b7e3d83deff5607fdc3646e0764828ee48ea60e947371710173085c13105727668b0495c131b4  73-meizu20-dma-heap.rules
 82c4ece11598800068fe902cfd04bd9ab7c5ea9146a623fc0fe7bfd914e47c8ff15a026302d34e8d6976b952d732c7d6cac242a82597e624bca9e007291ff6ea  meizu20-dma-heap.conf
 aa684e2cb113d7abe78b45935d52b9bf38b0660198ae43be3ad4d7176f4ad7eaa9ad974a574bb2afa99a34560774cf1646d38ac08242cca00a6ee0612dfd5304  60-meizu20-uinput.rules
-210e6694e0373e5d4f3615fa667e4f884dd48a9a375962fb30071f13d5190375f6ea5b2b7b2e593d7fa58a4f56855e0a9d2d1813c3e943bc9df48c89fab5bb2f  meizu20-uinput.conf
 75dce58f57c82fd4558f98d877069f610b506d9d2696353af57ad5149be7dcaa08bef1d6d71a56aea209bc4d74ac98aa32929ff6ab1282cc2aa2c91092612cd7  meizu20-remoteproc.conf
-6c99adc35a7c5d96808ce2f4344550023c43030efb7485f0b06737fceb42247aa4d004d1fd5c4843a53ad19d69ca410502f709f930c2cb9bf1cf06b20e0416df  nm-initrd-generator.sh
 b60f6ff3fc82aa27adcc29f381c0ab2f000083e55005194de977b73ad404a46a23db4cf68bdccdacf12c8c610dd04e1297c8164c1d470e17883ae53b2de9948f  cell-keeper.sh
 188348400a84e883d510f038c200cf839193719a7be588a9713496edd489e7d9d7d469c0513365839f3285eafd1a2fec7e76595f0581ae6d94bfcad4a9c4252b  cell-keeper.service
-4f9b0fdac8c123ba4568f862756c5d9ba1bff41257daf3bbc2e5587e6f42bb584b4602ca3fca0b69b2c3a166591e8873336e9024b50e83523f74713b3e0e5e97  cell-mm-rescue.sh
-50f76a1b3a07e6024745ceacc686ec3ac591774ef31a1798ec32fa45342b8231cc210bcbe3ab7d3ca8442ac2ac7550b1c37d34b81e67dba9e3b96546b6230cdb  cell-mm-rescue.service
 4ee422ee3cc9758138d0a54ddb837471db08795efdff18c9b6518515a830500c0bfc1aaf932bc289ebf690b52f69ce29bc9f22806b99c106d4643c8f2f007aba  cell-switch.sh
 e9dea5f31c48889df00eecac9890f5dd33a49a4cb43734d586e113fbbd5537f09b221de194a60e9486da6750fc314d478dd516f60d65d0a23f555ce2f248eee8  mm-dial.sh
 d1835c1db6fa1d8c5e963edbc7921a4987268e9785a6c314917463b2a3da30fb7634068d8a4b408169d08ae67b20e9f362030e3c4527809174b2834dbbb2e5a3  mm-dial.service
-cc0618aaecdcf2052ad953f232ad5fa007f50cd3b5b983ed6943fc3d1f0c9795a1fdef8b101b97e15d2d98224f0520430e4d6ba1f4d6bbf5794863b00a5aef9a  10-unlimited-retry.conf
+d2d7ab5a091bb2bac791497d462e6a9ea01f5a335c37becf77a50849c4d20885e7cfda86544a2047d6a995370c0e496ec8188dfcd73f6913068a3159ff557de1  10-unlimited-retry.conf
 4314b553127203338169e97f61fda7dee5b0b6233c4ce552c001e0e94b8369026f80de7a7c7f4c968d9167fca4bfde9aa0c3710447791e3bce211c7989712fe6  00-meizu20-net-unmanaged.conf
 e5f0783b40cb7d304ff3da2ed5f7f9a658029c2c0a91976ad08fe9b9447b0c022aba174707f5cb6da9b137a7b60aefc112face4902ddeafc22ee73fb13cacb84  meizu20-resolved-fallback.conf
 877a424cd96715ee647c0324755c66a72068a9293f549303e37d1f907fdf6c0ff35e98691a847823481a605e534d93e61dc8086160de3b1cc6716aa91ae31704  meizu20-tftp-root.conf
@@ -427,11 +417,11 @@ e5f0783b40cb7d304ff3da2ed5f7f9a658029c2c0a91976ad08fe9b9447b0c022aba174707f5cb6d
 5dc53b91982133aeca9ada87d7c827671e2c30544220389f5463e3030b77f9699a3176aef1f9d551e8e11e206b8ff1b6622c231bdecc50c5a7d554c132b863bc  meizu20-gnss.conf
 2a9c895f56580d1f53a1eace3ab4a119c7cd2e36e680477fdad034a9632bf71e882d688a968b91d60d1c3cb2a73a50fe023c45dc2ad259b2bce12cc3fef4c4b5  meizu-mobile-data-cbnet.nmconnection
 ab556bdc88163e3ccbc560f2a35d97feb85166b39cb82e4a44d20517dba2021d399f0d17f1066abf7beb0d396ed936144963c20910fcacbc450a0819c8567b89  meizu-mobile-data-cmnet.nmconnection
-b7e623d6332a909a5e19f15177b3cf92e64e9d60f779a7a5ba4956a3b19a92ca891a71514bd2f549c05e53aec70884cba872d1a3f4af4dbe15dbfe89d138d860  meizu-gnss-xtra.c
-4900c9c0bfbe824e417518cffd01f540c6356c3f67df56600651753a260eb817d4fc3bc39b11c1bb22bb3071ff7d4f9f1bfb3a295a89f242f0068b9f9760f9fb  meizu-gnss-qrtr-wait.service
-f404181990492046fbd5bf63328829ba5783106190d0eaa31d53b5097307df76a9b2661ffa93475a81765069248378c49bafb490a45e046f3a6e04e097514b7a  meizu-gnss-xtra.service
+95ebe9531c9f4ad903fd018f6304d2b181239b66bf0acccc1f91d75cc00ad7730b7ee6c948d6b1387c16c35035f933655a5e7116d2f12849652d934802b8b956  meizu-gnss-xtra.c
+a38f4dd77893f384ce15c4769bc70ab5ccca9c6165a0f3c2b409fb7d8aa4682338b88e31eede176f7bb83efadf9d77f2f86056a4b5af065501459012b013c0ce  meizu-gnss-qrtr-wait
+60a7924faa83880511f69b7b11bd84af71e2bc3bd5f1b09ffcf88e2cbf9e6d831efb6b02d02c2292498d3a5e5d962d64b629fbcbdf2d991747ed17314aa52be7  meizu-gnss-qrtr-wait.service
+a65a3941b87d1cfd230d831c27b572cf49a58333389083af79340447a2e89567730d6ab2f581f5ede1ecac7d2b4b32d3d4db295552a0362627d83d8199931727  meizu-gnss-xtra.service
 c3e113e000434023369e7aea4efecaec03e7d3a8f88117d03a6f8b93038018699eace7f2234aec7ee7e9644cb6dac81a616fad2c8e2afc703a785b72e3a2ba81  meizu-gnss-xtra.timer
-384c3b2b4043e33a1a7f81ac27eb90aa2e0b959253aa3d171e157470ab3b855506a4d7f261e1d68b484b1d9822098acb50824f1ae0c16ba4f2f93d1d0c9d4b50  meizu20-retire-mmrescue.conf
 c5bfe13ed0f682f8c4fa500f9c55e4e780809b364bd0dd09e9713455c9235d01c259104dfca7e23a8099e6cd22bf0954b460171a143e1e67ef58a314bd473674  meizu-background-a510.conf
 e6f419ddc7073856663605926b2e7b63d9d658c5b11bf781aee65125a7bde995614cb79ea1c9fa105a9e2788126b2fa0804c6f7e1f5509e610a350b77c1c75bd  fprintd-vdev.conf
 e8811bb021976fae8c77bc20aff5dbc06bffad7a2faa883ef1dba6de666e1d62afe7b17226ba4a286562fed2f64fd47a21644e0b53a657b819eb9185e2f21368  fingerprint-sensor.conf
@@ -440,4 +430,5 @@ e8811bb021976fae8c77bc20aff5dbc06bffad7a2faa883ef1dba6de666e1d62afe7b17226ba4a28
 dab0a7a61bfc1f251bf0ad4844cbf6dd7a95d9939be29326760113be0a6ed1aa426634e908de518fb4279e261a14e9c33bd0a34d0ac1cfe214232739a1b51215  fingerprint.elf
 8f3fea2d8ce3b3800134de5f6c4889bed1fd0ad529926524a51036efbe4a0b74e0c1ac3be862a84d4afb357a1a79d9c20377aceaba5be0e7ab1b325378efea3f  hal.conf
 13b85c3671dfe0a3d0bc426f3fb58eae7b5fd7ca04fc9ec51b916c5548fc462e81ec8014a4f6afe479b9fb08cdb72636fea0c4b435e309e9cfde74003af6d0b2  marathon-fp-hal.service
+ecff286cae2fbd88d2b2185debdc932731544e08336ca208f58548599d4d4338dd8c56b7945c8319cf8823535fc944063eac642faddd4b7bd22ec45fac84fcd2  80-meizu20-audio.rules
 "

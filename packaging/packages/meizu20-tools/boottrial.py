@@ -314,6 +314,47 @@ def status():
     return 'trial-'+state, target+' · '+labels[state]
 
 
+def validate_slot_hooks(root, image, previous, candidate, installed, proposed):
+    if previous == candidate:
+        return
+    # r48 -> r64 only. The APN migration is unchanged. Never run APK scripts
+    # against shared /etc: the previous slot also needs it on manual fallback.
+    def device_hooks(checksum):
+        return [('device-meizu-meizu20-marathon-1.0.0', action, bytes.fromhex(checksum))
+                for action in ('post-install', 'post-upgrade')]
+
+    require('V:1.0.0-r48' in installed.splitlines() and 'V:1.0.0-r64' in proposed.splitlines(),
+            '设备包版本需要单独迁移')
+    old = device_hooks('923925df14ee23c1663adfe2327dc6db8fda74ef441fe7ee033ab8cf4dd35c25')
+    new = device_hooks('0c77319988e0762b168f697ae80917fa1b9ca5fedfe302efec429a2656f53502')
+    require([h for h in previous if h[0] == old[0][0]] == old and
+            [h for h in candidate if h[0] == new[0][0]] == new and
+            [h for h in previous if h not in old] == [h for h in candidate if h not in new],
+            '存在需要单独迁移的维护脚本')
+    # The r48 shadow already excludes IPA and PAS for this exact vendor file.
+    policy = root/'etc/modprobe.d/no-firmware.conf'
+    require(not policy.is_symlink() and policy.is_file() and
+            file_hash(policy) == '47196c07a3fa4dabcf6c8affac82b6546a537cc4e90096db46a28beab00dd45d' and
+            digest(image_read(image, 'usr/lib/modprobe.d/no-firmware.conf')) ==
+            '90023402a4f9657a988abcbfb1e558e65606dc964b815cef5a7f584a986ae22d',
+            '共享模块策略需要单独迁移')
+    stub = root/'etc/systemd/system-generators/nm-initrd-generator.sh'
+    require(not os.path.lexists(stub), '共享网络生成器需要单独迁移')
+    units = root/'etc/systemd/system'
+    marker = units/'multi-user.target.wants/qbootctl.service'
+    require(marker.is_symlink() and os.readlink(marker) == '/usr/lib/systemd/system/qbootctl.service'
+            and image_read(image, 'usr/lib/systemd/system/qbootctl.service'),
+            '共享启动槽标记需要单独迁移')
+    retired = ('devshell qbootctl-meizu meizu-touch meizu-amps meizu-retimer meizu-bind-nfc-haptics '
+               'meizu-sndcard-bind meizu-noswr meizu-sensors-ready meizu-sensors-barrier meizu-memsleep '
+               'meizu-wowlan meizu-power-config meizu-quiet meizu-grow-rootfs meizu-audio-route '
+               'cell-mm-rescue').split()
+    for target in ('multi-user', 'sysinit', 'graphical'):
+        for unit in retired:
+            link = units/(target+'.target.wants')/(unit+'.service')
+            require(not os.path.lexists(link), '共享服务需要单独迁移 ' + str(link))
+
+
 def validate_image(root, image, esp, work):
     with image.open('rb') as f:
         f.seek(1128)
@@ -333,7 +374,8 @@ def validate_image(root, image, esp, work):
     world = [x for x in (root/'etc/apk/world').read_bytes().splitlines()
              if not re.fullmatch(rb'meizu20-tools(?:[<>=~].*)?',x)]
     require(world==image_read(image,'etc/apk/world').splitlines(),'系统安装清单有变化，需要迁移')
-    require(hooks(root/SCRIPTS)==hooks(work/SCRIPTS),'存在需要单独迁移的维护脚本')
+    device = 'device-meizu-meizu20-marathon'
+    validate_slot_hooks(root, image, hooks(root/SCRIPTS), hooks(work/SCRIPTS), old[device], new[device])
     kernel,dtb,init = [(work/p).read_bytes() for p in BOOT]
     require(all(data in esp for data in (kernel,dtb,init)) and b'meizu,meizu-20\0' in dtb,
             '目标启动文件不配套')

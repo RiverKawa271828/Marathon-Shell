@@ -1,0 +1,14 @@
+--- a/src/mm-bearer-qmi.c
++++ b/src/mm-bearer-qmi.c
+@@ -1063,6 +1063,11 @@
+             g_clear_error (&error);
+         }
+ 
++        /* Meizu 20: rmnet_ipa0 supports 1500 bytes including the four-byte
++         * MAP header. Preserve smaller carrier MTUs and zero (unspecified). */
++        if (ctx->link && g_strcmp0 (mm_port_get_device (ctx->data), "rmnet_ipa0") == 0)
++            mtu = MIN (mtu, 1496u);
++
+         if (ip_family == QMI_WDS_IP_FAMILY_IPV4)
+             ctx->ipv4_config = get_ipv4_config (ctx->self, ctx->ip_method, output, mtu);
+         else if (ip_family == QMI_WDS_IP_FAMILY_IPV6)

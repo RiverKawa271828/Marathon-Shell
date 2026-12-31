@@ -26,111 +26,111 @@ diff --git a/drivers/pci/controller/dwc/pcie-qcom.c b/drivers/pci/controller/dwc
  	struct mutex reset_lock;
  };
  
-@@ -1584,6 +1593,10 @@
+@@ -1583,6 +1592,10 @@
+ 	 * preserved during system suspend.
  	 */
  	pp->bridge->broken_l1ss_resume = true;
- 
++
 +	/* The ASPM walk reads PMCSR to bring the root port back to D0. */
 +	if (pcie->idle_port)
 +		pci_bus_set_ops(pcie->idle_port->bus, pcie->root_ops);
-+
+ 
  	if (pcie->cfg->ops->host_post_init)
  		pcie->cfg->ops->host_post_init(pcie);
- }
-@@ -1890,23 +1903,12 @@
+@@ -1890,6 +1903,38 @@
  	return ret;
  }
  
--/*
-- * Qcom PCIe controllers only support one Root Port per controller instance. So
-- * this function ignores the 'pci_dev' associated with the Root Port and just
-- * resets the host bridge, which in turn resets the Root Port also.
-- */
--static int qcom_pcie_reset_root_port(struct pci_host_bridge *bridge,
--				  struct pci_dev *pdev)
 +static int qcom_pcie_clear_flush(struct qcom_pcie *pcie)
- {
--	struct device *dev = bridge->dev.parent;
--	struct qcom_pcie *pcie = dev_get_drvdata(dev);
--	struct dw_pcie *pci = pcie->pci;
--	struct dw_pcie_rp *pp = &pci->pp;
++{
 +	struct device *dev = pcie->pci->dev;
- 	u32 val;
- 	int ret;
- 
--	guard(mutex)(&pcie->reset_lock);
--
- 	/* Wait for the pending transactions to be completed */
- 	ret = readl_relaxed_poll_timeout(pcie->parf + PARF_STATUS, val,
- 					 val & FLUSH_COMPLETED, 10,
-@@ -1930,6 +1932,32 @@
- 		return ret;
- 	}
- 
++	u32 val;
++	int ret;
++
++	/* Wait for the pending transactions to be completed */
++	ret = readl_relaxed_poll_timeout(pcie->parf + PARF_STATUS, val,
++					 val & FLUSH_COMPLETED, 10,
++					 FLUSH_TIMEOUT_US);
++	if (ret) {
++		dev_err(dev, "Flush completion failed: %d\n", ret);
++		return ret;
++	}
++
++	/* Clear the FLUSH_MODE to allow the core to be reset */
++	val = readl(pcie->parf + PARF_LTSSM);
++	val |= SW_CLEAR_FLUSH_MODE;
++	writel(val, pcie->parf + PARF_LTSSM);
++
++	/* Wait for the FLUSH_MODE to clear */
++	ret = readl_relaxed_poll_timeout(pcie->parf + PARF_LTSSM, val,
++					 !(val & FLUSH_MODE), 10,
++					 FLUSH_TIMEOUT_US);
++	if (ret) {
++		dev_err(dev, "Flush mode clear failed: %d\n", ret);
++		return ret;
++	}
++
 +	return 0;
 +}
 +
-+/*
-+ * Qcom PCIe controllers only support one Root Port per controller instance. So
-+ * this function ignores the 'pci_dev' associated with the Root Port and just
-+ * resets the host bridge, which in turn resets the Root Port also.
-+ */
-+static int qcom_pcie_reset_root_port(struct pci_host_bridge *bridge,
-+				  struct pci_dev *pdev)
-+{
-+	struct device *dev = bridge->dev.parent;
-+	struct qcom_pcie *pcie = dev_get_drvdata(dev);
-+	struct dw_pcie *pci = pcie->pci;
-+	struct dw_pcie_rp *pp = &pci->pp;
-+	int ret;
-+
-+	guard(mutex)(&pcie->reset_lock);
+ /*
+  * Qcom PCIe controllers only support one Root Port per controller instance. So
+  * this function ignores the 'pci_dev' associated with the Root Port and just
+@@ -1902,35 +1947,16 @@
+ 	struct qcom_pcie *pcie = dev_get_drvdata(dev);
+ 	struct dw_pcie *pci = pcie->pci;
+ 	struct dw_pcie_rp *pp = &pci->pp;
+-	u32 val;
+ 	int ret;
+ 
+ 	guard(mutex)(&pcie->reset_lock);
+-	if (pm_runtime_status_suspended(dev))
 +
 +	if (pcie->idle_port)
-+		return -EBUSY;
-+
+ 		return -EBUSY;
+ 
+-	/* Wait for the pending transactions to be completed */
+-	ret = readl_relaxed_poll_timeout(pcie->parf + PARF_STATUS, val,
+-					 val & FLUSH_COMPLETED, 10,
+-					 FLUSH_TIMEOUT_US);
+-	if (ret) {
+-		dev_err(dev, "Flush completion failed: %d\n", ret);
+-		return ret;
+-	}
+-
+-	/* Clear the FLUSH_MODE to allow the core to be reset */
+-	val = readl(pcie->parf + PARF_LTSSM);
+-	val |= SW_CLEAR_FLUSH_MODE;
+-	writel(val, pcie->parf + PARF_LTSSM);
+-
+-	/* Wait for the FLUSH_MODE to clear */
+-	ret = readl_relaxed_poll_timeout(pcie->parf + PARF_LTSSM, val,
+-					 !(val & FLUSH_MODE), 10,
+-					 FLUSH_TIMEOUT_US);
+-	if (ret) {
+-		dev_err(dev, "Flush mode clear failed: %d\n", ret);
+-		return ret;
+-	}
 +	ret = qcom_pcie_clear_flush(pcie);
 +	if (ret)
 +		return ret;
-+
+ 
  	qcom_pcie_host_deinit(pp);
  
- 	ret = qcom_pcie_host_init(pp);
-@@ -1966,7 +1994,11 @@
+@@ -1971,7 +1997,7 @@
+ 	struct qcom_pcie *pcie = dev_get_drvdata(s->private);
  
- static int qcom_pcie_link_transition_count(struct seq_file *s, void *data)
- {
--	struct qcom_pcie *pcie = (struct qcom_pcie *)dev_get_drvdata(s->private);
-+	struct qcom_pcie *pcie = dev_get_drvdata(s->private);
-+
-+	guard(mutex)(&pcie->reset_lock);
+ 	guard(mutex)(&pcie->reset_lock);
+-	if (pm_runtime_status_suspended(pcie->pci->dev))
 +	if (pcie->idle_port)
-+		return -EBUSY;
+ 		return -EBUSY;
  
  	seq_printf(s, "L0s transition count: %u\n",
- 		   readl_relaxed(pcie->mhi + PARF_DEBUG_CNT_PM_LINKST_IN_L0S));
-@@ -2496,7 +2528,7 @@
- 		return 0;
+@@ -2624,6 +2650,347 @@
  
- 	pcie = dev_get_drvdata(dev);
--	if (!pcie)
-+	if (!pcie || pm_runtime_status_suspended(dev))
- 		return 0;
- 
- 	ret = dw_pcie_suspend_noirq(pcie->pci);
-@@ -2558,7 +2590,7 @@
- 		return 0;
- 
- 	pcie = dev_get_drvdata(dev);
--	if (!pcie)
-+	if (!pcie || pm_runtime_status_suspended(dev))
- 		return 0;
- 
- 	if (pcie->pci->suspended) {
-@@ -2619,6 +2651,347 @@
  	return ret;
  }
- 
++
 +/* Reject late config accesses while the host clocks are off. */
 +static void __iomem *qcom_pcie_idle_map_bus(struct pci_bus *bus,
 +					   unsigned int devfn, int where)
@@ -471,11 +471,10 @@ diff --git a/drivers/pci/controller/dwc/pcie-qcom.c b/drivers/pci/controller/dwc
 +	&qcom_pcie_idle_group,
 +	NULL,
 +};
-+
+ 
  static const struct of_device_id qcom_pcie_match[] = {
  	{ .compatible = "qcom,hawi-pcie", .data = &cfg_1_9_0 },
- 	{ .compatible = "qcom,pcie-apq8064", .data = &cfg_2_1_0 },
-@@ -2665,6 +3038,7 @@
+@@ -2671,6 +3038,7 @@
  
  static const struct dev_pm_ops qcom_pcie_pm_ops = {
  	NOIRQ_SYSTEM_SLEEP_PM_OPS(qcom_pcie_suspend_noirq, qcom_pcie_resume_noirq)
@@ -483,7 +482,7 @@ diff --git a/drivers/pci/controller/dwc/pcie-qcom.c b/drivers/pci/controller/dwc
  };
  
  static struct platform_driver qcom_pcie_driver = {
-@@ -2674,6 +3048,7 @@
+@@ -2680,6 +3048,7 @@
  		.suppress_bind_attrs = true,
  		.of_match_table = qcom_pcie_match,
  		.pm = &qcom_pcie_pm_ops,

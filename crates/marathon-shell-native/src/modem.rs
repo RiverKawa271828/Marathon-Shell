@@ -2570,7 +2570,7 @@ async fn mobile_data(
                 .map(drop);
         }
     } else if on {
-        if meizu_data_profiles() {
+        if crate::device::is_meizu20() {
             return Err(zbus::Error::Failure(
                 "No compatible data profile for the current SIM".to_owned(),
             ));
@@ -2717,10 +2717,6 @@ fn roaming_allowed(settings: &SavedSettings) -> bool {
 
 // NetworkManager can list the previous SIM's profile first. Even before
 // registration, never edit or start that profile for a different card.
-fn meizu_data_profiles() -> bool {
-    crate::device::VALUES.device_id() == "meizu-meizu20"
-}
-
 struct DataSim {
     available: Vec<OwnedObjectPath>,
     identifier: String,
@@ -2772,7 +2768,7 @@ fn profile_rank(sim: &DataSim, id: &str, operator: &str) -> Option<u8> {
 pub(crate) async fn gsm_profile(
     bus: &zbus::Connection,
 ) -> Option<(OwnedObjectPath, SavedSettings)> {
-    let sim = if meizu_data_profiles() {
+    let sim = if crate::device::is_meizu20() {
         Some(data_sim(bus).await?)
     } else {
         None
@@ -2853,7 +2849,7 @@ async fn default_data_on(bus: &zbus::Connection) -> zbus::Result<()> {
     }
     // The device ships carrier profiles. Waiting for SIM readiness must
     // not create an unrestricted autoconnect profile.
-    if meizu_data_profiles() {
+    if crate::device::is_meizu20() {
         return Ok(());
     }
     let uuid = new_uuid();

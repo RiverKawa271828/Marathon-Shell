@@ -42,6 +42,8 @@ add_test(NAME Script_DataKey COMMAND sh ${CMAKE_SOURCE_DIR}/tests/packaging/test
 # The fingerprint helper against fake fprintd tools
 add_test(NAME Script_Fingerprint COMMAND sh ${CMAKE_SOURCE_DIR}/tests/packaging/test-fingerprint.sh ${CMAKE_SOURCE_DIR}/tools/marathon-fingerprint/marathon-fingerprint)
 add_test(NAME Script_MeizuBuildQueue COMMAND bash ${CMAKE_SOURCE_DIR}/tests/packaging/test-meizu-build-queue.sh)
+add_test(NAME Script_MeizuDspMount COMMAND sh ${CMAKE_SOURCE_DIR}/tests/packaging/test-meizu-dsp-mount.sh)
+add_test(NAME Script_MeizuBootServices COMMAND sh ${CMAKE_SOURCE_DIR}/tests/packaging/test-meizu-boot-services.sh)
 add_test(NAME Script_MeizuAudioRoute COMMAND sh ${CMAKE_SOURCE_DIR}/tests/packaging/test-meizu-audio-route.sh)
 # The device CLI (scripts/marathon) against stub ssh, scp and sshpass
 add_test(NAME Script_MarathonCli COMMAND sh ${CMAKE_SOURCE_DIR}/tests/packaging/test-marathon-cli.sh ${CMAKE_SOURCE_DIR}/scripts/marathon)
@@ -123,7 +125,10 @@ if(Python3_FOUND)
             PROPERTIES RESOURCE_LOCK meizu20_images)
     endif()
 
+    add_test(NAME MeizuUpdate_ServiceLinks COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_SOURCE_DIR}/scripts/meizu20-update/test_service_links.py)
     add_test(NAME Script_MeizuCallAudio COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/packaging/test_meizu_call_audio.py)
+    add_test(NAME Script_MeizuGnssWait COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_SOURCE_DIR}/tests/packaging/test_meizu_gnss_wait.py)
+    add_test(NAME Script_MeizuMobilePolicy COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_SOURCE_DIR}/tests/packaging/test_meizu_mobile_policy.py)
     add_test(NAME Script_MeizuVoiceGraph COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/packaging/test_meizu_voice_graph.py)
     add_test(NAME Sailfish_Install COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/sailfish-install/test_install.py)
     # Every test source is registered here, and every registered path exists

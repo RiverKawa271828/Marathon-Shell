@@ -61,14 +61,8 @@ powered_verify() {
 	return "$verified"
 }
 
-# Do not block the graphical session. Wait for ASoC to register the card,
-# then allow the user's PipeWire session to publish the built-in sink.
+# The card control device triggered this check. PipeWire can still be starting.
 mkdir -p /run/nura-audio
-n=0
-while [ ! -d "/proc/asound/$CARD" ] && [ "$n" -lt 150 ]; do
-	sleep 3
-	n=$((n + 1))
-done
 if [ -d "/proc/asound/$CARD" ]; then
 	n=0
 	while [ "$n" -lt 12 ]; do

@@ -3,7 +3,7 @@ Subject: Bluetooth: gate Meizu 20 GENI TX after both IBS votes drop
 Defer past the asynchronous sleep byte and skip busy ports. Restore
 the main serial clock under the port lock before any DMA submission,
 including wake acknowledgements. Keep RX and the open PM references.
-Expose an IBS debugfs switch and count gate requests for comparison.
+Keep a read-only counter of successful gate requests.
 
 diff --git a/include/linux/soc/qcom/geni-se.h b/include/linux/soc/qcom/geni-se.h
 --- a/include/linux/soc/qcom/geni-se.h
@@ -145,18 +145,17 @@ diff --git a/drivers/bluetooth/hci_qca.c b/drivers/bluetooth/hci_qca.c
  #include <linux/soc/qcom/socinfo.h>
  #include <linux/string_choices.h>
  #include <linux/mutex.h>
-@@ -160,6 +162,10 @@
+@@ -160,6 +162,9 @@
  	struct work_struct ws_rx_vote_off;
  	struct work_struct ws_tx_vote_off;
  	struct work_struct ctrl_memdump_evt;
 +	struct delayed_work idle_tx;
 +	bool idle_tx_supported;
-+	bool idle_tx_enabled;
 +	u64 idle_tx_gates;
  	struct delayed_work ctrl_memdump_timeout;
  	struct qca_memdump_info *qca_memdump;
  	unsigned long flags;
-@@ -319,6 +325,34 @@
+@@ -319,6 +324,33 @@
  	 */
  }
  
@@ -168,8 +167,7 @@ diff --git a/drivers/bluetooth/hci_qca.c b/drivers/bluetooth/hci_qca.c
 +	bool idle;
 +
 +	spin_lock_irqsave(&qca->hci_ibs_lock, flags);
-+	idle = READ_ONCE(qca->idle_tx_enabled) &&
-+	       test_bit(HCI_UART_PROTO_READY, &hu->flags) &&
++	idle = test_bit(HCI_UART_PROTO_READY, &hu->flags) &&
 +	       !test_bit(QCA_IBS_DISABLED, &qca->flags) &&
 +	       !test_bit(QCA_BT_OFF, &qca->flags) &&
 +	       !test_bit(QCA_SUSPENDING, &qca->flags) &&
@@ -191,7 +189,7 @@ diff --git a/drivers/bluetooth/hci_qca.c b/drivers/bluetooth/hci_qca.c
  /* serial_clock_vote needs to be called with the ibs lock held */
  static void serial_clock_vote(unsigned long vote, struct hci_uart *hu)
  {
-@@ -370,6 +404,14 @@
+@@ -370,6 +402,14 @@
  			__serial_clock_on(hu->tty);
  		else
  			__serial_clock_off(hu->tty);
@@ -199,14 +197,14 @@ diff --git a/drivers/bluetooth/hci_qca.c b/drivers/bluetooth/hci_qca.c
 +		if (qca->idle_tx_supported) {
 +			if (new_vote)
 +				cancel_delayed_work(&qca->idle_tx);
-+			else if (READ_ONCE(qca->idle_tx_enabled))
++			else
 +				mod_delayed_work(qca->workqueue, &qca->idle_tx,
 +						 msecs_to_jiffies(100));
 +		}
  
  		BT_DBG("Vote serial clock %s(%s)", str_true_false(new_vote),
  		       str_true_false(vote));
-@@ -626,6 +668,7 @@
+@@ -626,6 +666,7 @@
  		return -ENOMEM;
  	}
  
@@ -214,19 +212,17 @@ diff --git a/drivers/bluetooth/hci_qca.c b/drivers/bluetooth/hci_qca.c
  	INIT_WORK(&qca->ws_awake_rx, qca_wq_awake_rx);
  	INIT_WORK(&qca->ws_awake_device, qca_wq_awake_device);
  	INIT_WORK(&qca->ws_rx_vote_off, qca_wq_serial_rx_clock_vote_off);
-@@ -694,6 +737,11 @@
+@@ -694,6 +735,9 @@
  
  	ibs_dir = debugfs_create_dir("ibs", hdev->debugfs);
  	qca->debugfs_ibs_dir = ibs_dir;
 +
-+	if (qca->idle_tx_supported) {
-+		debugfs_create_bool("idle_tx_enabled", 0644, ibs_dir, &qca->idle_tx_enabled);
++	if (qca->idle_tx_supported)
 +		debugfs_create_u64("idle_tx_gates", 0444, ibs_dir, &qca->idle_tx_gates);
-+	}
  
  	/* read only */
  	mode = 0444;
-@@ -748,6 +796,8 @@
+@@ -748,6 +792,8 @@
  	struct qca_data *qca = hu->priv;
  
  	BT_DBG("hu %p qca close", hu);
@@ -235,7 +231,7 @@ diff --git a/drivers/bluetooth/hci_qca.c b/drivers/bluetooth/hci_qca.c
  
  	/* BT core skips qca_hci_shutdown() which calls qca_power_off() on rmmod */
  	if (!test_bit(QCA_BT_OFF, &qca->flags))
-@@ -2096,8 +2146,12 @@
+@@ -2096,8 +2142,11 @@
  		if (soc_type == QCA_WCN7850 &&
  		    of_machine_is_compatible("meizu,meizu-20") &&
  		    hci_test_quirk(hdev, HCI_QUIRK_NON_PERSISTENT_SETUP) &&
@@ -244,7 +240,6 @@ diff --git a/drivers/bluetooth/hci_qca.c b/drivers/bluetooth/hci_qca.c
  			qca->tx_idle_delay = MEIZU20_TX_IDLE_TIMEOUT_MS;
 +			qca->idle_tx_supported = hu->serdev &&
 +						 IS_REACHABLE(CONFIG_SERIAL_QCOM_GENI);
-+			qca->idle_tx_enabled = qca->idle_tx_supported;
 +		}
  
  		clear_bit(QCA_IBS_DISABLED, &qca->flags);

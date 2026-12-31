@@ -43,6 +43,7 @@ r70 在复用旧槽位前，将已核对的槽位名称和当前启动分区的 
 - 只接受较新的魅族 20 Marathon 系统。检查 ZIP 文件名、成员和 CRC、Mu 文件头、根 UUID、fstab 和 ESP 启动文件。Mu 不参与安装。比较 EFI、DTB 和 initramfs 内容时忽略归档构建时间、inode 号和系统版本字段。启动文件有实质变化时需通过额外的设备和布局检查。
 - 比较工具箱依赖与目标系统提供的包、命令和动态库。兼容则保留本机工具箱及其 APK 记录、触发器和维护脚本，即使镜像自带工具箱更旧。目标工具箱更新时先走上述流程。依赖不兼容时中止。
 - 比较包记录中的路径、权限和校验值，核实将要替换的本地文件，提取目标文件并校验。处理支持的 /usr 文件、系统版本信息、服务清单和 APK 元数据。不覆盖 /home、账户、个人应用库及本地 /etc 设置。对缺少本机包、额外 world 项、特殊权限、新目录、维护脚本或触发器变化等需要迁移的情形停止。没有验证所有未改动文件，也没有通用配置迁移。
+- 跨槽预检对设备包 1.0.0-r48 → r64 增加一项限定检查。仅当两份安装、升级脚本分别命中已审核摘要，其他非工具箱维护脚本不变，旧模块策略与新镜像的厂商规则匹配，旧生成器和待退役链接已清理，qbootctl 启用链接与目标服务均存在时，才可沿用共享 /etc。该路径不执行维护脚本，不写入共享配置。仍有旧链接、自定义模块策略或其他脚本变化时停止，不能据此认定任意旧系统均可跨槽。
 - 支持普通替换错误时逆序还原。无法保证断电或启动失败自动恢复。系统回退不能撤销应用对个人数据的修改。异常时保留 /var/lib/meizu20-local-update 和日志，特别是 applying-new、applying-old 状态，不要强行重复安装。
 
 ## 命令行与本地测试
@@ -58,6 +59,7 @@ r70 在复用旧槽位前，将已核对的槽位名称和当前启动分区的 
 ```sh
 unshare -Ur python3 -B scripts/meizu20-update/test_interrupted.py
 python3 -B scripts/meizu20-update/test_cache.py
+python3 -B scripts/meizu20-update/test_service_links.py
 python3 -B scripts/meizu20-update/test_cancel_reuse.py
 # 用已备份的普通文件测试，禁止传入块设备
 python3 -B scripts/meizu20-update/test_rotation.py "$CURRENT_ESP_COPY" "$TARGET_ESP_COPY"

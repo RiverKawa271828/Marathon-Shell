@@ -367,8 +367,6 @@ FocusScope {
     function lensFeedback() {
         if (Platform.Haptics && typeof Platform.Haptics.lensSwitch === "function")
             Platform.Haptics.lensSwitch();
-        else
-            pressFeedback();
     }
 
     function pressFeedback() {

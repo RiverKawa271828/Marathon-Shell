@@ -1,41 +1,37 @@
 #!/bin/sh
-# Shadow mkinitfs's no-firmware.conf out of the ROOTFS modprobe config.
-#
-# mkinitfs 3.12.9 ships /usr/lib/modprobe.d/no-firmware.conf ("modules
-# that require firmware, and should not be loaded in the initramfs")
-# but the rootfs copy of the package spills it into the rootfs too,
-# where it blacklists qcom_q6v5_pas - the ADSP/CDSP/MPSS PAS driver.
-# Two loaders honor it: udev coldplug resolves modules by alias and
-# silently skips blacklisted ones, and systemd-modules-load (257+)
-# deny-lists by kmod even for explicit modules-load.d entries (both
-# observed on the first Marathon flash 2026-12-09: no remoteproc ever
-# registered, sensorspd crash-looped on a missing /dev/fastrpc-adsp,
-# meizu-sndcard-bind burned its 180x2s round budget gating
-# graphical.target -> 10min43s boot). nura's baked-early rootfs simply
-# doesn't carry this file; its PAS probes before every service (r69).
-#
-# kmod merges modprobe.d directories in /etc > /run > /usr/lib order
-# and deduplicates by basename, so an /etc file with the same name
-# shadows the package-owned one wholesale (verified live with
-# `modprobe -c`). Shadowing instead of deleting keeps apk's file audit
-# clean and survives mkinitfs reinstalls.
-#
-# IPA also needs rootfs coldplug. With IPA blocked, ModemManager sees
-# the QMI control port but cannot create a modem without rmnet_ipa0.
-# Keep the vendor file used by mkinitfs and the other rootfs exclusions.
-if [ -d /etc/modprobe.d ]; then
-	cat > /etc/modprobe.d/no-firmware.conf << 'SHADOW'
-# device-meizu-meizu20-marathon: shadow of mkinitfs's no-firmware.conf
-# with the qcom_q6v5_pas and ipa entries dropped.
-# Everything else stays exactly as mkinitfs shipped it.
-blacklist ath11k
-blacklist btintel
-blacklist btqca
-blacklist btusb
-blacklist venus_core
-SHADOW
-	chmod 644 /etc/modprobe.d/no-firmware.conf
-fi
+# kmod selects the /etc file by basename. Keep the initramfs policy intact
+# and let rootfs coldplug start both the PAS remoteprocs and the IPA modem.
+(
+	set -eu
+	vendor=/usr/lib/modprobe.d/no-firmware.conf
+	policy=/etc/modprobe.d/no-firmware.conf
+	marker='# device-meizu-meizu20-marathon: generated sha256='
+	# Only replace the exact r63 template or our own unmodified output.
+	[ ! -L "$policy" ] || exit 0
+	if [ -e "$policy" ]; then
+		[ -f "$policy" ] || exit 0
+		hash=$(sha256sum "$policy")
+		if [ "${hash%% *}" != 47196c07a3fa4dabcf6c8affac82b6546a537cc4e90096db46a28beab00dd45d ]; then
+			header=$(head -n 1 "$policy")
+			case "$header" in "$marker"*) ;; *) exit 0 ;; esac
+			hash=$(tail -n +2 "$policy" | sha256sum)
+			[ "$header" = "$marker${hash%% *}" ] || exit 0
+		fi
+	fi
+	[ -s "$vendor" ] || { echo "Missing firmware policy: $vendor" >&2; exit 1; }
+	mkdir -p /etc/modprobe.d
+	tmp=$(mktemp -d /etc/modprobe.d/.meizu-policy.XXXXXX)
+	trap 'unlink "$tmp/new" 2>/dev/null || :; unlink "$tmp/body" 2>/dev/null || :; rmdir "$tmp"' EXIT
+	awk '$1 != "blacklist" || ($2 != "ipa" && $2 != "qcom_q6v5_pas" && $2 != "qcom-q6v5-pas")' \
+		"$vendor" > "$tmp/body"
+	hash=$(sha256sum "$tmp/body")
+	printf '%s%s\n' "$marker" "${hash%% *}" > "$tmp/new"
+	cat "$tmp/body" >> "$tmp/new"
+	chmod 644 "$tmp/new"
+	mv -f "$tmp/new" "$policy"
+)
+status=$?
+[ "$status" -eq 0 ] || exit "$status"
 
 # NetworkManager can save an editable copy of the old Broadnet profile
 # under /etc. That copy otherwise wins over the corrected vendor keyfile.
@@ -66,11 +62,21 @@ done
 # Retire only links created by the old device preset. Do not remove
 # administrator overrides or reach a host systemd from an image chroot.
 wants=/etc/systemd/system/multi-user.target.wants
+# A slot update can retain the old packaged stub in shared /etc.
+# Leave local replacements, including symlinks, untouched.
+stub=/etc/systemd/system-generators/nm-initrd-generator.sh
+if [ -f "$stub" ] && [ ! -L "$stub" ]; then
+	digest=$(sha256sum "$stub") || exit 1
+	if [ "${digest%% *}" = f73be402d52f13ed2d8eb0212bd852c17f8c6d2a1cdebbb057b3821fa3e025d6 ]; then
+		unlink "$stub" || exit 1
+	fi
+fi
 for unit in devshell.service qbootctl-meizu.service meizu-touch.service \
 		meizu-amps.service meizu-retimer.service meizu-bind-nfc-haptics.service \
 		meizu-sndcard-bind.service meizu-noswr.service \
 		meizu-sensors-ready.service meizu-sensors-barrier.service \
-		meizu-memsleep.service meizu-wowlan.service meizu-power-config.service; do
+		meizu-memsleep.service meizu-wowlan.service meizu-power-config.service \
+		meizu-quiet.service meizu-grow-rootfs.service meizu-audio-route.service; do
 	link="$wants/$unit"
 	if [ "$unit" = meizu-noswr.service ]; then
 		link="/etc/systemd/system/sysinit.target.wants/$unit"
@@ -85,6 +91,12 @@ for unit in devshell.service qbootctl-meizu.service meizu-touch.service \
 			ln -s "$target" "$wants/qbootctl.service" || exit 1
 		fi
 	fi
+	unlink "$link" || exit 1
+done
+# Remove enablement links left by either generation of the retired rescue unit.
+for target in multi-user graphical; do
+	link="/etc/systemd/system/$target.target.wants/cell-mm-rescue.service"
+	[ "$(readlink "$link")" = /usr/lib/systemd/system/cell-mm-rescue.service ] || continue
 	unlink "$link" || exit 1
 done
 if [ -d /run/systemd/system ] && [ ! -e /etc/systemd/system/devshell.service ]; then

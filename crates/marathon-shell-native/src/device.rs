@@ -242,6 +242,12 @@ pub static VALUES: LazyLock<Values> = LazyLock::new(|| {
     Values { raw }
 });
 
+/// The board profile is fixed for the session. Keep input events allocation-free.
+pub(crate) fn is_meizu20() -> bool {
+    static MEIZU20: LazyLock<bool> = LazyLock::new(|| VALUES.device_id() == "meizu-meizu20");
+    *MEIZU20
+}
+
 fn profile() -> Profile {
     let v = &*VALUES;
     let q = |s: String| QString::from(&s);

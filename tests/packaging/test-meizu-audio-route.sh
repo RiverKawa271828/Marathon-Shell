@@ -4,6 +4,12 @@ set -eu
 dir=$(CDPATH='' cd -- "$(dirname "$0")" && pwd)
 script=$dir/../../packaging/packages/device-meizu-meizu20-marathon/meizu-audio-route.sh
 sh -n "$script"
+pkg=${script%/*}
+grep -Fq 'KERNEL=="controlC[0-9]*", ATTRS{id}=="MEIZU20"' "$pkg/80-meizu20-audio.rules"
+grep -Fq 'ENV{SYSTEMD_WANTS}+="meizu-audio-route.service"' "$pkg/80-meizu20-audio.rules"
+if grep -Eq 'while .*asound|sleep 3$' "$script" ||
+   grep -q '^WantedBy=' "$pkg/meizu-audio-route.service" ||
+   grep -q '^enable meizu-audio-route.service' "$pkg"/50-*.preset; then exit 1; fi
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 # UCM must prime both caches and select the protected path before routing.

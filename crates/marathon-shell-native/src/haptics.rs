@@ -7,7 +7,6 @@ use std::collections::VecDeque;
 use std::os::fd::AsRawFd;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
-use std::sync::LazyLock;
 use std::time::Duration;
 
 use async_channel::{Receiver, Sender};
@@ -17,7 +16,7 @@ use evdev::{BusType, FFEffect, FFEffectCode, FFEffectData, FFEffectKind, FFRepla
 use zbus::fdo;
 use zbus::OwnedVariant as OwnedValue;
 
-use crate::{io, ipc, log, variant};
+use crate::{device::is_meizu20, io, ipc, log, variant};
 
 #[cxx_qt::bridge]
 pub mod qobject {
@@ -58,7 +57,7 @@ pub mod qobject {
         fn medium(self: &Haptics);
         #[qinvokable]
         fn heavy(self: &Haptics);
-        /// True when the motor can play both pulses as one hardware effect.
+        /// True when the device handles the miss, including intentionally silent feedback.
         #[qinvokable]
         #[cxx_name = "fingerprintMismatch"]
         fn fingerprint_mismatch(self: &Haptics) -> bool;
@@ -77,7 +76,7 @@ pub struct HapticsRust {
     available: bool,
     enabled: bool,
     motor: Option<Sender<Vec<Step>>>,
-    presets: [bool; Touch::ALL.len()],
+    presets_ready: bool,
     /// Percent of each magnitude played.
     strength: u16,
     /// The longest a touch's feedback plays, 0 for no limit.
@@ -90,7 +89,7 @@ impl Default for HapticsRust {
             available: false,
             enabled: true,
             motor: None,
-            presets: [false; Touch::ALL.len()],
+            presets_ready: false,
             strength: 100,
             max_ms: 0,
         }
@@ -137,6 +136,24 @@ impl Touch {
         }
     }
 
+    fn step(self, ready: bool, max_ms: u16) -> Option<Step> {
+        let duration = ms(self.preset().1);
+        if !ready || (max_ms != 0 && duration > max_ms) {
+            return None;
+        }
+        Some(Step {
+            magnitude: Some(self.magnitude()),
+            ms: duration,
+            // The mismatch sequence ends itself after both pulses and waits.
+            wait: if self == Self::Mismatch {
+                300
+            } else {
+                duration + 100
+            },
+            touch: Some(self),
+        })
+    }
+
     fn magnitude(self) -> u16 {
         match self {
             Self::Tick => 25_000,
@@ -152,7 +169,6 @@ struct Step {
     ms: u16,
     wait: u16,
     touch: Option<Touch>,
-    preset_only: bool,
 }
 
 impl cxx_qt::Initialize for Haptics {
@@ -180,12 +196,9 @@ impl cxx_qt::Initialize for Haptics {
             let Some(motor) = blocking::unblock(move || Motor::find(strength)).await else {
                 return log::warn("haptics", "no vibrator");
             };
-            let presets = match &motor {
-                Motor::Rumble(_, Some(ram)) => ram.ids.map(|id| id.is_some()),
-                _ => [false; Touch::ALL.len()],
-            };
+            let presets_ready = matches!(&motor, Motor::Rumble(_, Some(_)));
             qt.queue(move |mut obj| {
-                obj.as_mut().rust_mut().presets = presets;
+                obj.as_mut().rust_mut().presets_ready = presets_ready;
                 set!(obj, available, available_changed, true);
             })
             .ok();
@@ -220,11 +233,6 @@ pub(crate) fn vibrate(pattern: &[OwnedValue]) {
     }
 }
 
-// The device profile is fixed for this shell session. Avoid allocating a
-// device ID on the input path for every key press.
-static PRESET_ONLY: LazyLock<bool> =
-    LazyLock::new(|| crate::device::VALUES.device_id() == "meizu-meizu20");
-
 // Classify named touch events only. Timed notifications keep their own patterns.
 fn ngf_preset(event: &str) -> Option<Touch> {
     match event {
@@ -242,12 +250,11 @@ pub(crate) fn play_touch(event: &str) -> bool {
     let Some(touch) = ngf_preset(event) else {
         return false;
     };
-    if !*PRESET_ONLY {
+    if !is_meizu20() {
         return false;
     }
     if let Some(qt) = HAPTICS.get() {
-        qt.queue(move |obj| obj.feedback(touch.preset().1, touch))
-            .ok();
+        qt.queue(move |obj| obj.scene(touch)).ok();
     }
     true
 }
@@ -260,21 +267,15 @@ impl Haptics {
     }
 
     fn feedback(&self, ms: i32, touch: Touch) {
-        let ms = match self.max_ms {
+        if is_meizu20() {
+            self.scene(touch);
+            return;
+        }
+        let duration = match self.max_ms {
             0 => ms,
             max => ms.min(max.into()),
         };
-        // A missing bank or failed upload must never turn a UI click into CONT.
-        let preset_only = *PRESET_ONLY;
-        if preset_only && !self.supports_preset(touch) {
-            return;
-        }
-        let mut steps = rumble(ms, touch.magnitude());
-        steps[0].preset_only = preset_only;
-        if ms >= touch.preset().1 {
-            steps[0].touch = Some(touch);
-        }
-        self.play(steps);
+        self.play(rumble(duration, touch.magnitude()));
     }
 
     fn vibrate(&self, duration: i32) {
@@ -297,39 +298,39 @@ impl Haptics {
         self.feedback(10, Touch::Light);
     }
 
-    fn supports_preset(&self, touch: Touch) -> bool {
-        self.presets[touch as usize]
-            && (self.max_ms == 0 || i32::from(self.max_ms) >= touch.preset().1)
+    fn scene(&self, touch: Touch) {
+        if let Some(step) = touch.step(self.presets_ready, self.max_ms) {
+            self.play(vec![step]);
+        }
     }
 
     fn navigation(&self) {
-        if self.supports_preset(Touch::Navigation) {
-            self.feedback(Touch::Navigation.preset().1, Touch::Navigation);
+        if is_meizu20() {
+            self.scene(Touch::Navigation);
         } else {
             self.tick();
         }
     }
 
     fn pilot_activation(&self) {
-        if self.supports_preset(Touch::Navigation) {
-            self.navigation();
+        if is_meizu20() {
+            self.scene(Touch::Navigation);
         } else {
             self.medium();
         }
     }
 
     fn unlock_feedback(&self, fingerprint: bool) {
-        if fingerprint && self.supports_preset(Touch::Heavy) {
-            self.feedback(Touch::Heavy.preset().1, Touch::Heavy);
+        if fingerprint && is_meizu20() {
+            self.scene(Touch::Heavy);
         } else {
             self.medium();
         }
     }
 
     fn scene_or_light(&self, touch: Touch) {
-        let ms = touch.preset().1;
-        if self.supports_preset(touch) {
-            self.feedback(ms, touch);
+        if is_meizu20() {
+            self.scene(touch);
         } else {
             self.light();
         }
@@ -348,17 +349,11 @@ impl Haptics {
     }
 
     fn fingerprint_mismatch(&self) -> bool {
-        let touch = Touch::Mismatch;
-        let ms = touch.preset().1;
-        if !self.supports_preset(touch) {
+        if !is_meizu20() {
             return false;
         }
-        let mut steps = rumble(ms, FULL);
-        steps[0].touch = Some(touch);
-        steps[0].preset_only = *PRESET_ONLY;
-        // The sequence ends itself. Leave room for both waits before cleanup.
-        steps[0].wait = 300;
-        self.play(steps);
+        // Consume the event even when silent, so QML cannot issue a second buzz.
+        self.scene(Touch::Mismatch);
         true
     }
 
@@ -423,7 +418,6 @@ fn rumble(duration: i32, magnitude: u16) -> Vec<Step> {
         ms: ms(duration),
         wait: ms(duration).saturating_add(100),
         touch: None,
-        preset_only: false,
     }]
 }
 
@@ -447,7 +441,6 @@ fn pattern_steps(pattern: impl Iterator<Item = i32>) -> Vec<Step> {
                 ms: if on { ms(d) } else { 0 },
                 wait: ms(d),
                 touch: None,
-                preset_only: false,
             }
         })
         .collect();
@@ -457,7 +450,6 @@ fn pattern_steps(pattern: impl Iterator<Item = i32>) -> Vec<Step> {
             ms: 0,
             wait: 50,
             touch: None,
-            preset_only: false,
         });
     }
     steps
@@ -465,14 +457,15 @@ fn pattern_steps(pattern: impl Iterator<Item = i32>) -> Vec<Step> {
 
 struct RamEffects {
     device: evdev::Device,
-    ids: [Option<u16>; Touch::ALL.len()],
+    ids: [u16; Touch::ALL.len()],
     active: Option<u16>,
 }
 
 impl RamEffects {
     fn open(path: &Path, strength: u16) -> std::io::Result<Self> {
         let device = evdev::Device::open(path)?;
-        let mut ids = [None; Touch::ALL.len()];
+        // Require the complete bank. Closing this fd releases any partial uploads.
+        let mut ids = [0; Touch::ALL.len()];
         for (id, touch) in ids.iter_mut().zip(Touch::ALL) {
             let mut wave = touch.preset().0;
             let magnitude = (u32::from(touch.magnitude()) * u32::from(strength) / 200).max(1);
@@ -519,16 +512,9 @@ impl RamEffects {
                 )
             };
             if result < 0 {
-                // Older Meizu kernels only accept the four individual waves.
-                if matches!(
-                    touch,
-                    Touch::Mismatch | Touch::PinDigit | Touch::LensSwitch | Touch::Navigation
-                ) {
-                    continue;
-                }
                 return Err(std::io::Error::last_os_error());
             }
-            *id = Some(u16::try_from(effect.id).map_err(std::io::Error::other)?);
+            *id = u16::try_from(effect.id).map_err(std::io::Error::other)?;
         }
         Ok(Self {
             device,
@@ -538,7 +524,7 @@ impl RamEffects {
     }
 
     fn play(&mut self, touch: Touch) -> std::io::Result<()> {
-        let id = self.ids[touch as usize].ok_or(std::io::ErrorKind::Unsupported)?;
+        let id = self.ids[touch as usize];
         self.device
             .send_events(&[*evdev::FFEvent::new(FFEffectCode(id), 1)])?;
         self.active = Some(id);
@@ -571,7 +557,8 @@ impl Motor {
                 return None;
             }
             let rumble = device.upload_ff_effect(effect(25, FULL)).ok()?;
-            let ram = if device.name() == Some("aw8697-haptics")
+            let ram = if is_meizu20()
+                && device.name() == Some("aw8697-haptics")
                 && device
                     .supported_ff()
                     .is_some_and(|ff| ff.contains(FFEffectCode::FF_CUSTOM))
@@ -599,26 +586,20 @@ impl Motor {
         .map(Self::Sysfs)
     }
 
-    fn play(&mut self, ms: u16, magnitude: u16, touch: Option<Touch>, preset_only: bool) {
-        let played = match self {
-            Self::Rumble(e, ram) => {
+    fn play(&mut self, ms: u16, magnitude: u16, touch: Option<Touch>) {
+        // A RAM request must never reach FF_RUMBLE or a timed sysfs vibrator.
+        let played = match (self, touch) {
+            (Self::Rumble(e, Some(ram)), Some(touch)) => e.stop().and_then(|()| ram.play(touch)),
+            (_, Some(_)) => return,
+            (Self::Rumble(e, ram), None) => {
                 if let Some(ram) = ram {
-                    if let Some(touch) = touch {
-                        if e.stop().and_then(|()| ram.play(touch)).is_ok() {
-                            return;
-                        }
-                    }
                     if let Err(err) = ram.stop() {
                         log::warn("haptics", err);
                     }
                 }
-                if preset_only {
-                    return;
-                }
                 e.update(effect(ms, magnitude)).and_then(|()| e.play(1))
             }
-            Self::Sysfs(_) if preset_only => return,
-            Self::Sysfs(path) => std::fs::write(path, ms.to_string()),
+            (Self::Sysfs(path), None) => std::fs::write(path, ms.to_string()),
         };
         if let Err(e) = played {
             log::warn("haptics", e);
@@ -688,7 +669,7 @@ async fn run(mut motor: Motor, requests: Receiver<Vec<Step>>) {
         match steps.pop_front() {
             Some(step) => {
                 match step.magnitude {
-                    Some(m) => motor.play(step.ms, m, step.touch, step.preset_only),
+                    Some(m) => motor.play(step.ms, m, step.touch),
                     None => motor.stop(),
                 }
                 wait = Some(Duration::from_millis(step.wait.into()));
@@ -746,20 +727,37 @@ mod tests {
     }
 
     #[test]
+    fn missing_or_limited_presets_stay_silent() {
+        use super::Touch;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("vibrator");
+        let mut motor = Motor::Sysfs(path.clone());
+        for touch in Touch::ALL {
+            assert_eq!(touch.step(false, 0), None);
+            assert_eq!(touch.step(true, 1), None);
+            let step = touch.step(true, 0).unwrap();
+            assert_eq!(step.touch, Some(touch));
+            motor.play(step.ms, FULL, step.touch);
+            assert!(!path.exists());
+        }
+        assert_eq!(Touch::Mismatch.step(true, 16).unwrap().wait, 300);
+        motor.play(500, FULL, None);
+        assert_eq!(std::fs::read_to_string(path).unwrap(), "500");
+    }
+
+    #[test]
     fn a_pattern_alternates_on_and_off_then_rests() {
         let on = |ms| Step {
             magnitude: Some(FULL),
             ms,
             wait: ms,
             touch: None,
-            preset_only: false,
         };
         let off = |wait| Step {
             magnitude: None,
             ms: 0,
             wait,
             touch: None,
-            preset_only: false,
         };
         assert_eq!(
             pattern_steps([500, 500, 200].into_iter()),
@@ -773,7 +771,6 @@ mod tests {
                 ms: 25,
                 wait: 125,
                 touch: None,
-                preset_only: false,
             }]
         );
     }

@@ -1227,7 +1227,7 @@ impl Actor {
     }
 
     async fn on_sleep(&mut self, qt: &Qt, before: bool) {
-        let meizu = crate::device::VALUES.device_id() == "meizu-meizu20";
+        let meizu = crate::device::is_meizu20();
         if before {
             if meizu {
                 // Let the GUI cancel the claim before logind freezes the session.

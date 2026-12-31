@@ -7,28 +7,15 @@ value on command submission error. Leave DTIM, PCIe and WoW alone.
 diff --git a/drivers/net/wireless/ath/ath12k/mac.c b/drivers/net/wireless/ath/ath12k/mac.c
 --- a/drivers/net/wireless/ath/ath12k/mac.c
 +++ b/drivers/net/wireless/ath/ath12k/mac.c
-@@ -7,6 +7,8 @@
+@@ -7,6 +7,7 @@
  #include <net/mac80211.h>
  #include <net/cfg80211.h>
  #include <linux/etherdevice.h>
-+#include <linux/moduleparam.h>
 +#include <linux/of.h>
  #include <linux/property.h>
  #include <linux/soc/qcom/socinfo.h>
  
-@@ -4576,6 +4578,11 @@
- }
- EXPORT_SYMBOL(ath12k_mac_op_vif_cfg_changed);
- 
-+static unsigned int meizu20_sta_idle_ms = 50;
-+module_param(meizu20_sta_idle_ms, uint, 0644);
-+MODULE_PARM_DESC(meizu20_sta_idle_ms,
-+		 "Meizu 20 STA idle cap in ms (min 20, 0 restores beacon interval at next PS setup)");
-+
- static void ath12k_mac_vif_setup_ps(struct ath12k_link_vif *arvif)
- {
- 	struct ath12k *ar = arvif->ar;
-@@ -4583,6 +4590,7 @@
+@@ -4583,6 +4584,7 @@
  	struct ieee80211_conf *conf = &ath12k_ar_to_hw(ar)->conf;
  	enum wmi_sta_powersave_param param;
  	struct ieee80211_bss_conf *info;
@@ -36,7 +23,7 @@ diff --git a/drivers/net/wireless/ath/ath12k/mac.c b/drivers/net/wireless/ath/at
  	enum wmi_sta_ps_mode psmode;
  	int ret;
  	int timeout;
-@@ -4607,12 +4615,29 @@
+@@ -4607,12 +4609,25 @@
  				return;
  			}
  
@@ -47,12 +34,8 @@ diff --git a/drivers/net/wireless/ath/ath12k/mac.c b/drivers/net/wireless/ath/at
 +			timeout = beacon_ms;
 +			if (ar->ab->hw_rev == ATH12K_HW_WCN7850_HW20 &&
 +			    vif->cfg.assoc && !vif->p2p && !ieee80211_vif_is_mld(vif) &&
-+			    of_machine_is_compatible("meizu,meizu-20")) {
-+				unsigned int cap = READ_ONCE(meizu20_sta_idle_ms);
-+
-+				if (cap >= 20 && cap < beacon_ms)
-+					timeout = cap;
-+			}
++			    of_machine_is_compatible("meizu,meizu-20"))
++				timeout = min(beacon_ms, 50);
  		}
  
  		ret = ath12k_wmi_set_sta_ps_param(ar, arvif->vdev_id, param,

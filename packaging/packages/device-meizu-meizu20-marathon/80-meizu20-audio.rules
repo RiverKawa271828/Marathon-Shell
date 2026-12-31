@@ -1,0 +1,2 @@
+# Match the internal ALSA card regardless of the index assigned at probe.
+ACTION=="add", SUBSYSTEM=="sound", KERNEL=="controlC[0-9]*", ATTRS{id}=="MEIZU20", TAG+="systemd", ENV{SYSTEMD_WANTS}+="meizu-audio-route.service"

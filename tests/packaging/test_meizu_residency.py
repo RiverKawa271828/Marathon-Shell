@@ -116,8 +116,7 @@ class ResidencyTest(unittest.TestCase):
                 (wlan / "vendor", "0x17cb"), (wlan / "device", "0x1107"),
                 (wlan / "link/l1_2_aspm", "1"), (wlan / "link/l1_2_pcipm", "0"),
                 (ibs / "tx_idle_delay", "1000"), (ibs / "ibs_recv_wake_acks", "3"),
-                (ibs / "idle_tx_enabled", "Y"), (ibs / "idle_tx_gates", "6"),
-                (root / "sys/module/ath12k/parameters/meizu20_sta_idle_ms", "50"),
+                (ibs / "idle_tx_gates", "6"),
                 (uart / "wakeup_count", "0"),
             ]:
                 path.parent.mkdir(parents=True, exist_ok=True)
@@ -126,8 +125,6 @@ class ResidencyTest(unittest.TestCase):
             self.assertEqual(state["wlan.link.l1_2_aspm"], 1)
             self.assertEqual(state["wlan.link.l1_2_pcipm"], 0)
             self.assertEqual(state["hci0.tx_idle_delay"], 1000)
-            self.assertEqual(state["hci0.idle_tx_enabled"], "Y")
-            self.assertEqual(state["wlan.meizu20_sta_idle_ms"], 50)
             self.assertNotIn("wlan.link.clkpm", state)
             (ibs / "idle_tx_gates").write_text("9")
             (wlan / "device").write_text("0x0000")
@@ -136,7 +133,6 @@ class ResidencyTest(unittest.TestCase):
             state, after = probe.snapshot(root)
             self.assertNotIn("wlan.link.l1_2_aspm", state)
             delta = probe.compare(before, after)
-            self.assertNotIn("wlan.meizu20_sta_idle_ms", state)
             self.assertEqual(delta["hci0.idle_tx_gates"], 3)
             self.assertEqual(delta["hci0.ibs_recv_wake_acks"], 2)
             self.assertEqual(delta["898000.serial.wakeup_count"], 1)

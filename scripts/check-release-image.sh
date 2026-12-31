@@ -106,7 +106,7 @@ for aport in "$@"; do
     have=$(printf '%s\n' "$db" | awk -v p="$aport" '/^P:/ { n = substr($0, 3) } /^V:/ && n == p { print substr($0, 3) }')
     if [ "$have" = "$want" ]; then echo "ok   package: $aport $have"; else bad "package: $aport is '${have:-not installed}', its aport is $want"; fi
     if [ "$aport" = device-meizu-meizu20-marathon ]; then
-        for unit in devshell.service qbootctl-meizu.service meizu-{touch,amps,retimer,bind-nfc-haptics,sndcard-bind,noswr,sensors-ready,sensors-barrier,power-config,memsleep,wowlan}.service; do
+        for unit in devshell.service qbootctl-meizu.service cell-mm-rescue.service meizu-{quiet,grow-rootfs,touch,amps,retimer,bind-nfc-haptics,sndcard-bind,noswr,sensors-ready,sensors-barrier,power-config,memsleep,wowlan}.service; do
             for base in /usr/lib/systemd/system /etc/systemd/system "$CONFEXT/etc/systemd/system"; do
                 if exists "$base/$unit" || exists "$base/multi-user.target.wants/$unit" ||
                    exists "$base/sysinit.target.wants/$unit" || exists "$base/graphical.target.wants/$unit"; then
@@ -114,6 +114,46 @@ for aport in "$@"; do
                 fi
             done
         done
+        for path in systemd/system/systemd-growfs-root.service systemd/systemd-growfs \
+            systemd/system-generators/nm-initrd-generator.sh; do
+            exists "/usr/lib/$path" || bad "meizu20: missing native provider $path"
+        done
+        cat_img /usr/lib/sysctl.d/60-meizu20-console.conf |
+            grep -Fx 'kernel.printk = 1 4 1 7' >/dev/null ||
+            bad "meizu20: missing console sysctl setting"
+        exists /usr/lib/meizu20/meizu-gnss-qrtr-wait ||
+            bad "meizu20: missing QRTR location helper"
+        cat_img /usr/lib/systemd/system/meizu-gnss-qrtr-wait.service |
+            grep -Fx 'ExecStart=/usr/lib/meizu20/meizu-gnss-qrtr-wait' >/dev/null ||
+            bad "meizu20: missing event-driven location wait"
+        cat_img /usr/lib/udev/rules.d/80-meizu20-audio.rules |
+            grep -F 'ENV{SYSTEMD_WANTS}+="meizu-audio-route.service"' >/dev/null ||
+            bad "meizu20: missing ALSA control device trigger"
+        for base in /usr/lib/systemd/system /etc/systemd/system "$CONFEXT/etc/systemd/system"; do
+            if exists "$base/multi-user.target.wants/meizu-audio-route.service"; then
+                bad "meizu20: obsolete audio startup link under $base"
+            fi
+        done
+        cat_img /usr/lib/meizu20/meizu-dsp-mount.sh |
+            grep -F 'udevadm wait --timeout=10 "$dev"' >/dev/null ||
+            bad "meizu20: missing DSP partition event wait"
+        grow_link=/usr/lib/systemd/system/multi-user.target.wants/systemd-growfs-root.service
+        debugfs -R "stat $grow_link" "$ROOT" 2>/dev/null |
+            grep -F 'Fast link dest: "../systemd-growfs-root.service"' >/dev/null ||
+            bad "meizu20: native root growth is not enabled"
+        for module in uinput uhid; do
+            cat_img /usr/lib/modules-load.d/bluez.conf | grep -Fx "$module" >/dev/null ||
+                bad "meizu20: BlueZ no longer loads $module"
+        done
+        for path in /etc/systemd/system-generators/nm-initrd-generator.sh \
+            "$CONFEXT/etc/systemd/system-generators/nm-initrd-generator.sh" \
+            /usr/lib/meizu20/meizu-wait-ipa \
+            /usr/lib/modules-load.d/meizu20-uinput.conf; do
+            if exists "$path"; then bad "meizu20: obsolete override $path"; fi
+        done
+        if exists /usr/lib/tmpfiles.d/meizu20-retire-mmrescue.conf; then
+            bad "meizu20: old tmpfiles rule would re-enable automatic modem rescue"
+        fi
         if exists /usr/lib/systemd/system/multi-user.target.wants/iio-sensor-proxy.service; then
             bad "meizu20: login must not wait for SSC discovery"
         fi
@@ -125,8 +165,12 @@ for aport in "$@"; do
         cat_img /usr/lib/systemd/system-preset/50-device-meizu-meizu20-marathon.preset |
             grep -Fx 'enable qbootctl.service' >/dev/null ||
             bad "meizu20: qbootctl.service must be preset on"
+        if ! cmp -s <(cat_img /usr/lib/systemd/system/rmtfs.service.d/10-unlimited-retry.conf) \
+            "$APORTS/$aport/10-unlimited-retry.conf"; then
+            bad "meizu20: rmtfs retry policy differs from the device package"
+        fi
         vendor_blacklist=$(cat_img /usr/lib/modprobe.d/no-firmware.conf |
-            awk '$1 == "blacklist" && $2 != "qcom_q6v5_pas" && $2 != "ipa" { print $2 }' | sort -u)
+            awk '$1 == "blacklist" && $2 != "qcom_q6v5_pas" && $2 != "qcom-q6v5-pas" && $2 != "ipa" { print $2 }' | sort -u)
         root_blacklist=$(cat_img /etc/modprobe.d/no-firmware.conf |
             awk '$1 == "blacklist" { print $2 }' | sort -u)
         if [ -n "$vendor_blacklist" ] && [ "$root_blacklist" = "$vendor_blacklist" ]; then
@@ -165,6 +209,7 @@ for aport in "$@"; do
         fi
 
         for entry in '/etc/dconf/profile/user dconf-profile-user' \
+            '/usr/lib/sysctl.d/60-meizu20-console.conf 60-meizu20-console.conf' \
             '/etc/dconf/db/meizu20.d/50-camera meizu20-camera.dconf' \
             '/usr/lib/udev/rules.d/60-meizu20-ir.rules 60-meizu20-ir.rules' \
             '/usr/lib/udev/rules.d/73-meizu20-dma-heap.rules 73-meizu20-dma-heap.rules' \
@@ -184,7 +229,7 @@ for aport in "$@"; do
         if ! cat_img "/usr/lib/modules/$kernel_release/modules.builtin" | grep -Fx 'kernel/drivers/i2c/busses/i2c-qcom-geni.ko' >/dev/null; then
             bad "meizu20: GENI I2C is not built in"
         fi
-        for script in meizu-{touch-load,amps-load,bind-988000,bind-nfc-haptics,sndcard-bind,sensors-ready,sensors-barrier,power-config}.sh; do
+        for script in cell-mm-rescue.sh meizu-{touch-load,amps-load,bind-988000,bind-nfc-haptics,sndcard-bind,sensors-ready,sensors-barrier,power-config}.sh; do
             if exists "/usr/lib/meizu20/$script"; then bad "meizu20: retired script $script"; fi
         done
         module="/usr/lib/modules/$kernel_release/kernel/drivers/media/i2c/dw9768.ko"

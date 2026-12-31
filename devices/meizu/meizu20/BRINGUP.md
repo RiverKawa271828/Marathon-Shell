@@ -250,17 +250,18 @@ The overlay is the device's only rootfs-level seam. It should ship:
 | `greetd-meizu20.toml` + drop-in | auto-login to the shell; keep nura's `getty@tty1` handling in mind |
 | `eglfs-kms.json` | `{"device":"/dev/dri/card0","hwcursor":false,"outputs":[{"name":"DSI-1","mode":"current","primary":true}]}`; add `QT_QPA_EGLFS_KMS_ATOMIC=1` if legacy modeset misbehaves with DSC |
 | `60-meizu20-touch.rules` | the shell's `71-marathon-touch.rules` already ignores touchscreens in libinput; keep it |
-| `meizu-audio-route.service` | verify the UCM protected path after ASoC registration |
+| `80-meizu20-audio.rules` + `meizu-audio-route.service` | start UCM verification when the internal MEIZU20 ALSA control device appears |
+| `meizu-dsp-mount.service` | wait for the GPT-selected DSP label through udev, check the read-only ext4 mount and ADSP directory |
 | UCM `MEIZU20/HiFi.conf` | Speaker/Earpiece/Mic1/Mic2, carried from nura |
 | `meizu20-sensorspd.service` + udev trigger | hexagonrpcd sensorspd on `/dev/fastrpc-adsp`; `ACCEL_MOUNT_MATRIX` 180° |
 | `iio-sensor-proxy.service` | FastRPC udev activation, QRTR service 400 discovery, then publish the sensor list over D-Bus independently of greetd |
 | `meizu20-wowlan.service` | `iw dev wlan0 wowlan enable magic-packet` at boot |
-| `meizu20-gnss-qrtr-wait.service` | start ModemManager only after the LOC QRTR service appears |
-| `meizu20-gnss-xtra.timer` | XTRA injection (boot + 12 h) |
+| `meizu-gnss-qrtr-wait.service` | subscribe to QRTR LOC before ModemManager, allow 35 s plus up to 10 s for modem startup before the first DMS announcement |
+| `meizu-gnss-xtra.timer` | refresh XTRA at boot and every 12 h, publish the cache only after all modem confirmations |
 | patched `modemmanager` | the AFW/position-report patch; stock MM cannot drive this LOC engine |
 | `meizu20-gnss.conf` | geoclue source configuration for the modem GPS |
 | `qbootctl.service` | mark the ABL slot successful so the retry counter does not drop to fastboot |
-| `meizu20-grow-rootfs.service` | grow the ext4 root to `sda22` |
+| `systemd-growfs-root.service` | grow the mounted ext4 root to the available space on userdata |
 | udev: `73-meizu20-dma-heap.rules` | give `video` access to dma-heap nodes (libcamera) |
 | udev: `60-meizu20-uinput.rules` | `uinput` for Steam Input/gamepads |
 | firmware depends | `firmware-meizu-meizu20` (GPU/DSP/modem/ath12k/BT/CS35L45) |

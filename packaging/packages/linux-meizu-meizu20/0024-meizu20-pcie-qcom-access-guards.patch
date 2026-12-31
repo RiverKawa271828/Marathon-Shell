@@ -1,0 +1,48 @@
+Subject: PCI: qcom: guard controller access during reset and runtime suspend
+
+Serialize debug counters with reset and avoid controller MMIO when suspended.
+Keep the normal host reference and system sleep policy intact.
+
+diff --git a/drivers/pci/controller/dwc/pcie-qcom.c b/drivers/pci/controller/dwc/pcie-qcom.c
+--- a/drivers/pci/controller/dwc/pcie-qcom.c
++++ b/drivers/pci/controller/dwc/pcie-qcom.c
+@@ -1906,6 +1906,8 @@
+ 	int ret;
+ 
+ 	guard(mutex)(&pcie->reset_lock);
++	if (pm_runtime_status_suspended(dev))
++		return -EBUSY;
+ 
+ 	/* Wait for the pending transactions to be completed */
+ 	ret = readl_relaxed_poll_timeout(pcie->parf + PARF_STATUS, val,
+@@ -1966,7 +1968,11 @@
+ 
+ static int qcom_pcie_link_transition_count(struct seq_file *s, void *data)
+ {
+-	struct qcom_pcie *pcie = (struct qcom_pcie *)dev_get_drvdata(s->private);
++	struct qcom_pcie *pcie = dev_get_drvdata(s->private);
++
++	guard(mutex)(&pcie->reset_lock);
++	if (pm_runtime_status_suspended(pcie->pci->dev))
++		return -EBUSY;
+ 
+ 	seq_printf(s, "L0s transition count: %u\n",
+ 		   readl_relaxed(pcie->mhi + PARF_DEBUG_CNT_PM_LINKST_IN_L0S));
+@@ -2496,7 +2502,7 @@
+ 		return 0;
+ 
+ 	pcie = dev_get_drvdata(dev);
+-	if (!pcie)
++	if (!pcie || pm_runtime_status_suspended(dev))
+ 		return 0;
+ 
+ 	ret = dw_pcie_suspend_noirq(pcie->pci);
+@@ -2558,7 +2564,7 @@
+ 		return 0;
+ 
+ 	pcie = dev_get_drvdata(dev);
+-	if (!pcie)
++	if (!pcie || pm_runtime_status_suspended(dev))
+ 		return 0;
+ 
+ 	if (pcie->pci->suspended) {

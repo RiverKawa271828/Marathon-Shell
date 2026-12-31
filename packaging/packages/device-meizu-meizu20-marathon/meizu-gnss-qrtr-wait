@@ -1,0 +1,53 @@
+#!/usr/bin/python3 -I
+"""Gate ModemManager on QRTR LOC without charging early boot to the modem."""
+import socket
+import struct
+import time
+
+CONTROL = 0xFFFFFFFE
+NEW_LOOKUP, NEW_SERVER = 10, 4
+DMS, LOC = 2, 16
+PACKET = struct.Struct("<5I")
+
+
+def wait_for_loc(sock, timeout):
+    control = (sock.getsockname()[0], CONTROL)
+    start = time.monotonic()
+    deadline = start + timeout
+    modem = None
+    for service in (LOC, DMS):
+        sock.sendto(PACKET.pack(NEW_LOOKUP, service, 0, 0, 0), control)
+    while True:
+        left = deadline - time.monotonic()
+        if left <= 0:
+            return False
+        sock.settimeout(left)
+        try:
+            data, sender = sock.recvfrom(PACKET.size + 1)
+        except TimeoutError:
+            return False
+        if sender != control or len(data) != PACKET.size:
+            continue
+        command, service, _, node, port = PACKET.unpack(data)
+        if command != NEW_SERVER or node != 0 or not port:
+            continue
+        if service == LOC:
+            now = time.monotonic()
+            delta = "unknown" if modem is None else f"{now - modem:.3f}s"
+            print(f"QRTR LOC ready on modem node 0, total={now-start:.3f}s DMS-to-LOC={delta}")
+            return True
+        if service == DMS and modem is None:
+            # DMS is the modem's device management service. Its first announcement
+            # starts the LOC budget. Repeated announcements never renew it.
+            modem = time.monotonic()
+            deadline = min(modem, start + 10) + timeout
+            print(f"QRTR DMS ready on modem node 0 after {modem-start:.3f}s", flush=True)
+
+
+if __name__ == "__main__":
+    try:
+        with socket.socket(socket.AF_QIPCRTR, socket.SOCK_DGRAM) as qrtr:
+            if not wait_for_loc(qrtr, 35):
+                print("QRTR LOC timed out, continuing cellular startup")
+    except OSError as error:
+        print(f"QRTR unavailable ({error}), continuing cellular startup")

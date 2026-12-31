@@ -57,7 +57,7 @@ diff --git a/drivers/input/misc/meizu-cs-m68.c b/drivers/input/misc/meizu-cs-m68
 new file mode 100644
 --- /dev/null
 +++ b/drivers/input/misc/meizu-cs-m68.c
-@@ -0,0 +1,117 @@
+@@ -0,0 +1,146 @@
 +// SPDX-License-Identifier: GPL-2.0-only
 +/* Meizu M2381 force sensor. One bounded sample window per explicit read. */
 +#include <linux/delay.h>
@@ -69,6 +69,7 @@ new file mode 100644
 +#include <linux/slab.h>
 +#include <linux/mutex.h>
 +#include <linux/regulator/consumer.h>
++#include <linux/string.h>
 +#include <linux/unaligned.h>
 +
 +struct m68 {
@@ -90,8 +91,17 @@ new file mode 100644
 +	ret = i2c_transfer(client->adapter, msgs, ARRAY_SIZE(msgs));
 +	if (ret != ARRAY_SIZE(msgs))
 +		return ret < 0 ? ret : -EIO;
++	/* A boot ROM reply is not a pressure sample. */
++	if (data[0] == 0x16)
++		return -EINPROGRESS;
 +	if (data[0] != 0x68 && data[0] != 0x66)
 +		return -ENODEV;
++
++	/* The app ID can precede initialization of the sample block. */
++	if (!memchr_inv(data + 16, 0, 9))
++		return -EAGAIN;
++	if ((u8)(data[22] + data[23]) != data[24])
++		return -EBADMSG;
 +
 +	*pressure = (s16)get_unaligned_le16(data + 22);
 +	return 0;
@@ -102,6 +112,7 @@ new file mode 100644
 +{
 +	struct m68 *sensor = dev_get_drvdata(dev);
 +	int ret, sample, peak = S16_MIN;
++	int valid = 0;
 +
 +	if (!mutex_trylock(&sensor->lock))
 +		return -EBUSY;
@@ -111,15 +122,33 @@ new file mode 100644
 +		goto unlock;
 +
 +	gpiod_set_value_cansleep(sensor->enable, 1);
-+	msleep(160);
-+	for (int i = 0; i < 4; i++) {
++	/* M2381 can still reply with 0x16 at 268 ms. A sleeping
++	 * application may NACK the first transfers after power-up.
++	 */
++	msleep(250);
++	for (int attempt = 0; attempt < 18; attempt++) {
 +		ret = m68_sample(to_i2c_client(dev), &sample);
++		if (ret == -EINPROGRESS && !valid) {
++			msleep(40);
++			continue;
++		}
++		if (ret == -ENXIO || ret == -EREMOTEIO) {
++			usleep_range(12000, 14000);
++			continue;
++		}
++		if (ret == -EBADMSG || ret == -EAGAIN) {
++			usleep_range(10000, 12000);
++			continue;
++		}
 +		if (ret)
 +			break;
 +		peak = max(peak, sample);
-+		if (i < 3)
-+			usleep_range(8000, 10000);
++		if (++valid == 4)
++			break;
++		usleep_range(8000, 10000);
 +	}
++	if (ret == -EINPROGRESS || (!ret && valid < 4))
++		ret = -ETIMEDOUT;
 +	gpiod_set_value_cansleep(sensor->enable, 0);
 +	if (regulator_disable(sensor->vdd))
 +		dev_warn_ratelimited(dev, "Cannot release pressure sensor supply\\n");

@@ -135,6 +135,25 @@ def check():
             elif not (ROOT / pkg / listed[0]).is_file():
                 errors.append(f"{pkg}/{listed[0]}: listed in source but missing")
 
+    # Only inspect additions in shipped patches. Diagnostic patches are kept
+    # outside the package, and removing a knob in a patch must remain legal.
+    kernel = PKG + "linux-meizu-meizu20"
+    experiments = re.compile(
+        r"\b(?:idle_release|trace_ipc|idle_tx_enabled|meizu20_sta_idle_ms|"
+        r"qcom_pcie_meizu_attach_domains|sm8550-meizu-20-cx-(?:uart|pcie|both))\b"
+    )
+    for name in source_list(text(kernel + "/APKBUILD") or ""):
+        if not name.endswith(".patch"):
+            continue
+        patch = text(f"{kernel}/{name}")
+        if not patch:
+            errors.append(f"{kernel}/{name}: missing kernel patch")
+            continue
+        for line in patch.splitlines():
+            if line.startswith("+") and (match := experiments.search(line)):
+                errors.append(f"{kernel}/{name}: experimental control {match[0]} in production")
+                break
+
     for pkg, rules in DEVICE_FILES.items():
         apkbuild = text(pkg + "/APKBUILD") or ""
         for name, line, why in rules:

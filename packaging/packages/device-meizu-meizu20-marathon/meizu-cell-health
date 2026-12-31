@@ -71,9 +71,6 @@ def safe_to_scan(before):
         return False
     if before.get("registration") not in (1, 5) or not radio_enabled():
         return False
-    if run("systemctl", "show", "-p", "ActiveState", "--value",
-           "cell-mm-rescue.service") != "inactive":
-        return False
     # With the MM object gone only fresh UIM and voice replies can confirm safety.
     card = run("qmicli", "-d", "qrtr://0", "--uim-get-card-status")
     if not re.search(r"Card state:\s*'present'", card or "", re.I):
