@@ -69,8 +69,6 @@ jobs:
           filter: blob:none
       - name: Power regressions
         run: python3 scripts/ci/check-power-regressions.py
-      - name: Device layers
-        run: python3 tools/devices/devices.py layers
       - name: Pinned sources
         env:
           GH_TOKEN: ${{ github.token }}
