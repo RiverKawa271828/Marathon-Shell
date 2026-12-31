@@ -122,7 +122,7 @@ class CameraController : public QObject {
     // rotation: clockwise degrees that stand the photo upright.
     Q_INVOKABLE void capturePhoto(const QString &path, int rotation, bool mirrored);
     // rotation: clockwise degrees that stand the video upright.
-    Q_INVOKABLE void startRecording(const QString &path, const QString &posterPath, int rotation);
+    Q_INVOKABLE void startRecording(const QString &path, const QString &posterPath, int rotation, QSize shape);
     Q_INVOKABLE void stopRecording();
     // A point of the frame, 0..1 each way: focus there and hold.
     Q_INVOKABLE void focusOnPoint(qreal x, qreal y);

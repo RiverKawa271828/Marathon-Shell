@@ -8,6 +8,7 @@
 #include <QDebug>
 #include <QTimer>
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 #include <linux/dma-buf.h>
 #include <vector>
@@ -226,10 +227,63 @@ namespace {
         std::vector<Mapped>                   m_mapped;
     };
 
+    // Meizu SoftISP RGBX. Retain the original luma in five rolling rows so
+    // sharpening never feeds back into the next line. A two-pixel radius
+    // lifts soft edges without enhancing single-code noise or colour fringes.
+    void restoreDetail(QImage &image, int noise) {
+        const int w = image.width(), h = image.height();
+        if (!noise || w < 5 || h < 5 || image.format() != QImage::Format_RGBX8888)
+            return;
+        std::vector<uchar> rows(size_t(w) * 5);
+        auto row = [&](int y) { return rows.data() + (y % 5) * w; };
+        const int limit = noise >= 5 ? 4 : 8;
+        for (int y = 0; y < h; ++y) {
+            const uchar *src = image.constScanLine(y);
+            uchar *lo = row(y);
+            for (int x = 0; x < w; ++x)
+                lo[x] = uchar((src[4 * x] + 2 * src[4 * x + 1] + src[4 * x + 2] + 2) >> 2);
+            if (y < 4)
+                continue;
+            const uchar *hi = row(y - 4), *mid = row(y - 2);
+            uchar *dst = image.scanLine(y - 2);
+            int x = 2;
+#if defined(__ARM_NEON)
+            const uint8x16_t floor = vdupq_n_u8(uchar(noise));
+            const uint8x16_t cap = vdupq_n_u8(uchar(limit));
+            for (; x + 16 <= w - 2; x += 16) {
+                const auto a = vhaddq_u8(vld1q_u8(hi + x), vld1q_u8(lo + x));
+                const auto b = vhaddq_u8(vld1q_u8(mid + x - 2), vld1q_u8(mid + x + 2));
+                const auto mean = vrhaddq_u8(a, b);
+                const auto center = vld1q_u8(mid + x);
+                const auto edge = vqsubq_u8(vabdq_u8(center, mean), floor);
+                const auto up = vcgtq_u8(center, mean);
+                auto px = vld4q_u8(dst + 4 * x);
+                const auto brightest = vmaxq_u8(px.val[0], vmaxq_u8(px.val[1], px.val[2]));
+                const auto darkest = vminq_u8(px.val[0], vminq_u8(px.val[1], px.val[2]));
+                const auto room = vbslq_u8(up, vmvnq_u8(brightest), darkest);
+                const auto amount = vminq_u8(cap, vshrq_n_u8(vminq_u8(edge, room), 1));
+                for (int c = 0; c < 3; ++c)
+                    px.val[c] = vbslq_u8(up, vqaddq_u8(px.val[c], amount), vqsubq_u8(px.val[c], amount));
+                vst4q_u8(dst + 4 * x, px);
+            }
+#endif
+            for (; x < w - 2; ++x) {
+                const int mean = ((hi[x] + lo[x]) / 2 + (mid[x - 2] + mid[x + 2]) / 2 + 1) / 2;
+                const int diff = int(mid[x]) - mean;
+                uchar *pixel = dst + 4 * x;
+                const auto bounds = std::minmax_element(pixel, pixel + 3);
+                const int room = diff > 0 ? 255 - *bounds.second : *bounds.first;
+                const int amount = std::clamp(std::min(std::abs(diff) - noise, room) / 2, 0, limit);
+                for (int c = 0; c < 3; ++c)
+                    pixel[c] = uchar(pixel[c] + (diff > 0 ? amount : -amount));
+            }
+        }
+    }
+
     // The hardware ISP's NV12 frames merged; the software ISP's one RGB frame.
     StillPhoto photoOf(std::shared_ptr<FrameBufferAllocator>   allocator,
                        const std::vector<const FrameBuffer *> &buffers,
-                       const StreamConfiguration              &stream) {
+                       const StreamConfiguration              &stream, int noise) {
         auto      frames = std::make_shared<StillFrames>(std::move(allocator), buffers);
         const int width = int(stream.size.width), height = int(stream.size.height),
                   stride = int(stream.stride);
@@ -238,7 +292,10 @@ namespace {
             QImage copy;
             if (frames->count())
                 copy = QImage(frames->pixels(0), width, height, stride, QImage::Format_RGBX8888).copy();
-            return [copy] { return copy; };
+            return [copy = std::move(copy), noise]() mutable {
+                restoreDetail(copy, noise);
+                return std::move(copy);
+            };
         }
         return [frames, width, height, stride]() mutable -> QImage {
             if (frames->count() == 0)
@@ -428,6 +485,12 @@ bool CameraSession::open(const QString &id) {
     camera->requestCompleted.connect(this, &CameraSession::requestCompleted);
     m_camera       = std::move(camera);
     m_cameraId     = id;
+    const auto model = m_camera->properties().get(properties::Model);
+    m_detailNoise = 0;
+    if (model && (*model == "s5kgn5sp" || *model == "s5k3p9sx"))
+        m_detailNoise = 3;
+    else if (model && (*model == "s5kgd2sp03" || *model == "s5k5e9yx04"))
+        m_detailNoise = 4;
     m_hasAutofocus = m_camera->controls().count(&controls::AfMode) > 0;
     QMutexLocker locked(&m_controlLock);
     m_controls.clear();
@@ -672,6 +735,8 @@ void CameraSession::requestCompleted(Request *request) {
     if (focusEnded)
         emit focusFinished(focused);
 
+    const float gain = metadata.get(controls::AnalogueGain).value_or(1.0f);
+    const int noise = !m_detailNoise || gain >= 8 ? 0 : m_detailNoise + (gain >= 4 ? 4 : gain >= 2 ? 2 : 0);
     FrameBuffer *buffer = request->buffers().begin()->second;
     if (request->cookie() == kStillCookie) {
         // The first after a restart can be torn.
@@ -681,7 +746,7 @@ void CameraSession::requestCompleted(Request *request) {
         if (--m_stillFrames != 0)
             return;
         const StreamConfiguration &stream = request->buffers().begin()->first->configuration();
-        emit stillCaptured(photoOf(m_stillAllocator, std::exchange(m_stillBuffers, {}), stream));
+        emit stillCaptured(photoOf(m_stillAllocator, std::exchange(m_stillBuffers, {}), stream, noise));
         QMetaObject::invokeMethod(this, &CameraSession::finishStill, Qt::QueuedConnection);
         return;
     }
@@ -691,7 +756,7 @@ void CameraSession::requestCompleted(Request *request) {
             m_exposure = double(*time) * double(*gain);
     }
     if (buffer->metadata().status == FrameMetadata::FrameSuccess && settled(metadata)) {
-        const QImage frame = copyFrame(buffer);
+        const QImage frame = copyFrame(buffer, noise);
         if (m_firstFrame.exchange(false))
             qWarning() << "[CameraSession] First frame after" << m_startClock.elapsed() << "ms";
         {
@@ -703,7 +768,9 @@ void CameraSession::requestCompleted(Request *request) {
                 m_recorder->push(mapping.data, m_stride, timestamp);
                 syncForCpu(mapping.fd, false);
             } else if (m_recorder) {
-                m_recorder->push(frame, timestamp);
+                const QImage cropped = videoFrame(frame, m_recordingShape, m_recordingZoom.load());
+                if (!cropped.isNull())
+                    m_recorder->push(cropped, timestamp);
             }
         }
         {
@@ -749,7 +816,7 @@ bool CameraSession::settled(const ControlList &metadata) {
     return true;
 }
 
-QImage CameraSession::copyFrame(const FrameBuffer *buffer) {
+QImage CameraSession::copyFrame(const FrameBuffer *buffer, int noise) {
     const Mapping &mapping = m_mappings.at(buffer);
     auto           free    = std::find_if(m_pool.begin(), m_pool.end(),
                                           [](const QImage &image) { return image.isDetached(); });
@@ -774,6 +841,8 @@ QImage CameraSession::copyFrame(const FrameBuffer *buffer) {
             memcpy(frame->scanLine(y), mapping.data + size_t(y) * m_stride, row);
     }
     syncForCpu(mapping.fd, false);
+    if (!m_nv12)
+        restoreDetail(*frame, noise);
     return *frame;
 }
 
@@ -880,18 +949,46 @@ void CameraSession::finishStill() {
     emit stillFinished();
 }
 
-void CameraSession::startRecording(const QString &path, int rotation) {
+// Exact aspect ratio and even dimensions for 4:2:0. Orientation is MP4 metadata.
+static QSize videoSize(QSize frame, QSize shape) {
+    if (shape != QSize(16, 9) && shape != QSize(4, 3) && shape != QSize(1, 1))
+        return {};
+    const int scale = std::min(frame.width() / shape.width(), frame.height() / shape.height()) & ~1;
+    return QSize(shape.width() * scale, shape.height() * scale);
+}
+
+QImage CameraSession::videoFrame(const QImage &frame, QSize shape, qreal zoom) {
+    const QSize target = videoSize(frame.size(), shape);
+    if (target.isEmpty())
+        return {};
+    if (zoom <= 1 && frame.size() == target)
+        return frame;
+    const QSize kept = target / std::max<qreal>(1, zoom);
+    const QRect crop((frame.width() - kept.width()) / 2, (frame.height() - kept.height()) / 2,
+                     kept.width(), kept.height());
+    return frame.copy(crop).scaled(target, Qt::IgnoreAspectRatio, Qt::FastTransformation);
+}
+
+void CameraSession::startRecording(const QString &path, int rotation, QSize shape) {
     if (!m_streaming || m_stillActive) {
         emit error(QStringLiteral("Camera not ready for recording"));
         return;
     }
     const Size sensor = m_config->at(0).size;
-    const bool whole  = m_nv12 && qint64(sensor.width) * sensor.height <= kMaxRecordedPixels;
+    const QSize native{int(sensor.width), int(sensor.height)};
+    const QSize output = videoSize(m_frameSize, shape);
+    if (output.isEmpty()) {
+        emit error(QStringLiteral("Invalid recording dimensions"));
+        return;
+    }
+    const bool whole = m_nv12 && videoSize(native, shape) == native &&
+                       m_recordingZoom.load() <= 1 &&
+                       qint64(sensor.width) * sensor.height <= kMaxRecordedPixels;
     QString    message;
     std::unique_ptr<Recorder> recorder = whole ?
         Recorder::start(path, QSize(int(sensor.width), int(sensor.height)), "NV12", rotation,
                         &message) :
-        Recorder::start(path, m_frameSize, "RGBx", rotation, &message);
+        Recorder::start(path, output, "RGBx", rotation, &message);
     if (!recorder) {
         emit error(message);
         return;
@@ -900,6 +997,7 @@ void CameraSession::startRecording(const QString &path, int rotation) {
         QMutexLocker locked(&m_recorderLock);
         m_recorder              = std::move(recorder);
         m_recordingSensorFrames = whole;
+        m_recordingShape        = shape;
     }
     m_recordingPath = path;
     emit recordingChanged(true);

@@ -36,6 +36,7 @@ algorithms:
         - ct: 12000
           gains: [ 2.857143, 0.925926 ]
   - Adjust:
+      contrast: 1.035
       # Flyme LCE rear gamma15 IPE, unity DRC, no flash, lux index 220-340.
       toneCurve: [ 0.000000, 0.000000,
                    0.003906, 0.011730,
@@ -56,4 +57,16 @@ algorithms:
                    0.875000, 0.974585,
                    1.000000, 1.000000 ]
   - Agc:
+      # Meter below clipping. Ignore tiny specular spots in the upper bound.
+      relativeLuminanceTarget: 0.15
+      AeConstraintMode:
+        Normal:
+          lower:
+            qLo: 0.98
+            qHi: 1.0
+            yTarget: 0.43
+          upper:
+            qLo: 0.95
+            qHi: 0.99
+            yTarget: 0.82
 ...

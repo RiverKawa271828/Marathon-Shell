@@ -690,15 +690,19 @@ PinchArea {
                 objectName: "ratioToggle"
                 width: root.wide ? root.barSize : parent.cell
                 height: root.wide ? parent.cell : root.barSize
-                // Photos only: video takes the camera's shape.
-                enabled: root._photo
+                enabled: !root._recording && !root.captureView._recordStarting && !root.captureView.countingDown
                 opacity: enabled ? 1 : 0.35
-                //: Photo aspect ratios, short
+                //: Capture aspect ratios, short
                 text: Settings.aspectRatio === CameraConfigs.AspectRatio_1_1 ? qsTr("1:1") : Settings.aspectRatio === CameraConfigs.AspectRatio_16_9 ? qsTr("16:9") : qsTr("4:3")
                 glyphRotation: root.glyphRotation
                 glyphSize: root.captureView.glyphSize
                 highlightColor: root._highlight
-                onClicked: Settings.mode.aspectRatio = Settings.aspectRatio === CameraConfigs.AspectRatio_1_1 ? CameraConfigs.AspectRatio_4_3 : CameraConfigs.AspectRatio_1_1
+                onClicked: {
+                    const ratios = root._photo
+                        ? [CameraConfigs.AspectRatio_4_3, CameraConfigs.AspectRatio_1_1]
+                        : [CameraConfigs.AspectRatio_16_9, CameraConfigs.AspectRatio_4_3, CameraConfigs.AspectRatio_1_1];
+                    Settings.mode.aspectRatio = ratios[(ratios.indexOf(Settings.aspectRatio) + 1) % ratios.length];
+                }
             }
 
             ToggleGlyph {

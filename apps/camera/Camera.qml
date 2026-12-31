@@ -264,6 +264,15 @@ QtObject {
         }
     }
 
+    function _frameCrop() {
+        const r = viewfinder.resolution;
+        if (r.width <= 0 || r.height <= 0 || (!square && captureMode !== Camera.CaptureVideo))
+            return Qt.size(1, 1);
+        const ratio = square ? 1 : Settings.videoShape.width / Settings.videoShape.height;
+        const k = ratio * r.height / r.width;
+        return Qt.size(Math.min(1, k), Math.min(1, 1 / k));
+    }
+
     function searchAndLock() {
         if (focus.focusPointMode !== Camera.FocusPointCustom)
             return;
@@ -282,15 +291,9 @@ QtObject {
             [x, y] = [1 - p.y, p.x];
             break;
         }
-        // A square viewfinder shows the middle of the frame's long side.
-        const r = viewfinder.resolution;
-        if (square && r.width > 0 && r.height > 0) {
-            const k = Math.min(r.width, r.height) / Math.max(r.width, r.height);
-            if (r.width > r.height)
-                x = (1 - k) / 2 + k * x;
-            else
-                y = (1 - k) / 2 + k * y;
-        }
+        const crop = _frameCrop();
+        x = 0.5 + (x - 0.5) * crop.width;
+        y = 0.5 + (y - 0.5) * crop.height;
         controller.focusOnPoint(x, y);
     }
 
@@ -325,15 +328,9 @@ QtObject {
         const z = controller.zoomLevel;
         x = 0.5 + (x - 0.5) / z;
         y = 0.5 + (y - 0.5) / z;
-        // A square viewfinder shows the middle of the frame's long side.
-        const r = viewfinder.resolution;
-        if (square && r.width > 0 && r.height > 0) {
-            const k = Math.min(r.width, r.height) / Math.max(r.width, r.height);
-            if (r.width > r.height)
-                x = (1 - k) / 2 + k * x;
-            else
-                y = (1 - k) / 2 + k * y;
-        }
+        const crop = _frameCrop();
+        x = 0.5 + (x - 0.5) * crop.width;
+        y = 0.5 + (y - 0.5) * crop.height;
         return Qt.point(x, y);
     }
 

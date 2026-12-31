@@ -82,6 +82,7 @@ class CameraSession : public QObject {
     ~CameraSession() override;
 
     // These from any thread.
+    void setRecordingZoom(qreal zoom) { m_recordingZoom = zoom; }
     void want(const Wanted &wanted);
     // A point of the frame, 0..1 each way: focus there once and hold.
     bool focusOn(const QPointF &point);
@@ -102,7 +103,9 @@ class CameraSession : public QObject {
     void discover(bool hardwareIsp);
     void takeStill(const QSize &size);
     // rotation: clockwise degrees that stand the video upright.
-    void startRecording(const QString &path, int rotation);
+    void startRecording(const QString &path, int rotation, QSize shape);
+
+    static QImage videoFrame(const QImage &frame, QSize shape, qreal zoom);
     void stopRecording();
     // Closes the camera and libcamera; want() opens them again.
     void release();
@@ -142,7 +145,7 @@ class CameraSession : public QObject {
     void                                            finishStill();
     void                                            finishRecording();
     void                                            requestCompleted(libcamera::Request *request);
-    QImage                                          copyFrame(const libcamera::FrameBuffer *buffer);
+    QImage                                          copyFrame(const libcamera::FrameBuffer *buffer, int noise);
     bool                                            settled(const libcamera::ControlList &metadata);
     void                                            addControls(libcamera::Request *request);
 
@@ -157,6 +160,7 @@ class CameraSession : public QObject {
     QSize                                             m_frameSize;
     unsigned int                                      m_stride   = 0;
     int                                               m_rotation = 0;
+    int                                               m_detailNoise = 0;
     bool                                              m_nv12     = false;
     std::atomic<bool>                                 m_streaming{false};
     // Counts viewfinder starts; frames carry the one they came from.
@@ -207,6 +211,8 @@ class CameraSession : public QObject {
     QMutex                    m_recorderLock;
     std::unique_ptr<Recorder> m_recorder;
     bool                      m_recordingSensorFrames = false;
+    QSize                     m_recordingShape;
+    std::atomic<qreal>        m_recordingZoom{1.0};
     QString                   m_recordingPath;
     bool                      m_recorderPrepared = false;
 };

@@ -60,6 +60,8 @@ algorithms:
                  -0.141310,  1.253792, -0.112482,
                  -0.013872, -0.582255,  1.596126 ]
   - Adjust:
+      contrast: 1.045
+      saturation: 0.985
       # Flyme gamma15 IPE, no flash, unity DRC, indoor lux band.
       toneCurve: [ 0.000000, 0.000000, 0.003906, 0.015671, 0.007812, 0.032321,
                    0.015625, 0.064643, 0.023438, 0.096964, 0.031250, 0.129285,
@@ -68,5 +70,16 @@ algorithms:
                    0.351562, 0.700294, 0.500000, 0.796278, 0.625000, 0.853085,
                    0.750000, 0.900098, 0.875000, 0.951028, 1.000000, 1.000000 ]
   - Agc:
-      relativeLuminanceTarget: 0.18
+      # Meter below clipping. Ignore tiny specular spots in the upper bound.
+      relativeLuminanceTarget: 0.155
+      AeConstraintMode:
+        Normal:
+          lower:
+            qLo: 0.98
+            qHi: 1.0
+            yTarget: 0.43
+          upper:
+            qLo: 0.95
+            qHi: 0.99
+            yTarget: 0.82
 ...

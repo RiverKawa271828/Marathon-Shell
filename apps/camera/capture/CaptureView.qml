@@ -83,7 +83,8 @@ FocusScope {
         if (camera.square)
             return 1;
         const r = camera.viewfinder.resolution;
-        const aspect = r.width > 0 && r.height > 0 ? r.height / r.width : (Settings.aspectRatio === CameraConfigs.AspectRatio_16_9 ? 9 / 16 : 3 / 4);
+        const aspect = camera.captureMode === Camera.CaptureVideo ? Settings.videoShape.height / Settings.videoShape.width
+            : r.width > 0 && r.height > 0 ? r.height / r.width : 3 / 4;
         return camera.viewfinderRotation % 180 !== 0 ? 1 / aspect : aspect;
     }
     // The picture fills the width, and may run a little past the window's
@@ -246,7 +247,13 @@ FocusScope {
                     return resolution;
                 }
             }
-            return _pickResolution(resolutions, aspectRatio);
+            const match = _pickResolution(resolutions, aspectRatio);
+            if (match.width > 0 || camera.captureMode !== Camera.CaptureVideo)
+                return match;
+            // Use the largest available centre crop when the sensor has no matching mode.
+            const shape = Settings.videoShape;
+            const scale = s => Math.min(s.width / shape.width, s.height / shape.height);
+            return resolutions.reduce((a, b) => scale(a) >= scale(b) ? a : b);
         }
         return "-1x-1";
     }
@@ -680,7 +687,7 @@ FocusScope {
             }
         }
         videoRecorder {
-            resolution: captureView._pickResolution(CameraConfigs.supportedVideoResolutions, CameraConfigs.videoAspectRatio)
+            resolution: camera.viewfinder.resolution
 
             audioChannels: 2
             audioSampleRate: Settings.global.audioSampleRate

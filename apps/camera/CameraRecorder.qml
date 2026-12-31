@@ -52,7 +52,7 @@ QtObject {
     readonly property int audioBitRate: 0
 
     function record() {
-        controller.startRecording(outputLocation, Settings.captures.posterPath(outputLocation), orientation);
+        controller.startRecording(outputLocation, Settings.captures.posterPath(outputLocation), orientation, Settings.videoShape);
     }
 
     function stop() {

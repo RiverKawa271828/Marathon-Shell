@@ -27,9 +27,11 @@ SettingsBase {
     // Camera change goes here, CaptureView updates to global.deviceId
     property string deviceId: global.deviceId
 
-    // Video takes the camera's shape; a photo mode with no stored ratio
-    // takes photoAspectRatio.
-    readonly property int aspectRatio: global.captureMode !== "image" ? CameraConfigs.videoAspectRatio : mode.aspectRatio !== -1 ? mode.aspectRatio : photoAspectRatio
+    // Keep the camera's preferred video shape until the user chooses one.
+    readonly property int aspectRatio: mode.aspectRatio !== -1 ? mode.aspectRatio
+        : global.captureMode === "image" ? photoAspectRatio : CameraConfigs.videoAspectRatio
+    readonly property size videoShape: aspectRatio === CameraConfigs.AspectRatio_1_1 ? Qt.size(1, 1)
+        : aspectRatio === CameraConfigs.AspectRatio_16_9 ? Qt.size(16, 9) : Qt.size(4, 3)
     // A square screen takes square photos: the viewfinder fills it.
     readonly property int photoAspectRatio: S.Screen.width === S.Screen.height ? CameraConfigs.AspectRatio_1_1 : CameraConfigs.AspectRatio_4_3
     property var viewfinderGridValues: ["none", "thirds"]
@@ -155,7 +157,7 @@ SettingsBase {
                     "exposureMode": Camera.ExposureManual,
                     "meteringMode": Camera.MeteringMatrix,
                     "timer": 0,
-                    "aspectRatio": globalSettings.captureMode === "image" ? root.photoAspectRatio : CameraConfigs.AspectRatio_16_9,
+                    "aspectRatio": globalSettings.captureMode === "image" ? root.photoAspectRatio : -1,
                     "enableHighres": false
                 };
                 for (var key in defaults) {

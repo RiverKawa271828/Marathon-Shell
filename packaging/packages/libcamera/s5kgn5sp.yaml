@@ -66,6 +66,8 @@ algorithms:
                  -0.153856,  1.338135, -0.169279,
                   0.007999, -0.707582,  1.699583 ]
   - Adjust:
+      contrast: 1.035
+      saturation: 1.025
       # Flyme gamma15 IPE, no flash, unity DRC, indoor lux band.
       toneCurve: [ 0.000000, 0.000000, 0.003906, 0.009794, 0.007812, 0.018609,
                    0.015625, 0.039177, 0.023438, 0.072478, 0.031250, 0.115573,
@@ -74,6 +76,18 @@ algorithms:
                    0.351562, 0.702253, 0.500000, 0.801175, 0.625000, 0.859941,
                    0.750000, 0.910872, 0.875000, 0.955926, 1.000000, 1.000000 ]
   - Agc:
+      # Meter below clipping. Ignore tiny specular spots in the upper bound.
+      relativeLuminanceTarget: 0.145
+      AeConstraintMode:
+        Normal:
+          lower:
+            qLo: 0.98
+            qHi: 1.0
+            yTarget: 0.43
+          upper:
+            qLo: 0.95
+            qHi: 0.99
+            yTarget: 0.82
   - Af:
       # Use the DAC range exercised on the device. The position scale is
       # provisional until near and far targets have been measured.

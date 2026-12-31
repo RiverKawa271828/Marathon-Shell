@@ -427,16 +427,17 @@ bool CameraController::takingStill() const {
 }
 
 void CameraController::startRecording(const QString &path, const QString &posterPath,
-                                      int rotation) {
+                                      int rotation, QSize shape) {
     if (!m_active || m_recording) {
         fail("Camera not ready for recording");
         return;
     }
     m_posterPath      = posterPath;
-    m_recordingPoster = m_videoSink ? m_videoSink->frame() : QImage();
+    m_recordingPoster = m_videoSink ? CameraSession::videoFrame(m_videoSink->frame(), shape, m_zoomLevel)
+                                    : QImage();
     QMetaObject::invokeMethod(
         m_session,
-        [session = m_session, path, rotation] { session->startRecording(path, rotation); },
+        [session = m_session, path, rotation, shape] { session->startRecording(path, rotation, shape); },
         Qt::QueuedConnection);
 }
 
@@ -596,6 +597,7 @@ void CameraController::setZoomLevel(qreal level) {
     if (qFuzzyCompare(m_zoomLevel, level))
         return;
     m_zoomLevel = level;
+    m_session->setRecordingZoom(level);
     if (m_videoSink)
         m_videoSink->setZoom(level);
     emit zoomLevelChanged();

@@ -87,7 +87,9 @@ QtObject {
         photoExposed();
         photoSaved("file://" + path);
     }
-    function startRecording(path, posterPath, rotation) {
+    property size recordedShape
+    function startRecording(path, posterPath, rotation, shape) {
+        recordedShape = shape;
         isRecording = true;
     }
     function stopRecording() {

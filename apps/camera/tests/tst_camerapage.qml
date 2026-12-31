@@ -270,7 +270,7 @@ TestCase {
         Settings.global.viewfinderGrid = "none";
     }
 
-    // Video takes the camera's own shape: 16:9 at the back, 4:3 at the front.
+    // Default to the camera's shape. An explicit choice also works on a 4:3-only camera.
     function test_videoRatioIsTheCameras() {
         const app = makeApp(windows()[1]);
         const video = rect(app, findChild(app, "videoMode"));
@@ -283,6 +283,24 @@ TestCase {
         tryCompare(ratio, "text", "4:3");
         const frame = app.cameraPage.captureView.frameRect;
         fuzzyCompare(frame.height / frame.width, 4 / 3, 0.01);
+        const button = rect(app, ratio);
+        const cycle = () => mouseClick(app, button.x + button.width / 2, button.y + button.height / 2);
+        cycle();
+        tryCompare(ratio, "text", "1:1");
+        const view = app.cameraPage.captureView;
+        fuzzyCompare(view.frameRect.height / view.frameRect.width, 1, 0.01);
+        cycle();
+        tryCompare(ratio, "text", "16:9");
+        fuzzyCompare(view.frameRect.height / view.frameRect.width, 16 / 9, 0.01);
+        compare(app.camera.viewfinder.resolution, Qt.size(1280, 960));
+        app.camera.videoRecorder.record();
+        tryCompare(app.camera.controller, "recordedShape", Qt.size(16, 9));
+        tryCompare(ratio, "enabled", false);
+        app.camera.videoRecorder.stop();
+        tryCompare(ratio, "enabled", true);
+        cycle();
+        tryCompare(ratio, "text", "4:3");
+        Settings.mode.aspectRatio = -1;
     }
 
     // Rather than a black screen.
