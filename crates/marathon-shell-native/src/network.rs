@@ -1192,11 +1192,25 @@ fn wifi_connectivity(ip4: u32, ip6: u32) -> u32 {
 
 /// Resolve the redirect over Wi-Fi before handing it to the browser, whose
 /// default route may still be mobile data. Do not follow the redirect here.
-fn portal_redirect(interface: &str, family: &str, url: &str) -> Option<String> {
-    let output = std::process::Command::new("curl")
+fn portal_redirect(
+    interface: &str,
+    family: i32,
+    url: &str,
+    resolve: Option<&str>,
+) -> Option<String> {
+    let mut curl = std::process::Command::new("curl");
+    if let Some(resolve) = resolve {
+        curl.args(["-q", "--resolve", resolve]);
+    } else {
+        curl.arg("-q");
+    }
+    let output = curl
         .args([
-            "-q",
-            family,
+            if family == libc::AF_INET {
+                "--ipv4"
+            } else {
+                "--ipv6"
+            },
             "--silent",
             "--max-time",
             "5",
@@ -2170,6 +2184,45 @@ impl Actor {
         }
     }
 
+    // Resolve on the same link as the connectivity check. The default DNS
+    // route can point at the modem even when curl's socket is bound to Wi-Fi.
+    async fn wifi_probe_resolve(&self, interface: &str, family: i32, url: &str) -> Option<String> {
+        let url = url::Url::parse(url).ok()?;
+        let url::Host::Domain(host) = url.host()? else {
+            return None;
+        };
+        let port = url.port_or_known_default()?;
+        let index: i32 = io::read(format!("/sys/class/net/{interface}/ifindex"))?;
+        let reply = io::timeout(
+            Duration::from_secs(3),
+            self.bus.call_method(
+                Some("org.freedesktop.resolve1"),
+                "/org/freedesktop/resolve1",
+                Some("org.freedesktop.resolve1.Manager"),
+                "ResolveHostname",
+                &(index, host, family, 0_u64),
+            ),
+        )
+        .await?
+        .ok()?;
+        let (addresses, _, _): (Vec<(i32, i32, Vec<u8>)>, String, u64) =
+            reply.body().deserialize().ok()?;
+        let addresses = addresses
+            .into_iter()
+            .filter(|(link, _, _)| *link == index)
+            .filter_map(|(_, family, address)| match family {
+                libc::AF_INET => <[u8; 4]>::try_from(address.as_slice())
+                    .ok()
+                    .map(|bytes| std::net::Ipv4Addr::from(bytes).to_string()),
+                libc::AF_INET6 => <[u8; 16]>::try_from(address.as_slice())
+                    .ok()
+                    .map(|bytes| format!("[{}]", std::net::Ipv6Addr::from(bytes))),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        (!addresses.is_empty()).then(|| format!("{host}:{port}:{}", addresses.join(",")))
+    }
+
     // Open the intercepted sign-in in Pacific (D-Bus starts it).
     async fn open_portal(&mut self) {
         self.refresh_connectivity().await;
@@ -2196,13 +2249,16 @@ impl Actor {
                 .and_then(|v| u32::try_from(v).ok())
                 == Some(CONNECTIVITY_PORTAL)
             {
-                "--ipv4"
+                libc::AF_INET
             } else {
-                "--ipv6"
+                libc::AF_INET6
             };
+            let resolve = self.wifi_probe_resolve(&interface, family, &url).await;
             let check_url = url.clone();
-            if let Some(redirect) =
-                blocking::unblock(move || portal_redirect(&interface, family, &check_url)).await
+            if let Some(redirect) = blocking::unblock(move || {
+                portal_redirect(&interface, family, &check_url, resolve.as_deref())
+            })
+            .await
             {
                 url = redirect;
             }
