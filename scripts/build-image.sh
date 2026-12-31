@@ -380,6 +380,8 @@ if [ -d "$DEVICE_OVERLAY_APORT" ]; then
     # them from mkosi.packages in place of, or beside, pmaports'.
     # shellcheck source=/dev/null disable=SC2154 # depends comes from the APKBUILD
     for fork in $(set +u; . "$DEVICE_OVERLAY_APORT/APKBUILD"; echo $depends); do
+        # Match the aport directory by name, keeping version constraints in the APKBUILD.
+        fork=${fork%%[<>=~]*}
         # A device overlay it depends on (CM5 on Pi 5) has its own builder.
         case "$fork" in device-*) continue ;; esac
         [ -f "$APORTS_DIR/$fork/APKBUILD" ] || continue
