@@ -3,10 +3,9 @@ import hashlib
 import json
 import re
 import subprocess
-import uuid
 import zipfile
 
-from planner import (BOOT, DB, RELEASE, TOOL, SCRIPTS, TRIGGERS, inventory, version,
+from planner import (DB, TOOL, SCRIPTS, TRIGGERS, inspect_pair, verify_updater,
                      require, image_read, metadata, verify_file, toolbox_compatibility)
 
 
@@ -39,25 +38,13 @@ def manifest(record):
     return files
 
 
-def candidate(root, image, esp):
-    target = version(image_read(image, RELEASE).decode())
-    current = version((root/RELEASE).read_text())
-    require(target > current, '请选择比当前系统更新的镜像')
-    old, local_files, _ = inventory((root/DB).read_bytes())
-    db = image_read(image, DB)
-    new, system_files, _ = inventory(db)
+def candidate(root, image, esp, pair=None):
+    current,target,(old,local_files,_),(new,system_files,_),db,_ = pair or inspect_pair(root,image,esp)
     a, local = revision(old[TOOL])
     b, shipped = revision(new[TOOL])
     print(f'系统 {current} → {target} · 工具箱 {local} → 镜像内 {shipped}', flush=True)
     if b <= a:
         return None
-    with image.open('rb') as stream:
-        stream.seek(1128)
-        ident = str(uuid.UUID(bytes=stream.read(16))).encode()
-    require(b'root=UUID='+ident+b' ' in esp and b'UUID='+ident+b' / ext4' in image_read(image,'etc/fstab'),
-            'ESP 与根镜像不配套')
-    for name in BOOT:
-        require(image_read(image,name) in esp, 'ESP 与根镜像不配套 ' + name)
     toolbox_compatibility(new[TOOL], old, announce=False)
     toolbox_compatibility(new[TOOL], new, announce=False)
     before, after = manifest(old[TOOL]), manifest(new[TOOL])
@@ -79,8 +66,8 @@ def token(hashes):
     return hashlib.sha256(json.dumps(hashes,sort_keys=True).encode()).hexdigest()
 
 
-def offer(root, image, esp, hashes, stage):
-    if not candidate(root, image, esp):
+def offer(root, image, esp, hashes, stage, pair):
+    if not candidate(root, image, esp, pair):
         return False
     require(not stage, '镜像包含新版工具箱，请先检查并更新工具箱')
     print('发现新版工具箱。仅在确认三件套来源可信后更新，更新后重新打开并继续检查。')
@@ -111,6 +98,5 @@ def extract(root, image, work, info, preserve):
         path.chmod(metadata(record)[0])
         verify_file(path,record)
     with zipfile.ZipFile(new/'usr/libexec/meizu20-update.pyz') as app:
-        require(app.read('resume-protocol') == b'1' and app.testzip() is None,
-                '新版工具箱不支持继续预检')
+        verify_updater(app)
     return sorted(before.keys() | after.keys() | {DB, SCRIPTS, TRIGGERS})

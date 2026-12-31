@@ -1,5 +1,6 @@
 """Offline Meizu 20 updates, including rollback for legacy trial menus."""
 import bootmenu
+import planner
 import hashlib
 import json
 import os
@@ -7,26 +8,23 @@ from pathlib import Path
 import re
 import shutil
 import stat
-import struct
 import subprocess
 import tempfile
 import uuid
 
 from planner import (BOOT, DB, RELEASE, TOOL, UNITS, GIB, archives, hooks, image_read,
-                     init_contents, inventory, require, unpack, version, toolbox_compatibility,
-                     SCRIPTS, TRIGGERS)
+                     init_contents, require, unpack, version, toolbox_compatibility,
+                     SCRIPTS, TRIGGERS, PROFILE, NURA, DEVICE_PACKAGE, triggers)
 
 # This fingerprint pins the *source ESP layout* used for the directory offsets
 # below. Destination release numbers and file hashes are discovered at runtime.
 BASE = '34238c7ed8b59f939c00483427ddfe76234b39b00f051d821e0eed75d55dfe2d'
-MU = '68346448c68dfc0af0e35d09c53813a8da51a3964747c0dc0037409d7e14ea44'
 DEVICE = Path('/dev/disk/by-partlabel/recovery_a')
 SLOT = Path('/var/lib/meizu20-local-update/trial')
 SIZE = 100 * 1024**2
 BLOCK = 4096
 DIRECTORY = 1626 * 512
 PUBLISH = DIRECTORY // BLOCK * BLOCK
-ROOT_ID = '43cf0f82-ba48-43c5-846a-43bdb95d64c9'
 ACTIONS = ('discard-incomplete','kernel-upgrade','kernel-resume','trial-check','trial-stage','trial-enable','trial-confirm','trial-revert','trial-discard')
 
 
@@ -37,11 +35,38 @@ POINTER = SLOT.parent/'current-system'
 def select_slot():
     global SLOT
     SLOT = LEGACY
+    require(not POINTER.is_symlink(), '升级指针异常')
     if POINTER.exists():
         name = POINTER.read_text()
         require(re.fullmatch('system-(sysa|sysb|trial)',name), '升级记录异常')
         SLOT = POINTER.parent/name
         require(SLOT.is_dir() and SLOT.resolve()==SLOT, '找不到升级记录')
+    else:
+        require(not SLOT.is_symlink() and not (NURA and SLOT.exists()), '旧试启动记录不适用于当前系统')
+
+    # The directory rename and pointer replacement cannot be one operation.
+    # Only finish a rename marked by publish_record, never adopt a loose slot.
+    pending = [POINTER.parent/('system-'+n) for n in bootmenu.NAMES
+               if os.path.lexists(POINTER.parent/('system-'+n)/'publishing')]
+    require(len(pending)<=1, '存在多个未完成的发布记录')
+    if pending:
+        dest, = pending
+        marker = dest/'publishing'
+        require(dest.resolve()==dest and not marker.is_symlink() and
+                marker.read_text()==PROFILE and (dest/'destination').read_text()==dest.name,
+                '未完成的发布记录异常')
+        if dest!=SLOT:
+            require((dest/'previous').read_text()==(SLOT.name if SLOT.exists() else ''),
+                    '发布期间升级指针已变化')
+            point_to(dest.name)
+            SLOT = dest
+        marker.unlink()
+        os.sync()
+    if SLOT!=LEGACY:
+        policy = SLOT/'distribution'
+        require(not policy.is_symlink() and
+                (policy.read_text() if policy.exists() else 'marathon')==PROFILE,
+                '升级记录与当前发行版不匹配')
 
 
 def mounted(folder):
@@ -70,8 +95,16 @@ def file_hash(path):
 
 def device(write=False):
     require(Path('/proc/device-tree/model').read_bytes().rstrip(b'\0') == b'Meizu 20 (m2381)', '机型不符')
-    require(('root=UUID='+root_uuid()) in Path('/proc/cmdline').read_text().split(), '根分区与启动参数不符')
-    require(file_hash(Path('/dev/disk/by-partlabel/boot_b')) == MU, 'Mu 固件与备份不符')
+    cmd = Path('/proc/cmdline').read_text().split()
+    require([a for a in cmd if a.startswith('root=')]==['root=UUID='+root_uuid()]
+            and [a for a in cmd if a.startswith(('marathon.boot=','nura.boot='))]==[PROFILE+'.boot=1'],
+            '发行版或根分区与启动参数不符')
+    mu = Path('/dev/disk/by-partlabel/boot_b').resolve(strict=True)
+    block = Path('/sys/class/block')/mu.name
+    require(stat.S_ISBLK(mu.stat().st_mode) and 'PARTNAME=boot_b' in (block/'uevent').read_text().splitlines()
+            and int((block/'size').read_text())*512 >= planner.MU_SIZE, 'Mu 分区身份或容量不符')
+    with mu.open('rb', buffering=0) as stream:
+        planner.verify_mu(stream)
     path = DEVICE.resolve(strict=True)
     info = Path('/sys/class/block')/path.name
     require('PARTNAME=recovery_a' in (info/'uevent').read_text().splitlines()
@@ -85,67 +118,16 @@ def device(write=False):
     return os.fdopen(fd, 'r+b' if write else 'rb', buffering=0)
 
 
-def data_offset(cluster):
-    return 1620*512 + (cluster-2)*1024
-
-
-def iter_layouts(original, kernel, dtb, initrd, target):
-    require(digest(original)==BASE and re.fullmatch('[0-9]{8}',target), '仅支持已备份的原始启动布局')
-    buf = bytearray(original)
-    offset = data_offset(8815)
-    old = original[offset:offset+610]
-    cmd, = [x for x in old.splitlines() if x.startswith(b'cmdline=') and b'marathon.entry=0' in x]
-    cmd = cmd.replace(b'marathon.entry=0', b'marathon.entry=2').replace(
-        b'dtb=\\nura\\sm8550-meizu-20.dtb',b'dtb=\\nura\\trial.dtb').replace(
-        b'init=/usr/lib/systemd/systemd',b'init=/no-init-without-trial-ramdisk')
-    require(b'init=/no-init-' in cmd and b'root=UUID='+ROOT_ID.encode() in cmd, '启动参数异常')
-    section = (b'[2]\ntitle=Marathon trial '+target.encode()+b'\nkernel=\\nura\\trial.efi\n'
-               b'initrd=\\nura\\trial.img\n'+cmd+b'\n')
-    trial = old+b'\n'+section
-    confirmed = b'default=2\n'+section+b'\n'+old[old.index(b'[0]'):]
-    # All original files end at cluster 23604. Do not share a physical
-    # write block with the tail of the old DTB.
-    first = 23608
-    for index,(name,data) in enumerate(((b'TRIAL   EFI',kernel),(b'TRIAL   DTB',dtb),
-                                        (b'TRIAL   IMG',initrd),(b'NEXT    CFG',trial),
-                                        (b'KEEP    CFG',confirmed))):
-        count = (len(data)+1023)//1024
-        require(count and first+count <= 101592, '启动分区空间不足')
-        start = data_offset(first)
-        buf[start:start+len(data)] = data
-        for cluster in range(first,first+count):
-            link = cluster+1 if cluster+1 < first+count else 0x0fffffff
-            for table in (32,826):
-                struct.pack_into('<I',buf,table*512+4*cluster,link)
-        pos = DIRECTORY+288+32*index
-        buf[pos:pos+32] = original[DIRECTORY+96:DIRECTORY+128]
-        buf[pos:pos+11] = name
-        struct.pack_into('<H',buf,pos+20,first>>16)
-        struct.pack_into('<HI',buf,pos+26,first&65535,len(data))
-        first += count
-    struct.pack_into('<II',buf,512+488,77987-(first-23608),first-1)
-    yield 'base', original
-    yield 'staged', bytes(buf)
-    # Swap the menu's cluster and length with an already verified file.
-    for label,index in [('enabled',3),('confirmed',4)]:
-        a,b = DIRECTORY+96,DIRECTORY+288+32*index
-        for off,n in ((20,2),(26,6)):
-            x,y = slice(a+off,a+off+n),slice(b+off,b+off+n)
-            buf[x],buf[y] = buf[y],buf[x]
-        yield label, bytes(buf)
-
-
-def layouts(*args):
-    return dict(iter_layouts(*args))
-
-
 def ramdisk(payload, stamp, folder='trial'):
     require(re.fullmatch('trial|system-(sysa|sysb|trial)', folder), '系统目录异常')
     # A missing or mismatched slot must never run the old /usr with new modules.
     hook = b"""
 trial_mount() {
     slot=/sysroot/var/lib/meizu20-local-update/@FOLDER@/slot
-    grep -qw 'marathon.entry=2' /proc/cmdline || return 1
+    case " $(cat /proc/cmdline) " in
+        *" @PROFILE@.entry=2 "*) ;;
+        *) return 1 ;;
+    esac
     cd "$slot" || return 1
     echo '@STAMP@  checks' | sha256sum -c - >/dev/null || return 1
     sha256sum -c checks >/dev/null || return 1
@@ -155,12 +137,12 @@ trial_mount() {
     mount --bind "$slot/units" /sysroot/var/lib/systemd-apk/installed.units || return 1
 }
 trial_mount || {
-    echo '<3>Marathon trial verification failed' >/dev/kmsg
+    echo '<3>@PROFILE@ trial verification failed' >/dev/kmsg
     sync
     reboot -f
     while :; do sleep 1; done
 }
-""".replace(b'@STAMP@',stamp.encode()).replace(b'@FOLDER@',folder.encode())
+""".replace(b'@PROFILE@',PROFILE.encode()).replace(b'@STAMP@',stamp.encode()).replace(b'@FOLDER@',folder.encode())
     raw = subprocess.check_output(['zstd','-dc'], input=payload)
     pos = 0
     while raw[pos:pos+6] == b'070701':
@@ -197,7 +179,7 @@ def write_layout(stream, before, after, geometry=None, reverse=False):
         publish,start = geometry
     else:
         publish,start = PUBLISH,1620*512
-        require(all(i==publish or i < start or i >= data_offset(23608)//BLOCK*BLOCK for i in changes),
+        require(all(i==publish or i < start or i >= (1620*512 + (23608-2)*1024)//BLOCK*BLOCK for i in changes),
                 '写入涉及原启动文件')
     def order(i):
         return 2 if i==publish else 1 if i<start else 0
@@ -218,13 +200,14 @@ def read_layouts():
     hashes = json.loads((SLOT/'hashes').read_text())
     keys = ('base','staged','confirmed') if SLOT!=LEGACY else ('base','staged','enabled','confirmed')
     images = {key:(SLOT/(key+'.img')).read_bytes() for key in keys}
-    require((SLOT!=LEGACY or hashes['base']==BASE) and all(digest(data)==hashes[k] for k,data in images.items()),
+    require(set(hashes)==set(keys) and (SLOT!=LEGACY or hashes['base']==BASE) and
+            all(len(data)==SIZE and digest(data)==hashes[k] for k,data in images.items()),
             '启动备份或候选文件已损坏')
     return images
 
 
 def running():
-    return 'marathon.entry=2' in Path('/proc/cmdline').read_text().split()
+    return PROFILE+'.entry=2' in Path('/proc/cmdline').read_text().split()
 
 
 def recoverable(actual, images):
@@ -245,7 +228,7 @@ def interrupted():
             names = {p.name for p in path.iterdir()}
             if names - {'slot','source','boot','usr','var','root.ext4','base.img',
                         'staged.img','enabled.img','confirmed.img','target','source-db','stamp','hashes',
-                        'rescue','destination','previous','underlying'}:
+                        'rescue','destination','previous','underlying','shared','verified-spare','publishing','distribution'}:
                 continue
             if path.name.startswith('kernel-stage-'):
                 return path
@@ -271,9 +254,9 @@ def discard_interrupted(path):
         actual = stream.read(SIZE)
         if SLOT.exists():
             require(digest(actual)==json.loads((SLOT/'hashes').read_text())['confirmed'],'启动分区已变化')
-        elif digest(actual)!=BASE:
-            bootmenu.parse(bootmenu.Volume(actual))
-            require(all((Path('/')/n).read_bytes() in actual for n in BOOT),'启动分区已变化，保留现场，请勿重启')
+        elif NURA or digest(actual)!=BASE:
+            vol = bootmenu.Volume(actual)
+            bootmenu.check_payloads(vol,root_uuid(),[(Path('/')/n).read_bytes() for n in BOOT])
     for line in Path('/proc/self/mountinfo').read_text().splitlines():
         require(not Path(line.split()[4]).is_relative_to(path), '准备目录仍被挂载，请稍后重试')
     # Give a legacy scratch tree a stable, recognizable name before
@@ -298,7 +281,7 @@ def status():
         if state=='base' and mounted(SLOT):
             return 'trial-return','已恢复上一版启动菜单，请重启。'
         if state=='confirmed' and mounted(SLOT):
-            return 'trial-active','当前系统 '+target+'，可继续升级或回退。'
+            return 'trial-active','当前系统 '+target+'。回退只恢复系统槽，/etc、/var 和 /home 仍共享。'
         if state=='confirmed':
             return 'trial-confirmed','默认启动项已更新为 '+target+'。重启后生效。'
     if state=='confirmed' and running():
@@ -317,6 +300,11 @@ def status():
 def validate_slot_hooks(root, image, previous, candidate, installed, proposed):
     if previous == candidate:
         return
+    require(not NURA, 'Nura 维护脚本有变化，需要独立迁移')
+    validate_marathon_r48_to_r64(root, image, previous, candidate, installed, proposed)
+
+
+def validate_marathon_r48_to_r64(root, image, previous, candidate, installed, proposed):
     # r48 -> r64 only. The APN migration is unchanged. Never run APK scripts
     # against shared /etc: the previous slot also needs it on manual fallback.
     def device_hooks(checksum):
@@ -355,35 +343,74 @@ def validate_slot_hooks(root, image, previous, candidate, installed, proposed):
             require(not os.path.lexists(link), '共享服务需要单独迁移 ' + str(link))
 
 
-def validate_image(root, image, esp, work):
-    with image.open('rb') as f:
-        f.seek(1128)
-        ident = str(uuid.UUID(bytes=f.read(16))).encode()
-    require(b'root=UUID='+ident+b' ' in esp and b'UUID='+ident+b' / ext4' in image_read(image,'etc/fstab'),
-            'ESP 与根镜像不配套')
+def shared_digest(root):
+    """Pin shared policy across staging and resume, never store its contents."""
+    records = []
+    for name in ('etc/apk/world', 'etc/modprobe.d', 'etc/systemd/system',
+                 'etc/systemd/system-generators', 'etc/NetworkManager/conf.d',
+                 'etc/NetworkManager/system-connections', 'etc/polkit-1/rules.d', 'etc/sudoers.d'):
+        base = root/name
+        paths = [base]
+        if not base.is_symlink() and base.is_dir():
+            paths.extend(sorted(base.rglob('*')))
+        for path in paths:
+            if not os.path.lexists(path):
+                continue
+            st = path.lstat()
+            value = os.readlink(path) if path.is_symlink() else file_hash(path) if path.is_file() else ''
+            records.append((str(path.relative_to(root)),st.st_mode,st.st_uid,st.st_gid,value))
+    return digest(json.dumps(records).encode())
+
+
+def check_shared(root, record=None):
+    for path in (root/'etc/systemd/system').rglob('*'):
+        if path.name=='devshell.service' or (path.is_symlink() and
+                Path(os.readlink(path)).name=='devshell.service'):
+            require(path.is_symlink() and os.readlink(path)=='/dev/null', '请先清除旧 devshell 服务')
+    if not NURA:
+        for path in (root/'etc/NetworkManager/system-connections').glob('*.nmconnection'):
+            require(not path.is_symlink() and path.is_file(), '共享网络配置路径异常')
+            lines = path.read_bytes().splitlines()
+            if b'uuid=30e37ba8-54b4-4df5-953d-9570be1d05c8' in lines and b'apn=cbnet' in lines:
+                require([x for x in lines if x.startswith(b'sim-operator-id=')]==[b'sim-operator-id=46015']
+                        and [x for x in lines if x.startswith(b'autoconnect=')]==[b'autoconnect=false'],
+                        '共享广电 APN 需要单独迁移')
+    if record is not None:
+        guard = record/'shared'
+        require(not guard.is_symlink() and guard.is_file() and guard.read_text()==shared_digest(root),
+                '共享配置已变化或缺少记录，请撤回后重新准备')
+
+
+def validate_image(root, image, esp, work, pair=None):
+    current,target,(old,before,keep),(new,files,shipped),db,payloads = pair or planner.inspect_pair(root,image,esp)
+    staged = dict(zip(BOOT,payloads,strict=True))
+    staged[DB] = db
     for name in (DB, RELEASE, SCRIPTS, TRIGGERS, UNITS, *BOOT):
         p = work/name
         p.parent.mkdir(parents=True,exist_ok=True)
-        p.write_bytes(image_read(image,name))
-    current,target = [version((p/RELEASE).read_text()) for p in (root,work)]
-    require(target>current,'请选择比当前系统更新的镜像')
-    old,_,keep = inventory((root/DB).read_bytes())
-    new,files,shipped = inventory((work/DB).read_bytes())
+        p.write_bytes(staged[name] if name in staged else image_read(image,name))
     toolbox_compatibility(old[TOOL],new)
     require(old.keys()<=new.keys() and not keep.intersection(files),'目标缺少本机软件包或文件归属冲突')
-    world = [x for x in (root/'etc/apk/world').read_bytes().splitlines()
-             if not re.fullmatch(rb'meizu20-tools(?:[<>=~].*)?',x)]
-    require(world==image_read(image,'etc/apk/world').splitlines(),'系统安装清单有变化，需要迁移')
-    device = 'device-meizu-meizu20-marathon'
+    require(triggers(root,old[TOOL]) == triggers(work,new[TOOL]), '非工具箱触发器变化，需要迁移')
+    check_shared(root)
+    planner.check_world(root,image)
+    device = DEVICE_PACKAGE
     validate_slot_hooks(root, image, hooks(root/SCRIPTS), hooks(work/SCRIPTS), old[device], new[device])
-    kernel,dtb,init = [(work/p).read_bytes() for p in BOOT]
-    require(all(data in esp for data in (kernel,dtb,init)) and b'meizu,meizu-20\0' in dtb,
-            '目标启动文件不配套')
+    for path in before.keys() | files.keys():
+        if not path.startswith(('etc/', 'var/')) or before.get(path)==files.get(path):
+            continue
+        # Only the audited r48 migration may drop the already absent generator.
+        if (not NURA and path=='etc/systemd/system-generators/nm-initrd-generator.sh'
+                and path not in files and not os.path.lexists(root/path)
+                and 'V:1.0.0-r48' in old[device].splitlines() and 'V:1.0.0-r64' in new[device].splitlines()):
+            continue
+        raise ValueError('共享文件归属、权限或内容需单独迁移 '+path)
+    _,dtb,init = payloads
+    require(b'meizu,meizu-20\0' in dtb, '目标设备树不匹配')
     config = image_read(image,'boot/config').splitlines()
     require(all(x in config for x in (b'CONFIG_EFI_ARMSTUB_DTB_LOADER=y',b'CONFIG_EXT4_FS=y',
                                       b'CONFIG_RD_ZSTD=y',b'# CONFIG_CMDLINE_FORCE is not set')),
             '候选内核缺少启动支持')
-    require(b'init=/usr/lib/systemd/systemd' in esp and b'marathon.boot=1' in esp, '不支持此启动配置')
     early = {k.decode():v[-1] for k,v in init_contents(init).items() if k.endswith(b'.ko.zst')}
     require(early and len(early)<256, '启动模块清单异常')
     for name,expected in early.items():
@@ -412,7 +439,7 @@ def populate(root, source, slot, keep, shipped, preserve, bundled=False):
     if not bundled:
         preserve(root,slot)
     shutil.copy2(source/UNITS,slot/'units')
-    critical = [slot/p for p in (*BOOT,RELEASE,DB,'usr/lib/systemd/systemd','usr/libexec/meizu20-update.pyz')]
+    critical = [slot/p for p in (*BOOT,RELEASE,DB,SCRIPTS,TRIGGERS,'units','usr/lib/systemd/systemd','usr/libexec/meizu20-update.pyz')]
     modules = list((slot/'usr/lib/modules').rglob('*.ko.zst'))
     require(modules,'目标系统缺少内核模块')
     with (slot/'checks').open('w') as checks:
@@ -438,9 +465,8 @@ def original_boot():
                 and 'dtb=\\nura\\'+name+'.dtb' in current, '当前启动文件与运行系统不匹配')
         verify_slot(SLOT)
     else:
-        require(not os.path.lexists(SLOT) and 'kernel=\\EFI\\BOOT\\BOOTAA64.EFI' in current
-                and all((Path('/')/item).read_bytes() in original for item in BOOT),
-                '本机启动文件与运行系统不匹配，请查询升级状态')
+        require(not os.path.lexists(SLOT),'本机启动文件与运行系统不匹配，请查询升级状态')
+        bootmenu.check_payloads(vol,root_uuid(),[(Path('/')/item).read_bytes() for item in BOOT])
     return original
 
 
@@ -485,19 +511,22 @@ def rolling(original,work,stamp):
     # Discard removes the new transaction, but the restored ESP still
     # contains the previous generation's unreferenced boot files.
     proof = SLOT/'verified-spare'
+    require(all(k[8:] in (b'EFI',b'DTB',b'IMG',b'CFG') for k in existing), '备用槽存在未知文件')
+    require(existing or not os.path.lexists(owner), '目录槽没有对应的备用启动文件')
     if existing and not os.path.lexists(owner) and proof.is_file():
         require(not proof.is_symlink() and proof.read_text()==spare_proof(folder,digest(original)),
                 '备用启动文件已变化')
     elif existing:
-        if name=='trial' and not os.path.lexists(owner):
+        if not NURA and name=='trial' and not os.path.lexists(owner):
             owner = LEGACY
         require(owner.is_dir() and not mounted(owner) and owner.resolve()==owner,'备用启动文件来源不明')
         known = bootmenu.Volume((owner/'confirmed.img').read_bytes())
         require(digest(known.buf)==json.loads((owner/'hashes').read_text())['confirmed'],
                 '备用启动记录校验失败')
+        require(existing=={k for k in known.files if k[:8]==name.upper().ljust(8).encode()},
+                '备用槽文件清单不匹配')
         for key in existing:
-            if key[8:] in (b'EFI',b'DTB',b'IMG',b'CFG'):
-                require(vol.read(vol.files[key])==known.read(known.files[key]),'备用启动文件已变化')
+            require(vol.read(vol.files[key])==known.read(known.files[key]),'备用启动文件已变化')
         del known
     (work/'rescue').write_text(rescue)
     (work/'destination').write_text(folder)
@@ -505,9 +534,9 @@ def rolling(original,work,stamp):
     yield from vol.layouts(name,payload,menu)
 
 
-def check_candidate(root, image, esp, work):
+def check_candidate(root, image, esp, work, pair=None):
     original = original_boot()
-    validate_image(root,image,esp,work)
+    validate_image(root,image,esp,work,pair)
     for key,data in rolling(original,work,'0'*64):
         check_fat(work/'check.img',data)
         del data
@@ -524,7 +553,9 @@ def check_fat(path,data):
 
 def publish_record(work):
     global SLOT
-    dest = SLOT.parent/(work/'destination').read_text()
+    name = (work/'destination').read_text()
+    require(re.fullmatch('system-(sysa|sysb|trial)',name), '目标系统目录异常')
+    dest = SLOT.parent/name
     require(dest!=SLOT and not mounted(dest),'目标系统仍在使用')
     if os.path.lexists(dest):
         require(dest.is_dir() and dest.resolve()==dest and (dest/'destination').read_text()==dest.name
@@ -543,12 +574,21 @@ def publish_record(work):
             pending.write_text(spare_proof(dest.name,base))
             pending.replace(proof)
             os.sync()
-        shutil.rmtree(dest)
+        # A power loss during recursive removal leaves only recognised scratch.
+        retired = Path(tempfile.mkdtemp(prefix='kernel-stage-',dir=SLOT.parent))
+        dest.replace(retired)
+        os.sync()
+        shutil.rmtree(retired)
     (work/'previous').write_text(SLOT.name if SLOT.exists() else '')
+    (work/'distribution').write_text(PROFILE)
+    (work/'publishing').write_text(PROFILE)
+    os.sync()
     work.rename(dest)
     os.sync()
     point_to(dest.name)
     SLOT = dest
+    (dest/'publishing').unlink()
+    os.sync()
 
 
 def point_to(name):
@@ -557,6 +597,7 @@ def point_to(name):
     else:
         require(re.fullmatch('system-(sysa|sysb|trial)',name),'升级记录异常')
         tmp = POINTER.with_suffix('.new')
+        require(not tmp.is_symlink(), '升级指针异常')
         tmp.write_text(name)
         os.sync()
         tmp.replace(POINTER)
@@ -579,9 +620,14 @@ def preview(folder, expected, preserve, stage):
         esp = unpack(folder,hashes,work)
         image = work/'root.ext4'
         import toolbox
-        bundled = toolbox.revision(inventory(image_read(image,DB))[0][TOOL])[0] >= toolbox.revision(
-            inventory((Path('/')/DB).read_bytes())[0][TOOL])[0]
-        target,keep,shipped = validate_image(Path('/'),image,esp,work)
+        before = file_hash(Path('/')/DB)
+        pair = planner.inspect_pair(Path('/'),image,esp)
+        old, new = pair[2][0], pair[3][0]
+        bundled = toolbox.revision(new[TOOL])[0] >= toolbox.revision(old[TOOL])[0]
+        guard = shared_digest(Path('/'))
+        target,keep,shipped = validate_image(Path('/'),image,esp,work,pair)
+        del pair, old, new
+        (work/'shared').write_text(guard)
         del esp
         if not stage:
             # Exercise the same archive parser and capacity limits without publishing.
@@ -594,7 +640,6 @@ def preview(folder, expected, preserve, stage):
         progress("stage")
         src = work/'source'
         src.mkdir()
-        before = file_hash(Path('/')/DB)
         subprocess.run(['mount','-t','ext4','-o','loop,ro,noload,nosuid,nodev,noexec',image,src],check=True)
         try:
             stamp = populate(Path('/'),src,work/'slot',keep,shipped,preserve,bundled)
@@ -659,6 +704,24 @@ def transition(stream, images, action):
         actual = images[key]
 
 
+def verify_previous(record, base_hash):
+    """A previous directory name can refer to a later generation after rotation."""
+    name = (record/'previous').read_text()
+    if not name:
+        vol = bootmenu.Volume((record/'base.img').read_bytes())
+        _,entry,rescue = bootmenu.parse(vol)
+        bootmenu.arguments(entry,root_uuid(),False)
+        bootmenu.check_rescue(rescue)
+        return
+    require(re.fullmatch(r'system-(sysa|sysb|trial)',name) or (not NURA and name=='trial'),
+            '上一系统目录异常')
+    prior = record.parent/name
+    require(prior!=record and prior.is_dir() and prior.resolve()==prior and
+            json.loads((prior/'hashes').read_text())['confirmed']==base_hash and
+            file_hash(prior/'confirmed.img')==base_hash, '上一系统已被轮换或启动记录损坏')
+    verify_slot(prior)
+
+
 def manage(action,folder,expected,preserve):
     if action in ('trial-stage','trial-check'):
         preview(folder,expected,preserve,action=='trial-stage')
@@ -680,20 +743,33 @@ def manage(action,folder,expected,preserve):
         require(phase=='trial-base' and not mounted(SLOT) and (SLOT!=LEGACY or not running()),'请先恢复旧菜单并重启回原系统')
         old = SLOT
         if old!=LEGACY:
+            base_hash = json.loads((old/'hashes').read_text())['base']
+            require(file_hash(old/'base.img')==base_hash, '原启动备份损坏')
+            verify_previous(old, base_hash)
+            # Until the directory rename commits, reselect this base-state
+            # transaction on restart so a cancelled discard can be retried.
+            (old/'publishing').write_text(PROFILE)
+            os.sync()
             point_to((old/'previous').read_text())
-            select_slot()
-        shutil.rmtree(old)
+        retired = Path(tempfile.mkdtemp(prefix='kernel-stage-',dir=old.parent))
+        old.replace(retired)
+        os.sync()
+        select_slot()
+        shutil.rmtree(retired)
         return
     if action=='trial-confirm':
-        require(phase=='trial-running' and version(Path('/usr/lib/os-release').read_text())==(SLOT/'target').read_text()
+        require(phase=='trial-running' and version((Path('/')/RELEASE).read_text())==(SLOT/'target').read_text()
                 and all(os.path.samefile(Path('/')/p,SLOT/'slot'/p) for p in ('usr','boot')),
                 '只能在已启动的候选系统中确认')
     if action in ('trial-enable','kernel-resume'):
         require((SLOT!=LEGACY or not running()) and not mounted(SLOT) and file_hash(Path('/')/DB)==(SLOT/'source-db').read_text(),'本机软件已变化，请重新准备')
     if action in ('trial-enable','trial-confirm','kernel-resume'):
-        require(file_hash(SLOT/'slot/checks')==(SLOT/'stamp').read_text(),'候选清单已变化')
-        subprocess.run(['sha256sum','-c','checks'],cwd=SLOT/'slot',check=True,stdout=subprocess.DEVNULL)
+        verify_slot(SLOT)
+        if SLOT != LEGACY:
+            check_shared(Path('/'), SLOT)
     images = read_layouts()
+    if SLOT!=LEGACY and action in ('trial-revert','kernel-resume'):
+        verify_previous(SLOT, digest(images['base']))
     with device(write=True) as stream:
         progress("boot-menu")
         transition(stream,images,action)

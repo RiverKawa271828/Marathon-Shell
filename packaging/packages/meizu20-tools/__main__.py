@@ -1,5 +1,6 @@
 """Local Meizu 20 userspace updates from original image archives."""
 import argparse
+import re
 from contextlib import contextmanager
 import time
 import zipfile
@@ -239,6 +240,34 @@ def queue(tx, side):
     print('已安排下次启动时' + ('升级' if side == 'new' else '回退') + '。尚未重启，可用 cancel 取消。')
 
 
+def toolbox_guard(root, tx, action):
+    """Do not start another transaction over an interrupted live APK merge."""
+    marker = STATE/'toolbox-pending'
+    if not os.path.lexists(marker):
+        return
+    require(not marker.is_symlink(), '工具箱事务指针异常')
+    name = marker.read_text()
+    require(re.fullmatch(r'toolbox-[a-z0-9_]{8}', name), '工具箱备份目录异常')
+    backup = STATE/name
+    files = backup/'files'
+    require(files.is_dir() and files.resolve()==files, '请保留工具箱备份并检查事务目录')
+    phase = (files/'state').read_text()
+    if phase == 'applying-new':
+        detail = f'工具箱更新中断，请保留 {backup}，核验备份后恢复，勿重复安装。'
+        if action == 'status':
+            return detail
+        raise ValueError(detail)
+    require(phase in ('prepared','installed'), '工具箱事务状态异常')
+    FILES[:] = json.loads((files/'plan').read_text())['paths']
+    verify(root, desired(files, 'old' if phase=='prepared' else 'new'))
+    if phase=='prepared' and (backup/'previous-system').exists():
+        require(not os.path.lexists(tx), '已有其他系统事务，保留备份')
+        os.replace(backup/'previous-system',tx)
+        os.sync()
+    marker.unlink()
+    os.sync()
+
+
 def update_toolbox(root, folder, checked):
     tx = STATE/'transaction'
     require(not os.path.lexists(MARK) and not os.path.lexists('/etc/system-update'), '已有离线任务')
@@ -273,6 +302,8 @@ def update_toolbox(root, folder, checked):
         slot = backup/'files'
         os.replace(work,slot)
         os.sync()
+        marker = STATE/'toolbox-pending'
+        save(marker,backup.name.encode())
         # The system transaction includes APK metadata. Never offer a stale rollback.
         if tx.exists():
             os.replace(tx,backup/'previous-system')
@@ -282,6 +313,8 @@ def update_toolbox(root, folder, checked):
             if (slot/'state').read_text() == 'prepared' and (backup/'previous-system').exists():
                 os.replace(backup/'previous-system',tx)
             raise
+        marker.unlink()
+        os.sync()
         if (root/'run/systemd/system').is_dir():
             for args in (['daemon-reload'],['try-restart','ringlight-sensor.service']):
                 subprocess.run(['/usr/bin/systemctl',*args],check=False,timeout=30)
@@ -289,20 +322,18 @@ def update_toolbox(root, folder, checked):
 
 
 def dry_run(folder, action):
-    base = planner.archive_base(folder)
     sizes = {}
-    for suffix in ("mu.img", "esp.img", "root.ext4.zst"):
-        member = base + "." + suffix
+    for member in planner.archive_members(folder, dry=True):
         archive = folder / (member + ".zip")
         require(archive.is_file() and not archive.is_symlink(), "缺少 " + archive.name)
         with zipfile.ZipFile(archive) as z:
             require(z.namelist() == [member], "ZIP 内容与文件名不匹配")
             size = z.getinfo(member).file_size
             require(size > 0, "空镜像")
-            if suffix == "esp.img":
+            if member.endswith(".esp.img"):
                 require(size == 100 * 1024**2, "ESP 大小异常")
-            if suffix == "mu.img":
-                require(size <= 128 * 1024**2, "Mu 大小异常")
+            if member.endswith(".mu.img"):
+                require(size == planner.MU_SIZE, "Mu 大小异常")
             sizes[member] = size
     steps = ["verify hashes", "unpack", "check compatibility and space"]
     if action == "kernel-upgrade":
@@ -352,6 +383,10 @@ def main():
     parser.add_argument('--gui', action='store_true')
     parser.add_argument('folder', type=Path, nargs='?')
     args = parser.parse_args()
+    if planner.NURA:
+        require(args.action in ('check','status','restart','expire-cache','clear-cache',
+                                'kernel-upgrade','kernel-resume','trial-check','trial-revert',
+                                'trial-discard','discard-incomplete'), 'Nura 只支持独立系统槽')
     if args.dry_run:
         require(args.action in ("check", "trial-check", "upgrade", "kernel-upgrade")
                 and not args.gui and not args.checked, "只支持独立检查或升级演练")
@@ -362,7 +397,7 @@ def main():
     root = Path('/')
     tx = STATE/'transaction'
     require(os.geteuid() == 0, '需要管理员权限')
-    version((root/'usr/lib/os-release').read_text())
+    version((root/planner.RELEASE).read_text())
     if args.gui and args.action == 'upgrade':
         require(args.checked, '请先检查三件套')
     STATE.mkdir(mode=0o700, exist_ok=True)
@@ -382,6 +417,10 @@ def execute(args, root, tx):
         planner.clear_cache()
         if args.action=='clear-cache':
             return
+    pending_toolbox = toolbox_guard(root, tx, args.action)
+    if pending_toolbox:
+        print(json.dumps(dict(state='toolbox-interrupted',error=pending_toolbox)) if args.gui else pending_toolbox)
+        return
     boottrial.select_slot()
     if args.action not in (*boottrial.ACTIONS, 'status','restart','check'):
         require(not os.path.lexists(boottrial.SLOT) and not boottrial.running(),

@@ -1,8 +1,8 @@
-"""Build a userspace transaction from one local Marathon image set."""
+"""Inspect a matched Meizu 20 image set and plan a local update."""
 import base64
 import hashlib
+import io
 import json
-import shutil
 import time
 import os
 from pathlib import Path
@@ -14,11 +14,23 @@ import subprocess
 import tarfile
 import uuid
 import zipfile
+import zipimport
 
 DB = 'usr/lib/apk/db/installed'
 SCRIPTS = 'usr/lib/apk/db/scripts.tar.gz'
 TRIGGERS = 'usr/lib/apk/db/triggers'
-RELEASE = 'usr/lib/os-release'
+# Only build.py selects a distribution. Never infer it from untrusted ZIPs.
+PROFILE = (__loader__.get_data('distribution').decode('ascii')
+           if isinstance(__loader__, zipimport.zipimporter) else 'marathon')
+if PROFILE not in ('marathon', 'nura'):
+    raise ValueError('未知发行配置')
+NURA = PROFILE == 'nura'
+TITLE = 'Nura' if NURA else 'Marathon'
+DEVICE_PACKAGE = 'device-meizu-meizu20' if NURA else 'device-meizu-meizu20-marathon'
+RELEASE = 'usr/lib/nura-release' if NURA else 'usr/lib/os-release'
+DESKTOPS = ('plasma-mobile', 'phosh')
+MU_SIZE = 1105920
+MU_SHA256 = '1ad82a74643fb1264f11c3078a4f69f2046eb870821d3134a138c8cdf10fa3fb'
 EXTENSION = 'usr/lib/confexts/duranium-base-config/etc/extension-release.d/extension-release.duranium-base-config'
 UNITS = 'var/lib/systemd-apk/installed.units'
 TOOL = 'meizu20-tools'
@@ -31,29 +43,62 @@ def require(ok, message):
         raise ValueError(message)
 
 
+def nura_release(data):
+    match = re.fullmatch(r'NURA_M2381=([0-9]{8})\nDESKTOP=(plasma-mobile|phosh)\n?', data)
+    require(match, 'Nura 机型、版本或桌面标识异常')
+    return match.groups()
+
+
+def desktop():
+    return nura_release(Path('/'+RELEASE).read_text())[1]
+
+
 def version(data):
+    if NURA:
+        number, ui = nura_release(data)
+        require(ui == desktop(), '不支持切换 Nura 桌面')
+        return number
     lines = data.splitlines()
-    require('IMAGE_ID=meizu-meizu20' in lines and 'VARIANT_ID=marathon' in lines, '镜像不是魅族 20 Marathon')
-    number, = re.findall(r'^IMAGE_VERSION="?([0-9]{8})"?$', data, re.M)
-    return number
+    for key, value in (('IMAGE_ID', 'meizu-meizu20'), ('VARIANT_ID', 'marathon')):
+        require([x for x in lines if x.startswith(key+'=')] == [key+'='+value], '镜像不是魅族 20 Marathon')
+    line, = [x for x in lines if x.startswith('IMAGE_VERSION=')]
+    match = re.fullmatch(r'IMAGE_VERSION=("?)([0-9]{8})\1', line)
+    require(match, '系统版本异常')
+    return match[2]
 
 
-def archive_base(folder):
-    roots = list(folder.glob('meizu20-duranium-*.root.ext4.zst.zip'))
-    require(len(roots) == 1, '请选择只含一套原版 ZIP 的目录')
-    base = roots[0].name.removesuffix('.root.ext4.zst.zip')
-    require(re.fullmatch(r'meizu20-duranium-[0-9]{8}-[0-9a-f]{7,40}', base), '镜像文件名不符合规范')
-    return base
+def archive_members(folder, dry=False):
+    prefix = 'meizu20-nura-' if NURA else 'meizu20-duranium-'
+    suffix = 'root.ext4.zst'
+    if NURA:
+        if dry and not Path('/'+RELEASE).exists():
+            choices = [ui for ui in DESKTOPS if any(folder.glob(prefix+'*.'+ui+'.'+suffix+'.zip'))]
+            require(len(choices)==1, '离线演练请只放一个桌面的根镜像')
+            ui = choices[0]
+        else:
+            ui = desktop()
+        suffix = ui+'.'+suffix
+    roots = list(folder.glob(prefix+'*.'+suffix+'.zip'))
+    require(len(roots)==1, '请选择只含一套本机原版 ZIP 的目录')
+    base = roots[0].name.removesuffix('.'+suffix+'.zip')
+    require(re.fullmatch(prefix+r'[0-9]{8}-[0-9a-f]{7,40}', base), '镜像文件名不符合规范')
+    return tuple(base+'.'+part for part in ('mu.img','esp.img',suffix))
+
+
+def verify_mu(stream):
+    data = stream.read(MU_SIZE)
+    require(len(data)==MU_SIZE and hashlib.sha256(data).hexdigest()==MU_SHA256,
+            'Mu 原件长度或摘要不符')
 
 
 def archives(folder, expected=None):
-    base = archive_base(folder)
+    members = archive_members(folder)
     expire_cache()
     if expected and CACHE.exists():
         info = json.loads((CACHE/'info').read_text())
         import toolbox
         hashes = info['hashes']
-        if (expected==toolbox.token(hashes) and base+'.mu.img' in hashes and
+        if (expected==toolbox.token(hashes) and set(hashes)==set(members) and
                 info['sources']=={key:signature(folder/(key+'.zip')) for key in hashes}):
             return hashes
         clear_cache()
@@ -61,8 +106,7 @@ def archives(folder, expected=None):
     if not expected:
         clear_cache()
     result = {}
-    for suffix in ('mu.img', 'esp.img', 'root.ext4.zst'):
-        member = base + '.' + suffix
+    for member in members:
         path = folder/(member+'.zip')
         require(path.is_file() and not path.is_symlink(), '缺少 ' + path.name)
         with path.open('rb') as stream:
@@ -92,7 +136,7 @@ def expire_cache():
         return
     try:
         info = json.loads((CACHE/'info').read_text())
-        if (info['boot']==Path('/proc/sys/kernel/random/boot_id').read_text()
+        if (info.get('policy')==[PROFILE,MU_SHA256] and info['boot']==Path('/proc/sys/kernel/random/boot_id').read_text()
                 and 0 <= time.clock_gettime(time.CLOCK_BOOTTIME)-info['start'] < TTL):
             return
     except (ValueError,KeyError,TypeError,OSError):
@@ -106,7 +150,7 @@ def cache_checked(work,hashes,folder):
     try:
         for name in ('root.ext4','esp.img'):
             (work/name).rename(CACHE/name)
-        info = dict(hashes=hashes,sources={key:signature(folder/(key+'.zip')) for key in hashes},
+        info = dict(policy=[PROFILE,MU_SHA256], hashes=hashes,sources={key:signature(folder/(key+'.zip')) for key in hashes},
                     start=time.clock_gettime(time.CLOCK_BOOTTIME),
                     boot=Path('/proc/sys/kernel/random/boot_id').read_text(),
                     files={n:signature(CACHE/n) for n in ('root.ext4','esp.img')})
@@ -126,7 +170,7 @@ def reuse(work,hashes):
         return None
     info = json.loads((CACHE/'info').read_text())
     try:
-        if info['hashes']!=hashes:
+        if info.get('policy')!=[PROFILE,MU_SHA256] or info['hashes']!=hashes:
             return None
         for name in ('root.ext4','esp.img'):
             require(signature(CACHE/name)==info['files'][name],'预检缓存已变化，请重新检查')
@@ -151,7 +195,8 @@ def unpack(folder, hashes, work):
             info = archive.getinfo(name)
             with archive.open(info) as stream:
                 if name.endswith('.mu.img'):
-                    require(info.file_size <= 128*1024**2 and stream.read().startswith(b'ANDROID!'), 'Mu 格式异常')
+                    require(info.file_size == MU_SIZE, 'Mu 大小异常')
+                    verify_mu(stream)
                 elif name.endswith('.esp.img'):
                     require(info.file_size == 100*1024**2, 'ESP 大小异常')
                     esp = stream.read()
@@ -198,19 +243,50 @@ def init_contents(data):
     raise ValueError('无法识别启动归档')
 
 
-def boot_changed(root, image, esp):
-    changed = False
+def check_world(root, image):
+    local = (root/'etc/apk/world').read_bytes().splitlines()
+    shipped = image_read(image,'etc/apk/world').splitlines()
+    # A manually installed toolbox can be the sole extra world entry.
+    require(local==shipped or [x for x in local if x!=b'meizu20-tools']==shipped,
+            '系统安装清单不同，需要迁移')
+
+
+def verify_updater(app):
+    names = app.namelist()
+    require(len(names)==len(set(names)) and app.read('resume-protocol')==b'1' and
+            (app.read('distribution') if 'distribution' in names else b'marathon')==PROFILE.encode()
+            and app.testzip() is None, '目标工具箱发行版或继续预检协议不匹配')
+
+
+def inspect_pair(root, image, esp):
+    import bootmenu
+    current = version((root/RELEASE).read_text())
+    target = version(image_read(image, RELEASE).decode())
+    require(target > current, f'当前 {current}，目标 {target}，请选择更新的系统')
+    old = inventory((root/DB).read_bytes())
+    db = image_read(image, DB)
+    new = inventory(db)
     with image.open('rb') as stream:
-        stream.seek(1024 + 104)
-        ident = str(uuid.UUID(bytes=stream.read(16))).encode()
-    require(b'root=UUID='+ident+b' ' in esp and b'UUID='+ident+b' / ext4' in image_read(image,'etc/fstab'),
-            'ESP 与根镜像 UUID 不匹配')
-    for path in BOOT:
-        old, new = (root/path).read_bytes(), image_read(image,path)
-        require(new in esp, 'ESP 与根镜像不配套 ' + path)
+        stream.seek(1128)
+        ident = uuid.UUID(bytes=stream.read(16))
+    fstab = [line.split() for line in image_read(image,'etc/fstab').splitlines()
+             if line.strip() and not line.lstrip().startswith(b'#')]
+    require(ident.int and [row[:3] for row in fstab if row[1:2]==[b'/']]==
+            [[b'UUID='+str(ident).encode(), b'/', b'ext4']], '根镜像 UUID 与 fstab 不匹配')
+    payloads = tuple(image_read(image, path) for path in BOOT)
+    bootmenu.check_payloads(bootmenu.Volume(esp), str(ident), payloads)
+    # The running policy must survive a slot switch, including a newer bundled toolbox.
+    with zipfile.ZipFile(io.BytesIO(image_read(image,'usr/libexec/meizu20-update.pyz'))) as app:
+        verify_updater(app)
+    return current, target, old, new, db, payloads
+
+
+def boot_changed(root, payloads):
+    for path, new in zip(BOOT, payloads, strict=True):
+        old = (root/path).read_bytes()
         if old != new and (path != 'boot/initramfs' or init_contents(old) != init_contents(new)):
-            changed = True
-    return changed
+            return True
+    return False
 
 
 def inventory(data):
@@ -233,7 +309,15 @@ def inventory(data):
                 files[path] = [name]
             elif name != TOOL and line.startswith(('a:', 'Z:')):
                 files[path].append(line)
-    require({TOOL,'linux-meizu-meizu20','device-meizu-meizu20-marathon'} <= packages.keys(), '机型包不匹配')
+    require({TOOL,'linux-meizu-meizu20',DEVICE_PACKAGE} <= packages.keys(), '机型包不匹配')
+    if NURA:
+        ui = desktop()
+        require('device-meizu-meizu20-marathon' not in packages and
+                set(DESKTOPS).intersection(packages)=={ui} and 'postmarketos-ui-'+ui in packages
+                and not any('postmarketos-ui-'+x in packages for x in DESKTOPS if x!=ui),
+                'Nura 桌面包不匹配')
+    else:
+        require(not any('postmarketos-ui-'+ui in packages for ui in DESKTOPS), 'Marathon 混入其他桌面包')
     return packages, files, protected
 
 
@@ -316,29 +400,25 @@ def plan(root, folder, work, new, hashes, stage=False):
     independent = boottrial.running()
     if not stage:
         (work/'esp.img').write_bytes(esp)
-    if not independent and toolbox.offer(root, image, esp, hashes, stage):
+    pair = inspect_pair(root,image,esp)
+    current,target,(old,before,keep),(packages,after,shipped),db,payloads = pair
+    if not NURA and not independent and toolbox.offer(root,image,esp,hashes,stage,pair):
+        return None
+    print(f'{current} → {target}，正在核对启动环境和软件包…', flush=True)
+    if NURA or independent or boot_changed(root,payloads):
+        require(not stage, '请重新检查并确认独立系统槽升级')
+        boottrial.check_candidate(root,image,esp,work,pair)
+        print('将写入 recovery_a，保留旧启动项。/etc、/var 和 /home 共享，回退不还原共享数据。')
+        print('KERNEL=' + toolbox.token(hashes))
         return None
     for name in (DB, SCRIPTS, TRIGGERS, RELEASE, EXTENSION, UNITS):
         path = new/name
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(image_read(image, name))
+        path.write_bytes(db if name==DB else image_read(image, name))
         path.chmod(0o644)
-    current, target = [version((d/RELEASE).read_text()) for d in (root,new)]
-    require(target > current, f'当前 {current}，目标 {target}，请选择更新的系统')
-    print(f'{current} → {target}，正在核对启动环境和软件包…', flush=True)
-    if independent or boot_changed(root, image, esp):
-        require(not stage, '启动文件已变化，请重新检查并确认包含内核的升级')
-        boottrial.check_candidate(root, image, esp, work)
-        print('本次升级包含启动文件。确认后将写入 recovery_a，保留旧系统启动项。')
-        print('KERNEL=' + toolbox.token(hashes))
-        return None
-    old, before, keep = inventory((root/DB).read_bytes())
-    packages, after, shipped = inventory((new/DB).read_bytes())
     toolbox_compatibility(old[TOOL],packages)
     require(old.keys() <= packages.keys(), '目标缺少已装包，暂不自动移除：' + ', '.join(sorted(old.keys()-packages.keys())[:6]))
-    world = [line for line in (root/'etc/apk/world').read_bytes().splitlines()
-             if not re.fullmatch(rb'meizu20-tools(?:[<>=~].*)?',line)]
-    require(world == image_read(image,'etc/apk/world').splitlines(), '系统安装清单不同，需要迁移')
+    check_world(root,image)
     require(hooks(root/SCRIPTS) == hooks(new/SCRIPTS), '维护脚本有变化，需要独立迁移')
     require(triggers(root,old[TOOL]) == triggers(new,packages[TOOL]), '软件包触发器有变化，需要迁移')
     changes = {p for p in before.keys() | after.keys() if before.get(p) != after.get(p)}

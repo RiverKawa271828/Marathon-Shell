@@ -23,6 +23,7 @@ def stage(state, original):
         work = Path(tmp)
         (work/'payload').write_bytes(b'boot')
         next(b.rolling(original, work, 'f'*64))
+        (work/'base.img').write_bytes(original)
         (work/'hashes').write_text(json.dumps({'base':b.digest(original)}))
         b.publish_record(work)
 
@@ -50,6 +51,11 @@ with tempfile.TemporaryDirectory() as tmp, patch.object(b.os,'sync'), \
     original = b'known spare'
     hashes = json.dumps({'confirmed':b.digest(original)})
     (active/'hashes').write_text(hashes)
+    (active/'confirmed.img').write_bytes(original)
+    (active/'slot').mkdir()
+    (active/'slot/checks').write_text(b.digest(original)+'  sample\n')
+    (active/'slot/sample').write_bytes(original)
+    (active/'stamp').write_text(b.file_hash(active/'slot/checks'))
     spare = state/'system-sysa'
     refuse(state, original)
     spare.mkdir()
@@ -57,9 +63,27 @@ with tempfile.TemporaryDirectory() as tmp, patch.object(b.os,'sync'), \
     (spare/'confirmed.img').write_bytes(original)
     (spare/'hashes').write_text(hashes)
     refuse(state, b'foreign')
-    for _ in range(3):
+    for attempt in range(3):
         stage(state, original)
         assert b.SLOT == spare
+        if attempt==0:
+            with patch.object(b.tempfile,'mkdtemp',side_effect=OSError('interrupted')):
+                try:
+                    b.manage('trial-discard',None,None,None)
+                except OSError:
+                    pass
+                else:
+                    raise AssertionError('discard should be interrupted')
+            b.select_slot()
+            assert b.SLOT==spare
+            (active/'confirmed.img').write_bytes(b'new generation')
+            try:
+                b.manage('trial-discard',None,None,None)
+            except ValueError:
+                pass
+            else:
+                raise AssertionError('stale previous record')
+            (active/'confirmed.img').write_bytes(original)
         b.manage('trial-discard',None,None,None)
         b.select_slot()
         assert b.SLOT == active and not spare.exists()

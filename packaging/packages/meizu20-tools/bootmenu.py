@@ -6,7 +6,7 @@ the new menu can be published with one directory block write.
 """
 import re
 import struct
-from planner import require
+from planner import PROFILE, TITLE, require
 
 BLOCK = 4096
 NAMES = ('sysa', 'sysb', 'trial')
@@ -137,6 +137,8 @@ def parse(vol):
     parts = re.split(r'(?m)^\[([0-9]+)\]\s*$',raw)
     default, = re.findall(r'(?m)^default=([0-9]+)$',parts[0])
     sections = dict(zip(parts[1::2],parts[2::2]))
+    require(all(not line or line.startswith('#') or line=='default='+default
+                for line in parts[0].splitlines()), '菜单头包含未知指令')
     require(len(sections)*2+1==len(parts) and set(sections) in ({'0','1'}, {'0','1','2'})
             and default in ('0','2') and default in sections, '无法识别当前 Mu 菜单')
     return raw,sections[default].strip(),sections['1'].strip()
@@ -150,21 +152,70 @@ def spare(vol):
     raise ValueError('没有可用的升级槽')
 
 
+def fields(section):
+    lines = section.splitlines()
+    result = dict(line.split('=', 1) for line in lines)
+    require(len(result)==len(lines) and set(result) in
+            ({'title','kernel','cmdline'}, {'title','kernel','initrd','cmdline'}),
+            '启动项有重复或未知字段')
+    return result
+
+
+def arguments(section, root_id, active):
+    entry = fields(section)
+    args = entry['cmdline'].split()
+    expected = ['root=UUID='+root_id, PROFILE+'.boot=1', PROFILE+'.entry='+('2' if active else '0'),
+                'init='+('/no-init-without-trial-ramdisk' if active else '/usr/lib/systemd/systemd')]
+    for item in expected:
+        prefix = item.split('=')[0]+'='
+        require([a for a in args if a.startswith(prefix)]==[item], '启动参数异常 '+prefix)
+    other = 'marathon' if PROFILE=='nura' else 'nura'
+    require(not any(a.startswith((other+'.', 'rdinit=')) for a in args), '混用发行版或启动参数')
+    slots = [a for a in args if a.startswith(PROFILE+'.slot=')]
+    if active:
+        name, = [n for n in NAMES if entry['kernel']=='\\nura\\'+n+'.efi']
+        require(slots==[PROFILE+'.slot='+name] or
+                (PROFILE=='marathon' and name=='trial' and not slots), '启动槽标识不匹配')
+        require(entry.get('initrd')=='\\nura\\'+name+'.img', '启动归档不匹配')
+        dtb = name
+    else:
+        require(not slots and entry['kernel']==r'\EFI\BOOT\BOOTAA64.EFI' and
+                entry.get('initrd')==r'\nura\initramfs.img', '主启动项异常')
+        dtb = 'sm8550-meizu-20'
+    require([a for a in args if a.startswith('dtb=')]==['dtb=\\nura\\'+dtb+'.dtb'], '设备树路径异常')
+    return args
+
+
+def check_rescue(section):
+    entry = fields(section)
+    require(entry['kernel']==r'\EFI\BOOT\BOOTAA64.EFI' and 'initrd' not in entry
+            and not entry['cmdline'], '救援入口异常')
+
+
+def check_payloads(vol, root_id, payloads):
+    raw, main, rescue = parse(vol)
+    require('[2]' not in raw, '升级包包含非原始菜单')
+    arguments(main, root_id, False)
+    check_rescue(rescue)
+    root = vol.directory(vol.u32(44))
+    efi = vol.directory(vol.cluster(root[b'EFI        ']))
+    boot = vol.directory(vol.cluster(efi[b'BOOT       ']))
+    entries = (boot[b'BOOTAA64EFI'], vol.files[b'SM8550~1DTB'], vol.files[b'INITRA~1IMG'])
+    for pos, payload in zip(entries, payloads, strict=True):
+        require(payload and vol.read(pos)==payload, 'ESP 与根镜像启动文件不配套')
+
+
 def render(vol, name, current, target, rescue, root_id, active):
     raw,old,recovery = parse(vol)
-    require(name==spare(vol) and 'kernel=\\EFI\\BOOT\\BOOTAA64.EFI' in recovery
-            and recovery.endswith('cmdline='), '救援入口异常')
-    cmd, = [line for line in old.splitlines() if line.startswith('cmdline=')]
-    args = cmd[8:].split()
-    require('root=UUID='+root_id in args and 'marathon.boot=1' in args and
-            ('marathon.entry=2' if active else 'marathon.entry=0') in args,
-            '启动项与当前系统不符，请先从默认系统启动')
+    require(name==spare(vol), '备用槽与菜单不一致')
+    check_rescue(recovery)
+    args = arguments(old,root_id,active)
     prefix = '\\nura\\'+name
     args = [a for a in args if not a.startswith(('console=ttyMSM','qcom_geni_serial.con_enabled=',
-            'marathon.entry=', 'marathon.slot=', 'dtb=', 'init=')) and a!='no_console_suspend']
+            PROFILE+'.entry=', PROFILE+'.slot=', 'dtb=', 'init=')) and a!='no_console_suspend']
     require('console=tty1' in args, '缺少显示控制台')
-    args += ['init=/no-init-without-trial-ramdisk','marathon.entry=2','marathon.slot='+name,'dtb='+prefix+'.dtb']
-    old = re.sub(r'(?m)^title=.*$', 'title=Marathon '+current,old)
-    recovery = re.sub(r'(?m)^title=.*$', 'title=Marathon rescue '+rescue,recovery)
-    return (f'default=2\n[2]\ntitle=Marathon {target}\nkernel={prefix}.efi\ninitrd={prefix}.img\n'
+    args += ['init=/no-init-without-trial-ramdisk',PROFILE+'.entry=2',PROFILE+'.slot='+name,'dtb='+prefix+'.dtb']
+    old = re.sub(r'(?m)^title=.*$', 'title='+TITLE+' '+current,old)
+    recovery = re.sub(r'(?m)^title=.*$', 'title='+TITLE+' rescue '+rescue,recovery)
+    return (f'default=2\n[2]\ntitle={TITLE} {target}\nkernel={prefix}.efi\ninitrd={prefix}.img\n'
             f'cmdline={" ".join(args)}\n\n[0]\n{old}\n\n[1]\n{recovery}\n').encode()

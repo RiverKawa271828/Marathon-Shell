@@ -1,8 +1,26 @@
 # 魅族 20 工具箱 · 本地保数据升级
 
-r70 会检查本机和目标根镜像的 APK 数据库、启动文件及当前挂载。手机只需要同一轮构建的三个原版 ZIP，不需要旧镜像、差分包、逐版升级描述文件或单独的更新器。可以跨版本，能否安装取决于内容兼容性。不联网下载。
+r74 会检查本机和目标根镜像的 APK 数据库、启动文件及当前挂载。手机只需要同一轮构建的三个原版 ZIP，不需要旧镜像、差分包、逐版升级描述文件或单独的更新器。可以跨版本，能否安装取决于内容兼容性。不联网下载。
 
 工具箱首页右上角显示已安装的完整包版本。自更新重开后，先核对页面顶部的工具箱和系统版本，再继续检查。整机自检可只看未通过和存疑项，复制的脱敏摘要仍包含全部项目、系统版本和工具箱版本。
+
+## 共用后端和发行配置（r74）
+
+唯一源码在 `packaging/packages/meizu20-tools/`。两个发行版在云端从同一个提交取 `__main__.py`、`boottrial.py`、`bootmenu.py`、`planner.py`、`toolbox.py`、`build.py`，分别记录提交和输入校验和。打包命令为 `python3 -IB build.py 输出路径 [--profile marathon|nura]`，默认 Marathon。压缩包内 `distribution` 与 `resume-protocol` 分别写入发行名和 `1`。运行时无切换参数，不能用 ZIP、环境变量或桌面选择器改变发行策略。旧版无发行字段的协议 1 工具箱仅按 Marathon 处理。
+
+Nura 的原系统和候选系统都要有 `/usr/lib/nura-release`，内容为两行 `NURA_M2381=00000207` 和 `DESKTOP=plasma-mobile`（或 `phosh`）。版本固定八位并须递增。设备包为 `device-meizu-meizu20`，桌面及对应的 `postmarketos-ui-桌面` 必须与本机一致。三件套共用前缀 `meizu20-nura-YYYYMMDD-提交`，提交用 7 至 40 个小写十六进制字符。Mu、ESP 分别以 `.mu.img.zip`、`.esp.img.zip` 结尾，根镜像以 `.plasma-mobile.root.ext4.zst.zip` 或 `.phosh.root.ext4.zst.zip` 结尾。两个根镜像可以同目录，本机只选自己的桌面。无本机标识的主机执行元数据演练时只放一个桌面。
+
+Nura 用 `python3 -IB /usr/libexec/meizu20-update.pyz check 目录` 取得 `KERNEL=<token>`，核实发布来源与摘要并单独授权后执行 `kernel-upgrade 目录 --checked <token>`。只支持独立槽，工具箱随槽交付。可用 `status --gui` 查询，按状态使用 `kernel-resume`、`trial-revert`、`trial-discard`、`discard-incomplete`、`restart`，预检缓存可用 `clear-cache` 清除。不要把旧版 Marathon 的离线差量升级或单独工具箱更新入口接到 Nura。无发行记录的旧 Nura 必须先独立完成可信基线部署和共享配置迁移。禁止跨系统、跨桌面直接覆盖。
+
+两个桌面的根 UUID 必须与共用 ESP 主项及各自 fstab 一致，EFI、DTB、initramfs 和早期模块须配套。要求 APK 数据库位于 `/usr/lib/apk/db`，具有 `/var/lib/systemd-apk/installed.units`，启动归档提供受支持的 `init_2nd.sh` 挂载点。启动参数分别用 `marathon` 或 `nura` 前缀，普通主项为 `entry=0`，目录槽为 `entry=2` 并指定 `slot`。设备功耗策略应覆盖 0 和 2，救援项不传参数。Marathon 已覆盖，Nura 需独立验收。
+
+Mu 压缩成员必须恰为 1,105,920 字节，核对仓库 `devices/meizu/meizu20/mu-image.pin` 的固定摘要。本机先核实机型、根 UUID 和分区身份，仅对 boot_b 对应长度的前缀做同一校验，不写 boot_b。ZIP 摘要和预检令牌只能检出变化，不能认证发布人。首次使用本策略会淘汰旧策略预检缓存。
+
+### 中断和回退边界
+
+- 固定偏移布局生成器仅留在历史测试。旧 Marathon trial 记录仍按原始 ESP 指纹校验并支持确认、撤回。新事务只使用动态 FAT 布局。发布目录后、替换指针前中断会按发布标记恢复，取消清理中断可重新查询。未知块或撕裂写入不自动覆盖。
+- 回退前校验前一代 ESP、目录槽清单和受保护文件。仅保证保留当前菜单中的上一代及原始救援入口，不保证无限追溯。旧动态暂存缺少共享配置摘要时需先撤回或清理后重新预检。工具箱自更新在应用中断时保留备份并阻止下一次安装，需人工核验，勿直接删除事务标记。
+- 目录槽切换绑定 /usr、/boot 和 installed.units。/etc、其余 /var 和 /home 由各槽共用，服务运行时数据库、网络设置、权限和用户数据不会随系统回退。安装前检查 devshell、包归属、触发器及维护脚本，发布前复核关键共享策略摘要。不会自动运行迁移脚本。Nura 不继承 Marathon 设备包 r48 → r64 的特例。
 
 ## 三件套内的工具箱自更新
 
@@ -40,7 +58,7 @@ r70 在复用旧槽位前，将已核对的槽位名称和当前启动分区的 
 
 ## 兼容性与数据边界
 
-- 只接受较新的魅族 20 Marathon 系统。检查 ZIP 文件名、成员和 CRC、Mu 文件头、根 UUID、fstab 和 ESP 启动文件。Mu 不参与安装。比较 EFI、DTB 和 initramfs 内容时忽略归档构建时间、inode 号和系统版本字段。启动文件有实质变化时需通过额外的设备和布局检查。
+- 默认配置只接受较新的魅族 20 Marathon 系统。检查 ZIP 文件名、成员和 CRC、Mu 原件长度与固定 SHA-256、根 UUID、fstab 和 ESP 启动文件。Mu 不参与安装。比较 EFI、DTB 和 initramfs 内容时忽略归档构建时间、inode 号和系统版本字段。启动文件有实质变化时需通过额外的设备和布局检查。
 - 比较工具箱依赖与目标系统提供的包、命令和动态库。兼容则保留本机工具箱及其 APK 记录、触发器和维护脚本，即使镜像自带工具箱更旧。目标工具箱更新时先走上述流程。依赖不兼容时中止。
 - 比较包记录中的路径、权限和校验值，核实将要替换的本地文件，提取目标文件并校验。处理支持的 /usr 文件、系统版本信息、服务清单和 APK 元数据。不覆盖 /home、账户、个人应用库及本地 /etc 设置。对缺少本机包、额外 world 项、特殊权限、新目录、维护脚本或触发器变化等需要迁移的情形停止。没有验证所有未改动文件，也没有通用配置迁移。
 - 跨槽预检对设备包 1.0.0-r48 → r64 增加一项限定检查。仅当两份安装、升级脚本分别命中已审核摘要，其他非工具箱维护脚本不变，旧模块策略与新镜像的厂商规则匹配，旧生成器和待退役链接已清理，qbootctl 启用链接与目标服务均存在时，才可沿用共享 /etc。该路径不执行维护脚本，不写入共享配置。仍有旧链接、自定义模块策略或其他脚本变化时停止，不能据此认定任意旧系统均可跨槽。
@@ -58,11 +76,13 @@ r70 在复用旧槽位前，将已核对的槽位名称和当前启动分区的 
 
 ```sh
 unshare -Ur python3 -B scripts/meizu20-update/test_interrupted.py
+python3 -B scripts/meizu20-update/test_update_policy.py
 python3 -B scripts/meizu20-update/test_cache.py
 python3 -B scripts/meizu20-update/test_service_links.py
 python3 -B scripts/meizu20-update/test_cancel_reuse.py
 # 用已备份的普通文件测试，禁止传入块设备
 python3 -B scripts/meizu20-update/test_rotation.py "$CURRENT_ESP_COPY" "$TARGET_ESP_COPY"
+python3 -B scripts/meizu20-update/test_rotation.py "$NURA_ESP_COPY" "$NURA_ESP_COPY" nura
 python3 -B scripts/meizu20-update/test_local.py
 python3 -B scripts/meizu20-update/test_local.py --next
 python3 -B scripts/meizu20-update/test_local.py --toolbox
