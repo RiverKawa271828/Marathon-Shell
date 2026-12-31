@@ -5,7 +5,13 @@
 # bound ("inverted data lanes mapping"), fsa4480@42 -ENODEV (harmless).
 # 880000.i2c remains LETHAL - do NOT extend this to it.
 # Same pattern as meizu-touch-load.sh; binding is session-only (lost on reboot).
-echo 0 > /sys/bus/platform/drivers_autoprobe
-modprobe i2c_qcom_geni
-echo 988000.i2c > /sys/bus/platform/drivers/geni_i2c/bind
-echo 1 > /sys/bus/platform/drivers_autoprobe
+# Touch normally binds this controller first. Keep a fallback for a missed bind.
+driver=/sys/bus/platform/drivers/geni_i2c
+[ -L "$driver/988000.i2c" ] && exit 0
+autoprobe=/sys/bus/platform/drivers_autoprobe
+original=$(cat "$autoprobe") || exit 1
+trap 'echo "$original" > "$autoprobe" || exit 1' EXIT
+trap 'exit 1' HUP INT TERM
+echo 0 > "$autoprobe" || exit 1
+modprobe i2c_qcom_geni || exit 1
+[ -L "$driver/988000.i2c" ] || echo 988000.i2c > "$driver/bind"

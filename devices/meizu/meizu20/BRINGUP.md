@@ -263,7 +263,7 @@ The overlay is the device's only rootfs-level seam. It should ship:
 | `meizu20-gnss-xtra.timer` | XTRA injection (boot + 12 h) |
 | patched `modemmanager` | the AFW/position-report patch; stock MM cannot drive this LOC engine |
 | `meizu20-gnss.conf` | geoclue source configuration for the modem GPS |
-| `qbootctl-meizu.service` | mark the ABL slot successful so the retry counter does not drop to fastboot |
+| `qbootctl.service` | mark the ABL slot successful so the retry counter does not drop to fastboot |
 | `meizu20-grow-rootfs.service` | grow the ext4 root to `sda22` |
 | udev: `73-meizu20-dma-heap.rules` | give `video` access to dma-heap nodes (libcamera) |
 | udev: `60-meizu20-uinput.rules` | `uinput` for Steam Input/gamepads |

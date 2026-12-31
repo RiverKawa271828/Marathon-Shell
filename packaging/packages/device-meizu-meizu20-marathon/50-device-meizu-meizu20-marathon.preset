@@ -1,7 +1,8 @@
 # Meizu 20 Marathon overlay preset: enable the hardware services a fresh
 # image needs at boot. Ordering/rationale comments carried from nura's
 # device-meizu-meizu20 preset (the bring-up history lives there).
-enable qbootctl-meizu.service
+# Use the single slot marker supplied by qbootctl-systemd.
+enable qbootctl.service
 enable meizu-touch.service
 enable meizu-amps.service
 # audio: the SWR chain unit nura started manually (meizu-audio.service)
@@ -19,7 +20,6 @@ enable meizu-grow-rootfs.service
 enable meizu-power-config.service
 # read-only dsp mount feeding the audiopd file service.
 enable meizu-dsp-mount.service
-enable devshell.service
 # sensors readiness gate + accel-ready barrier (greetd holds for it).
 enable meizu-sensors-ready.service
 enable meizu-sensors-barrier.service

@@ -106,6 +106,18 @@ for aport in "$@"; do
     have=$(printf '%s\n' "$db" | awk -v p="$aport" '/^P:/ { n = substr($0, 3) } /^V:/ && n == p { print substr($0, 3) }')
     if [ "$have" = "$want" ]; then echo "ok   package: $aport $have"; else bad "package: $aport is '${have:-not installed}', its aport is $want"; fi
     if [ "$aport" = device-meizu-meizu20-marathon ]; then
+        for unit in devshell.service qbootctl-meizu.service; do
+            for base in /usr/lib/systemd/system /etc/systemd/system "$CONFEXT/etc/systemd/system"; do
+                if exists "$base/$unit" || exists "$base/multi-user.target.wants/$unit"; then
+                    bad "meizu20: retired unit $unit under $base"
+                fi
+            done
+        done
+        exists /usr/lib/systemd/system/qbootctl.service ||
+            bad "meizu20: missing boot slot marker from qbootctl-systemd"
+        cat_img /usr/lib/systemd/system-preset/50-device-meizu-meizu20-marathon.preset |
+            grep -Fx 'enable qbootctl.service' >/dev/null ||
+            bad "meizu20: qbootctl.service must be preset on"
         vendor_blacklist=$(cat_img /usr/lib/modprobe.d/no-firmware.conf |
             awk '$1 == "blacklist" && $2 != "qcom_q6v5_pas" && $2 != "ipa" { print $2 }' | sort -u)
         root_blacklist=$(cat_img /etc/modprobe.d/no-firmware.conf |

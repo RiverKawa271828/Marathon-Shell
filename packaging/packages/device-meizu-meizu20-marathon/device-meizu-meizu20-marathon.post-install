@@ -63,6 +63,25 @@ for profile in /etc/NetworkManager/system-connections/*.nmconnection; do
 	fi
 done
 
+# Retire only links created by the old device preset. Do not remove
+# administrator overrides or reach a host systemd from an image chroot.
+wants=/etc/systemd/system/multi-user.target.wants
+for unit in devshell.service qbootctl-meizu.service; do
+	link="$wants/$unit"
+	[ "$(readlink "$link")" = "/usr/lib/systemd/system/$unit" ] || continue
+	if [ "$unit" = qbootctl-meizu.service ]; then
+		target=/usr/lib/systemd/system/qbootctl.service
+		[ -f "$target" ] || exit 1
+		if [ ! -L "$wants/qbootctl.service" ] && [ ! -e "$wants/qbootctl.service" ]; then
+			ln -s "$target" "$wants/qbootctl.service" || exit 1
+		fi
+	fi
+	unlink "$link" || exit 1
+done
+if [ -d /run/systemd/system ] && [ ! -e /etc/systemd/system/devshell.service ]; then
+	systemctl stop devshell.service 2>/dev/null || true
+fi
+
 # Reload the units/rules this overlay lays down. Best-effort: the image
 # build chroot has no running systemd.
 if [ -x /bin/systemctl ]; then
