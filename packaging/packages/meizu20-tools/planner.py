@@ -337,7 +337,7 @@ def toolbox_compatibility(local, packages, announce=True):
     if not announce:
         return
     print('本机工具箱', fields(local,'V')[0], '· 镜像自带', fields(packages[TOOL],'V')[0],
-          '· 依赖兼容，保留本机版本', flush=True)
+          '· 依赖兼容', flush=True)
 
 
 def hooks(path):
@@ -402,6 +402,11 @@ def plan(root, folder, work, new, hashes, stage=False):
         (work/'esp.img').write_bytes(esp)
     pair = inspect_pair(root,image,esp)
     current,target,(old,before,keep),(packages,after,shipped),db,payloads = pair
+    if not NURA and independent and toolbox.installed() and toolbox.slot_worker(image,pair):
+        require(not stage, '请先确认工具箱更新')
+        print('新工具箱将以管理员权限接管本次检查和升级。请核实发布来源。当前槽和回退备份保持不变。')
+        print('TOOLBOX=' + toolbox.token(hashes))
+        return None
     if not NURA and not independent and toolbox.offer(root,image,esp,hashes,stage,pair):
         return None
     print(f'{current} → {target}，正在核对启动环境和软件包…', flush=True)

@@ -1,6 +1,9 @@
 """Preflight and extract only the toolbox owned by a matching Marathon image."""
 import hashlib
 import json
+import io
+import sys
+from pathlib import Path
 import re
 import subprocess
 import zipfile
@@ -64,6 +67,31 @@ def candidate(root, image, esp, pair=None):
 
 def token(hashes):
     return hashlib.sha256(json.dumps(hashes,sort_keys=True).encode()).hexdigest()
+
+
+UPDATER = 'usr/libexec/meizu20-update.pyz'
+
+
+def slot_worker(image, pair):
+    old, new = pair[2][0], pair[3][0]
+    if revision(new[TOOL])[0] <= revision(old[TOOL])[0]:
+        return None
+    data = image_read(image, UPDATER)
+    with zipfile.ZipFile(io.BytesIO(data)) as app:
+        verify_updater(app)
+        if 'slot-protocol' not in app.namelist():
+            return None
+        require(app.read('slot-protocol') == b'1' and app.read('distribution') == b'marathon',
+                '独立槽更新协议不匹配')
+    for packages in (old,new):
+        toolbox_compatibility(new[TOOL],packages,announce=False)
+    record = manifest(new[TOOL]).get(UPDATER)
+    require(record and UPDATER not in pair[3][1], '升级程序归属异常')
+    return data, record
+
+
+def installed():
+    return Path(sys.argv[0]) == Path('/')/UPDATER
 
 
 def offer(root, image, esp, hashes, stage, pair):

@@ -73,6 +73,76 @@ class Policy(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     p.unpack(self.root,{name:hashlib.sha256(path.read_bytes()).hexdigest()},self.root)
 
+    def test_legacy_mu_is_installed_marathon_only(self):
+        mu = self.root/'boot_b'
+        mu.write_bytes(b'other')
+        legacy = '68346448c68dfc0af0e35d09c53813a8da51a3964747c0dc0037409d7e14ea44'
+        with patch.object(b,'file_hash',return_value=legacy):
+            b.check_installed_mu(mu)
+            with patch.object(b,'NURA',True), self.assertRaises(ValueError):
+                b.check_installed_mu(mu)
+            with self.assertRaises(ValueError):
+                p.verify_mu(io.BytesIO(mu.read_bytes()))
+        with self.assertRaises(ValueError):
+            b.check_installed_mu(mu)
+
+    def test_cold_systemd_transition(self):
+        old,new = {'systemd':'V:263-r1'}, {'systemd':'V:263-r2'}
+        pkg = 'systemd-263'
+        a = [(pkg,'post-upgrade',bytes.fromhex('f3bcd3b0497afb75a74c02600e65535b68d7d66424dc7814c7b1c046e7f1095e')),
+             (pkg,'trigger',bytes.fromhex('f2ac1c2d26b4879af3b4264f35e8287a000bcce2d7236c74e8ea9b9b1eae03ef'))]
+        c = [(pkg,'trigger',bytes.fromhex('d4dd23eceee98034098cf8b34d28cb239368983bb8fa50d94a441bc57ddce3b6'))]
+        self.assertEqual(b.slot_hooks(a,c+[('other',)],old,new),([], [('other',)]))
+        with patch.object(b,'NURA',True):
+            self.assertEqual(b.slot_hooks(a,c,old,new),(a,c))
+        for hooks,version in (([(pkg,'trigger',b'bad')],new),(c,{'systemd':'V:263-r3'})):
+            with self.assertRaises(ValueError):
+                b.slot_hooks(a,hooks,old,version)
+
+    def test_slot_worker_consent(self):
+        import toolbox
+        from types import SimpleNamespace
+        api = runpy.run_path(str(PKG/'__main__.py'))
+        dispatch = api['dispatch_worker']
+        cache = self.root/'cache'
+        cache.mkdir()
+        hashes = {'image':'digest'}
+        args = SimpleNamespace(action='check',checked=toolbox.token(hashes),folder=self.root)
+        db = self.root/p.DB
+        db.parent.mkdir(parents=True)
+        db.write_bytes(b'local')
+        info = dict(hashes=hashes,files={})
+        for name in ('root.ext4','esp.img'):
+            (cache/name).write_bytes(b'image')
+            info['files'][name] = p.signature(cache/name)
+        (cache/'info').write_text(json.dumps(info))
+        with patch.object(p,'CACHE',cache), patch.object(toolbox,'installed',return_value=True), \
+                patch.object(b,'running',return_value=True), patch.object(b,'status',return_value=('trial-active','')), \
+                patch.object(b,'interrupted',return_value=None), patch.object(b.os,'execv') as launch, \
+                patch.dict(dispatch.__globals__,archives=lambda *_: hashes), \
+                patch.object(p,'inspect_pair'), patch.object(toolbox,'slot_worker',return_value=(b'worker',[])), \
+                patch.object(p,'metadata',return_value=(0o644,None)),patch.object(p,'verify_file'):
+            dispatch(args,self.root)
+            launch.assert_not_called()
+            api['approve_worker'](self.root,self.root,hashes)
+            launch.assert_not_called()
+            dispatch(args,self.root)
+            launch.assert_called_once()
+            self.assertTrue(launch.call_args.args[1][2].startswith('/proc/self/fd/'))
+            args.action='kernel-upgrade'
+            with self.assertRaises(ValueError):
+                dispatch(args,self.root)
+            args.action='check'
+            with patch.object(p,'NURA',True):
+                dispatch(args,self.root)
+            with patch.object(args,'checked','wrong'), self.assertRaises(ValueError):
+                dispatch(args,self.root)
+            (cache/'worker.pyz').write_bytes(b'tampered')
+            with self.assertRaises(ValueError):
+                dispatch(args,self.root)
+            launch.assert_called_once()
+            self.assertEqual(db.read_bytes(),b'local')
+
     def test_menu(self):
         entry = ('title=main\nkernel=\\EFI\\BOOT\\BOOTAA64.EFI\ninitrd=\\nura\\initramfs.img\n'
                  'cmdline=root=UUID=x init=/usr/lib/systemd/systemd marathon.boot=1 '

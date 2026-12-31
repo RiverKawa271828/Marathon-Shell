@@ -138,7 +138,7 @@ index 0000000..3fa35a5
 +                                         : trial ? "kernel-resume" : phase === "pending" ? "cancel" : phase === "installed" ? "rollback"
 +                                         : phase === "checked" ? "upgrade" : "install"
 +    function operationLabel(op) {
-+        return ({"toolbox-update":tr2("确认更新工具箱", "Trust source and update toolbox"),
++        return ({"toolbox-update":tr2("信任来源并更新工具箱", "Trust source and update toolbox"),
 +                 "resume":tr2("继续检查原三件套", "Resume checking the same files"),
 +                 "check":tr2("检查升级包", "Verify update files"), "status":tr2("查询升级状态", "Check update status"),
 +                 "restart":tr2("保存工作后确认立即重启", "Save work and confirm restart"),
@@ -291,7 +291,7 @@ index 0000000..3fa35a5
 +        Line {
 +            visible: text.length > 0
 +            text: !page.ready || page.phase === "resume" ? "" : [localUpdate.folder, page.updating ? page.tr2("处理中，请勿关闭工具箱…", "Working. Keep the toolbox open…") :
-+                ({"toolbox":page.tr2("先更新工具箱。将归档上次系统备份，原回退入口会失效。不会安排系统升级。", "Update toolbox first. The previous system backup will be archived and its rollback button retired. No system update is scheduled."),
++                ({"toolbox":page.tr2("独立槽仅临时启用新版更新程序。原始系统会归档旧备份，原回退入口失效。均需另行确认系统升级。", "Independent slots use the new updater temporarily. On the original system the previous backup is archived and rollback retired. System upgrade requires separate confirmation."),
 +                  "idle":page.tr2("尚未准备", "No staged update"), "prepared":page.tr2("已准备，尚未安排", "Prepared"),
 +                  "installed":page.tr2("已升级", "Installed"), "restored":page.tr2("已回退", "Restored"),
 +                  "pending":page.tr2("请手动重启，重启前可以取消。", "Restart manually or cancel before restarting."),

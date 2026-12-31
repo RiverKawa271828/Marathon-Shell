@@ -93,6 +93,17 @@ def file_hash(path):
         return hashlib.file_digest(f, 'sha256').hexdigest()
 
 
+def check_installed_mu(mu):
+    # Older Marathon deployments pinned an entire, distinct boot_b image.
+    # Never accept that partition digest for a ZIP member or on Nura.
+    with mu.open('rb') as stream:
+        try:
+            planner.verify_mu(stream)
+        except ValueError:
+            if NURA or file_hash(mu) != '68346448c68dfc0af0e35d09c53813a8da51a3964747c0dc0037409d7e14ea44':
+                raise
+
+
 def device(write=False):
     require(Path('/proc/device-tree/model').read_bytes().rstrip(b'\0') == b'Meizu 20 (m2381)', '机型不符')
     cmd = Path('/proc/cmdline').read_text().split()
@@ -103,8 +114,7 @@ def device(write=False):
     block = Path('/sys/class/block')/mu.name
     require(stat.S_ISBLK(mu.stat().st_mode) and 'PARTNAME=boot_b' in (block/'uevent').read_text().splitlines()
             and int((block/'size').read_text())*512 >= planner.MU_SIZE, 'Mu 分区身份或容量不符')
-    with mu.open('rb', buffering=0) as stream:
-        planner.verify_mu(stream)
+    check_installed_mu(mu)
     path = DEVICE.resolve(strict=True)
     info = Path('/sys/class/block')/path.name
     require('PARTNAME=recovery_a' in (info/'uevent').read_text().splitlines()
@@ -297,6 +307,43 @@ def status():
     return 'trial-'+state, target+' · '+labels[state]
 
 
+def slot_hooks(previous, candidate, old, new):
+    """Only a cold slot switch can omit these live systemd reload operations."""
+    if NURA:
+        return previous, candidate
+    package = 'systemd-263'
+    before = [h for h in previous if h[0]==package]
+    after = [h for h in candidate if h[0]==package]
+    if before == after:
+        return previous, candidate
+    require('V:263-r1' in old['systemd'].splitlines() and 'V:263-r2' in new['systemd'].splitlines()
+            and before == [
+                (package,'post-upgrade',bytes.fromhex('f3bcd3b0497afb75a74c02600e65535b68d7d66424dc7814c7b1c046e7f1095e')),
+                (package,'trigger',bytes.fromhex('f2ac1c2d26b4879af3b4264f35e8287a000bcce2d7236c74e8ea9b9b1eae03ef'))]
+            and after == [(package,'trigger',bytes.fromhex('d4dd23eceee98034098cf8b34d28cb239368983bb8fa50d94a441bc57ddce3b6'))],
+            'systemd 维护脚本需要单独迁移')
+    return [h for h in previous if h[0]!=package], [h for h in candidate if h[0]!=package]
+
+
+def keep_geni_blacklist(root, image, old, new, before, files, config):
+    # r223 still needs this blacklist on rollback. In r226 the driver is
+    # built in, so retaining the exact original file cannot suppress probing.
+    path = 'etc/modprobe.d/50-meizu20-blacklist.conf'
+    owner = 'device-meizu-meizu20'
+    kernel = 'linux-meizu-meizu20'
+    policy = root/path
+    require(not NURA and 'V:1-r1' in old[owner].splitlines() and 'V:1-r2' in new[owner].splitlines()
+            and 'V:7.4-r223' in old[kernel].splitlines() and 'V:7.4-r226' in new[kernel].splitlines()
+            and b'CONFIG_I2C_QCOM_GENI=y' in config
+            and before.get(path)==[owner,'Z:Q1d2jdUOyFDKLnI8+Y1Z/WgGLigjw=']
+            and files.get(path)==[owner,'Z:Q1TuBave9LP1nSYDahfWTAqo60nik=']
+            and policy.resolve()==policy and policy.is_file()
+            and file_hash(policy)=='153115357cf9dbca08e10db4b66daf371b7351243d8685358dff347409e3bc3b'
+            and digest(image_read(image,path))=='a77c4dd15da108d4e79ebfb69c33d7266db22c215bf7218ac0f5e13f294f03e1',
+            '共享 I²C 黑名单需要单独迁移')
+    planner.verify_file(policy,before[path])
+
+
 def validate_slot_hooks(root, image, previous, candidate, installed, proposed):
     if previous == candidate:
         return
@@ -395,9 +442,14 @@ def validate_image(root, image, esp, work, pair=None):
     check_shared(root)
     planner.check_world(root,image)
     device = DEVICE_PACKAGE
-    validate_slot_hooks(root, image, hooks(root/SCRIPTS), hooks(work/SCRIPTS), old[device], new[device])
+    previous,candidate = slot_hooks(hooks(root/SCRIPTS),hooks(work/SCRIPTS),old,new)
+    validate_slot_hooks(root,image,previous,candidate,old[device],new[device])
+    config = image_read(image,'boot/config').splitlines()
     for path in before.keys() | files.keys():
         if not path.startswith(('etc/', 'var/')) or before.get(path)==files.get(path):
+            continue
+        if path=='etc/modprobe.d/50-meizu20-blacklist.conf':
+            keep_geni_blacklist(root,image,old,new,before,files,config)
             continue
         # Only the audited r48 migration may drop the already absent generator.
         if (not NURA and path=='etc/systemd/system-generators/nm-initrd-generator.sh'
@@ -407,7 +459,6 @@ def validate_image(root, image, esp, work, pair=None):
         raise ValueError('共享文件归属、权限或内容需单独迁移 '+path)
     _,dtb,init = payloads
     require(b'meizu,meizu-20\0' in dtb, '目标设备树不匹配')
-    config = image_read(image,'boot/config').splitlines()
     require(all(x in config for x in (b'CONFIG_EFI_ARMSTUB_DTB_LOADER=y',b'CONFIG_EXT4_FS=y',
                                       b'CONFIG_RD_ZSTD=y',b'# CONFIG_CMDLINE_FORCE is not set')),
             '候选内核缺少启动支持')

@@ -126,10 +126,19 @@ def inspect_or_prepare(root, folder, stage, expected=None):
         new = work/'new'
         new.mkdir()
         initial_db = identity(root/DB)
+        delegated = (not stage and expected and not planner.NURA and
+                     re.fullmatch(r'/proc/self/fd/[0-9]+',sys.argv[0]))
         report = plan(root,folder,work,new,hashes,stage)
         if not stage:
             require(initial_db == identity(root/DB), '分析时软件包数据库已变化')
             planner.cache_checked(work,hashes,folder)
+            if delegated:
+                data = Path(sys.argv[0]).read_bytes()
+                cache = planner.CACHE
+                save(cache/'worker.pyz',data)
+                info = json.loads((cache/'info').read_text())
+                info['worker'] = [initial_db,hashlib.sha256(data).hexdigest(),'kernel-upgrade']
+                save(cache/'info',json.dumps(info).encode())
         if report is None:
             return
         require(initial_db == identity(root/DB), '分析时软件包数据库已变化')
@@ -268,6 +277,50 @@ def toolbox_guard(root, tx, action):
     os.sync()
 
 
+def approve_worker(root, folder, hashes):
+    # This branch runs only after the separate trust prompt. Never replace
+    # files covered by the running slot's boot-time integrity check.
+    cache = planner.CACHE
+    require(cache.is_dir(), '预检已过期，请重新检查')
+    info = json.loads((cache/'info').read_text())
+    require(info['hashes']==hashes and all(planner.signature(cache/n)==info['files'][n]
+            for n in ('root.ext4','esp.img')), '预检缓存已变化')
+    image = cache/'root.ext4'
+    pair = planner.inspect_pair(root,image,(cache/'esp.img').read_bytes())
+    worker = toolbox.slot_worker(image,pair)
+    require(worker, '没有兼容的新版更新程序')
+    data, record = worker
+    path = cache/'worker.pyz'
+    save(path,data)
+    path.chmod(planner.metadata(record)[0])
+    planner.verify_file(path,record)
+    require(archives(folder,toolbox.token(hashes))==hashes and cache.is_dir(), '预检已过期')
+    info['worker'] = [identity(root/DB),hashlib.sha256(data).hexdigest(),'check']
+    save(cache/'info',json.dumps(info).encode())
+    print('已授权新版更新程序，请继续检查原三件套。当前系统未修改。')
+
+
+def dispatch_worker(args, root):
+    cache = planner.CACHE
+    if (planner.NURA or not toolbox.installed() or not args.checked
+            or args.action not in ('check','kernel-upgrade') or not cache.is_dir()):
+        return
+    info = json.loads((cache/'info').read_text())
+    if 'worker' not in info:
+        return
+    require(boottrial.running() and boottrial.status()[0]=='trial-active'
+            and not boottrial.interrupted(), '独立槽状态已变化')
+    require(args.checked==toolbox.token(info['hashes']) and
+            archives(args.folder or Path.cwd(),args.checked)==info['hashes'], '请重新检查原三件套')
+    # Keep the verified ZIP readable after reuse() consumes the cache.
+    with (cache/'worker.pyz').open('rb') as stream:
+        require(info['worker']==[identity(root/DB),hashlib.file_digest(stream,'sha256').hexdigest(),args.action],
+                '更新程序、系统或授权步骤已变化，请重新检查')
+        stream.seek(0)
+        os.set_inheritable(stream.fileno(),True)
+        os.execv(sys.executable,[sys.executable,'-IB',f'/proc/self/fd/{stream.fileno()}',*sys.argv[1:]])
+
+
 def update_toolbox(root, folder, checked):
     tx = STATE/'transaction'
     require(not os.path.lexists(MARK) and not os.path.lexists('/etc/system-update'), '已有离线任务')
@@ -276,6 +329,10 @@ def update_toolbox(root, folder, checked):
     require(shutil.disk_usage(root).free >= 6*GIB, '根分区需要至少 6 GiB 空闲空间')
     hashes = archives(folder,checked)
     require(checked and checked == toolbox.token(hashes), '三件套已变化，请重新检查')
+    if boottrial.running():
+        require(not planner.NURA and boottrial.status()[0]=='trial-active'
+                and not boottrial.interrupted(), '请先处理独立槽任务')
+        return approve_worker(root,folder,hashes)
     with tempfile.TemporaryDirectory(dir=STATE) as tmp:
         work = Path(tmp)
         esp = toolbox_unpack(folder, hashes, work)
@@ -422,7 +479,9 @@ def execute(args, root, tx):
         print(json.dumps(dict(state='toolbox-interrupted',error=pending_toolbox)) if args.gui else pending_toolbox)
         return
     boottrial.select_slot()
-    if args.action not in (*boottrial.ACTIONS, 'status','restart','check'):
+    dispatch_worker(args,root)
+    if args.action not in (*boottrial.ACTIONS, 'status','restart','check') and not (
+            args.action=='toolbox-update' and boottrial.running()):
         require(not os.path.lexists(boottrial.SLOT) and not boottrial.running(),
                 '已有独立启动系统，请先查询升级状态')
     if (args.action in ('status','check') and not os.path.lexists(MARK)
