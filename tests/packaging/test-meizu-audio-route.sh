@@ -6,25 +6,38 @@ script=$dir/../../packaging/packages/device-meizu-meizu20-marathon/meizu-audio-r
 sh -n "$script"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-sed -n '/^dsp_is()/,/^}/p; /^voice_idle()/,/^}/p; /^play_silence()/,/^}/p; /^verify_amp()/,/^}/p; /^powered_verify()/,/^}/p; /^cal_amp()/,/^}/p' "$script" |
+# UCM must prime both caches and select the protected path before routing.
+cat >"$work/expected" <<'EOF'
+SPK DSP Set CAL_AMBIENT=30
+SPK DSP Set CAL_R=9599
+SPK DSP Set CAL_STATUS=1
+SPK DSP Set CAL_CHECKSUM=9600
+RCV DSP Set CAL_AMBIENT=30
+RCV DSP Set CAL_R=8626
+RCV DSP Set CAL_STATUS=1
+RCV DSP Set CAL_CHECKSUM=8627
+SPK DACPCM Source=DSP_TX1
+RCV DACPCM Source=DSP_TX1
+EOF
+sed -n '/^SectionVerb {/,/^}/p' "${script%/*}/HiFi.conf" |
+	awk -F"'" '/cset / { sub(/^ /, "", $3); sub(/"$/, "", $3); print $2 "=" $3 }' |
+	head -n 10 >"$work/actual"
+diff -u "$work/expected" "$work/actual"
+if grep -Eq '(^|[[:space:]])cset[[:space:]]|drivers_probe|/bind' "$script"; then exit 1; fi
+sed -n '/^dsp_is()/,/^}/p; /^voice_idle()/,/^}/p; /^play_silence()/,/^}/p; /^verify_amp()/,/^}/p; /^powered_verify()/,/^}/p' "$script" |
 	sed "s|/sys/bus/aprbus/devices/\*/voice_route|$work/voice_route|" >"$work/helpers"
 . "$work/helpers"
 CARD=MEIZU20
-LEGACY=0
-expected=0x00,0x00,0x25,0x7f
 echo off >"$work/voice_route"
-dsp_set_cal() { :; }
 amixer() {
-	[ "$2" = MEIZU20 ] || return 1
-	if [ "$3" = cset ]; then
-		echo "$4 $5" >>"$work/writes"
-		return 0
-	fi
+	[ "$2" = MEIZU20 ] && [ "$3" = cget ] || return 1
 	echo '  ; type=BYTES,access=r--v----,values=4'
 	[ -f "$work/powered" ] || return 1
 	case "$4" in
 		*CSPL_STATE) echo '  : values=0x00,0x00,0x00,0x00' ;;
-		*CAL_R_SELECTED) echo "  : values=$expected" ;;
+		*SPK*CAL_R_SELECTED) echo '  : values=0x00,0x00,0x25,0x7f' ;;
+		*RCV*CAL_R_SELECTED) echo "  : values=$rcv" ;;
+		*"DACPCM Source") echo "  : values=$mux" ;;
 	esac
 }
 su() {
@@ -43,15 +56,20 @@ su() {
 	}
 	eval "$5"
 }
-check_amp() { cal_amp SPK "$expected" 0x00,0x00,0x25,0x80 9599 9600; }
+rcv=0x00,0x00,0x21,0xb2
+mux=3
 session=up
-check_amp
+powered_verify
 [ ! -e "$work/powered" ]
+touch "$work/powered"
+rcv=0x00,0x00,0x20,0xc8
+if verify_amp RCV 0x00,0x00,0x21,0xb2; then exit 1; fi
+mux=1
+if verify_amp SPK 0x00,0x00,0x25,0x7f; then exit 1; fi
+rm "$work/powered"
 session=down
-if check_amp; then exit 1; fi
-if grep -q 'Preload Switch 0' "$work/writes"; then exit 1; fi
+if powered_verify; then exit 1; else [ "$?" = 2 ]; fi
 echo speaker >"$work/voice_route"
-rm "$work/writes"
-if check_amp; then exit 1; fi
-[ ! -e "$work/writes" ]
+session=up
+if powered_verify; then exit 1; else [ "$?" = 2 ]; fi
 echo 'Meizu audio route checks passed'
