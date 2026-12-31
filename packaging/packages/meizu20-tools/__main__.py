@@ -118,6 +118,7 @@ def inspect_or_prepare(root, folder, stage, expected=None):
         require((tx/'state').read_text() in ('installed','restored'), '已有未完成事务，请查询升级状态')
     require(shutil.disk_usage(root).free >= 6 * GIB, '根分区需要至少 6 GiB 空闲空间')
     boottrial.progress("check")
+    sources = planner.source_signatures(folder)
     hashes = archives(folder,expected)
     token = hashlib.sha256(json.dumps(hashes,sort_keys=True).encode()).hexdigest()
     require(expected is None or token == expected, '预检后升级文件已变化，请重新检查')
@@ -126,12 +127,11 @@ def inspect_or_prepare(root, folder, stage, expected=None):
         new = work/'new'
         new.mkdir()
         initial_db = identity(root/DB)
-        delegated = (not stage and expected and not planner.NURA and
-                     re.fullmatch(r'/proc/self/fd/[0-9]+',sys.argv[0]))
+        delegated = not stage and expected and worker_entry()
         report = plan(root,folder,work,new,hashes,stage)
         if not stage:
             require(initial_db == identity(root/DB), '分析时软件包数据库已变化')
-            planner.cache_checked(work,hashes,folder)
+            planner.cache_checked(work,hashes,folder,sources)
             if delegated:
                 data = Path(sys.argv[0]).read_bytes()
                 cache = planner.CACHE
@@ -300,22 +300,38 @@ def approve_worker(root, folder, hashes):
     print('已授权新版更新程序，请继续检查原三件套。当前系统未修改。')
 
 
+def worker_entry():
+    return not planner.NURA and re.fullmatch(r'/proc/self/fd/[0-9]+',sys.argv[0])
+
+
 def dispatch_worker(args, root):
     cache = planner.CACHE
-    if (planner.NURA or not toolbox.installed() or not args.checked
-            or args.action not in ('check','kernel-upgrade') or not cache.is_dir()):
+    delegated = worker_entry()
+    if planner.NURA or not (delegated or toolbox.installed()):
+        return
+    eligible = args.checked and args.action in ('check','kernel-upgrade') and cache.is_dir()
+    if not eligible:
+        require(not delegated, '更新授权已过期，请重新检查')
         return
     info = json.loads((cache/'info').read_text())
     if 'worker' not in info:
+        require(not delegated, '更新授权已变化，请重新检查')
         return
     require(boottrial.running() and boottrial.status()[0]=='trial-active'
             and not boottrial.interrupted(), '独立槽状态已变化')
     require(args.checked==toolbox.token(info['hashes']) and
             archives(args.folder or Path.cwd(),args.checked)==info['hashes'], '请重新检查原三件套')
-    # Keep the verified ZIP readable after reuse() consumes the cache.
-    with (cache/'worker.pyz').open('rb') as stream:
+    # execv releases the previous lock. Check the inherited file and
+    # authorization again after the new process has acquired the lock.
+    path = Path(sys.argv[0]) if delegated else cache/'worker.pyz'
+    require(cache.is_dir() and all(planner.signature(cache/n)==info['files'][n]
+            for n in ('root.ext4','esp.img')), '预检缓存已变化')
+    with path.open('rb') as stream:
         require(info['worker']==[identity(root/DB),hashlib.file_digest(stream,'sha256').hexdigest(),args.action],
                 '更新程序、系统或授权步骤已变化，请重新检查')
+        if delegated:
+            return
+        # Keep the ZIP readable after reuse() consumes the cache.
         stream.seek(0)
         os.set_inheritable(stream.fileno(),True)
         os.execv(sys.executable,[sys.executable,'-IB',f'/proc/self/fd/{stream.fileno()}',*sys.argv[1:]])

@@ -143,6 +143,51 @@ class Policy(unittest.TestCase):
             launch.assert_called_once()
             self.assertEqual(db.read_bytes(),b'local')
 
+    def test_worker_resume_and_install_are_separate(self):
+        from types import SimpleNamespace
+        import toolbox
+        import shutil
+        api = runpy.run_path(str(PKG/'__main__.py'))
+        dispatch = api['dispatch_worker']
+        root = self.root
+        db = root/p.DB
+        db.parent.mkdir(parents=True)
+        db.write_bytes(b'local')
+        for ext in ('mu.img','esp.img','root.ext4.zst'):
+            (root/('meizu20-duranium-20261230-abcdef0.'+ext+'.zip')).write_bytes(b'fixture')
+        cache = root/'cache'
+        with patch.object(p,'CACHE',cache), patch.object(p.subprocess,'run'), \
+                patch.object(b,'running',return_value=True), patch.object(b,'status',return_value=('trial-active','')), \
+                patch.object(b,'interrupted',return_value=None), patch.object(b,'check_candidate') as check, \
+                patch.object(p,'inspect_pair',return_value=('1','2',({}, {},set()),({}, {},set()),b'',())), \
+                patch.object(shutil,'disk_usage',return_value=SimpleNamespace(free=15*p.GIB)), \
+                patch.dict(dispatch.__globals__,STATE=root,MARK=root/'none'), \
+                patch.object(sys,'argv',['/'+toolbox.UPDATER]),patch.object(b.os,'execv') as launch:
+            hashes = p.archives(root)
+            args = SimpleNamespace(action='check',checked=toolbox.token(hashes),folder=root)
+            for name in ('root.ext4','esp.img'):
+                (root/name).write_bytes(b'fixture')
+            p.cache_checked(root,hashes,root)
+            info=json.loads((cache/'info').read_text())
+            (cache/'worker.pyz').write_bytes(b'worker')
+            info['worker']=[api['identity'](db),hashlib.sha256(b'worker').hexdigest(),'check']
+            (cache/'info').write_text(json.dumps(info))
+            with (cache/'worker.pyz').open('rb') as fd, patch.object(sys,'argv',[f'/proc/self/fd/{fd.fileno()}']):
+                dispatch(args,root)
+                launch.assert_not_called()
+                api['inspect_or_prepare'](root,root,False,args.checked)
+                check.assert_called_once()
+                self.assertEqual((cache/'worker.pyz').read_bytes(),b'worker')
+                with self.assertRaises(ValueError):
+                    dispatch(args,root)
+            args.action='kernel-upgrade'
+            dispatch(args,root)
+            launch.assert_called_once()
+            with (cache/'worker.pyz').open('rb') as fd, patch.object(sys,'argv',[f'/proc/self/fd/{fd.fileno()}']):
+                p.clear_cache()
+                with self.assertRaises(ValueError):
+                    dispatch(args,root)
+
     def test_menu(self):
         entry = ('title=main\nkernel=\\EFI\\BOOT\\BOOTAA64.EFI\ninitrd=\\nura\\initramfs.img\n'
                  'cmdline=root=UUID=x init=/usr/lib/systemd/systemd marathon.boot=1 '

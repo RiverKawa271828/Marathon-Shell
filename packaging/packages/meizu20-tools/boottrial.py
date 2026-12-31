@@ -674,6 +674,8 @@ def preview(folder, expected, preserve, stage):
         before = file_hash(Path('/')/DB)
         pair = planner.inspect_pair(Path('/'),image,esp)
         old, new = pair[2][0], pair[3][0]
+        if not NURA and running() and toolbox.installed():
+            require(not toolbox.slot_worker(image,pair), '新版更新程序尚未接管或授权已过期，请重新检查')
         bundled = toolbox.revision(new[TOOL])[0] >= toolbox.revision(old[TOOL])[0]
         guard = shared_digest(Path('/'))
         target,keep,shipped = validate_image(Path('/'),image,esp,work,pair)

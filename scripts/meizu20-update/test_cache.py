@@ -15,10 +15,10 @@ with TemporaryDirectory() as td, patch.object(p.subprocess,'run'):
         (folder/f'meizu20-duranium-20261230-abcdef0.{ext}.zip').write_bytes(b'test')
     hashes = p.archives(folder)
     token = toolbox.token(hashes)
-    def store():
+    def store(sources=None):
         for name in ('esp.img','root.ext4'):
             (folder/name).write_text(name)
-        p.cache_checked(folder,hashes,folder)
+        p.cache_checked(folder,hashes,folder,sources)
     store()
     with patch.object(p.hashlib,'file_digest',side_effect=AssertionError('hashed twice')):
         assert p.archives(folder,token)==hashes
@@ -36,6 +36,14 @@ with TemporaryDirectory() as td, patch.object(p.subprocess,'run'):
     try:
         p.archives(folder,token)
         raise AssertionError('changed source')
+    except ValueError:
+        assert not p.CACHE.exists()
+    store()
+    sources = p.source_signatures(folder)
+    source.write_bytes(b'replaced while checking')
+    try:
+        store(sources)
+        raise AssertionError('source changed before publishing cache')
     except ValueError:
         assert not p.CACHE.exists()
     store()

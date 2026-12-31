@@ -217,11 +217,11 @@ index 0000000..3fa35a5
 +            Line {
 +                color: page.accent
 +                font.bold: true
-+                text: page.tr2("工具箱已更新至 ", "Toolbox updated to ") + (page.info["meizu20-tools"] || "—")
++                text: page.tr2("当前已安装的工具箱 ", "Installed toolbox ") + (page.info["meizu20-tools"] || "—")
 +            }
 +            Line {
 +                text: page.tr2("系统仍为 ", "System still on ") + (page.info.IMAGE_VERSION || "—")
-+                    + page.tr2("。继续只会重新检查文件，升级需另行确认。", ". Rechecking files will not schedule an update.")
++                    + page.tr2("。独立槽仅临时启用新版更新程序。继续只会重新检查，安装需另行确认。", ". Independent slots use the new updater temporarily. Installation requires separate confirmation.")
 +            }
 +            Line { color: page.faint; text: page.ready ? localUpdate.folder : "" }
 +            ActionButton {
@@ -779,7 +779,7 @@ index bfd63c4..a4b80d6 100644
 +			QProcess::execute("/usr/bin/systemctl", {"--user", "daemon-reload"});
 +			execl("/usr/bin/ringlight-gui", "ringlight-gui", "--resume-update",
 +			      qPrintable(resumeAction), qPrintable(checked), qPrintable(folder), (char *)nullptr);
-+			message = QStringLiteral("工具箱已更新，请重新打开并再次检查原目录。");
++			message = QStringLiteral("请重新打开工具箱并再次检查原目录。");
 +		} else if (action == "status" || action == "discard-incomplete" || action.startsWith("kernel-") || (action.startsWith("trial-") && action != "trial-check")) {
 +			const auto data = QJsonDocument::fromJson(output.trimmed().split('\n').last()).object();
 +			state = data.value("state").toString();

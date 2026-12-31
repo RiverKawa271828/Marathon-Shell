@@ -91,6 +91,10 @@ def verify_mu(stream):
             'Mu 原件长度或摘要不符')
 
 
+def source_signatures(folder):
+    return {key:signature(folder/(key+'.zip')) for key in archive_members(folder)}
+
+
 def archives(folder, expected=None):
     members = archive_members(folder)
     expire_cache()
@@ -144,13 +148,16 @@ def expire_cache():
     clear_cache()
 
 
-def cache_checked(work,hashes,folder):
+def cache_checked(work,hashes,folder,sources=None):
     clear_cache()
     CACHE.mkdir(mode=0o700)
     try:
         for name in ('root.ext4','esp.img'):
             (work/name).rename(CACHE/name)
-        info = dict(policy=[PROFILE,MU_SHA256], hashes=hashes,sources={key:signature(folder/(key+'.zip')) for key in hashes},
+        current = source_signatures(folder)
+        require(current.keys()==hashes.keys() and (sources is None or sources==current),
+                '检查期间 ZIP 已变化，请重新检查')
+        info = dict(policy=[PROFILE,MU_SHA256], hashes=hashes,sources=current,
                     start=time.clock_gettime(time.CLOCK_BOOTTIME),
                     boot=Path('/proc/sys/kernel/random/boot_id').read_text(),
                     files={n:signature(CACHE/n) for n in ('root.ext4','esp.img')})
