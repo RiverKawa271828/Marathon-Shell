@@ -76,8 +76,8 @@ pub mod qobject {
             READ,
             NOTIFY
         )]
-        /// NetworkManager's connectivity check: "" (unknown), "none", "portal",
-        /// "limited" or "full".
+        /// Connectivity of the active Wi-Fi, or system connectivity without Wi-Fi.
+        /// "" (unknown), "none", "portal", "limited" or "full".
         #[qproperty(QString, connectivity, READ, NOTIFY)]
         /// The page a captive portal intercepts to show its sign-in.
         #[qproperty(QString, portal_url, cxx_name = "portalUrl", READ, NOTIFY)]
@@ -262,6 +262,7 @@ struct AccessPoint {
 struct Links {
     wifi: Option<String>,
     wifi_device: Option<OwnedObjectPath>,
+    wifi_connection: Option<OwnedObjectPath>,
     ethernet: Option<String>,
 }
 
@@ -855,7 +856,10 @@ const DEVICE_ACTIVATED: u32 = 100;
 const DEVICE_FAILED: u32 = 120;
 /// Why a device failed: no password, or a network that didn't answer in time.
 const REASON_NO_SECRETS: u32 = 7;
+const CONNECTIVITY_NONE: u32 = 1;
 const CONNECTIVITY_PORTAL: u32 = 2;
+const CONNECTIVITY_LIMITED: u32 = 3;
+const CONNECTIVITY_FULL: u32 = 4;
 /// Longer than `NetworkManager`'s own DHCP wait (45 s), so its reason wins.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(60);
 // Device types.
@@ -1165,12 +1169,60 @@ fn retry_wait(failures: u32) -> Duration {
 
 fn connectivity_name(state: u32) -> &'static str {
     match state {
-        1 => "none",
+        CONNECTIVITY_NONE => "none",
         CONNECTIVITY_PORTAL => "portal",
-        3 => "limited",
-        4 => "full",
+        CONNECTIVITY_LIMITED => "limited",
+        CONNECTIVITY_FULL => "full",
         _ => "",
     }
+}
+
+/// One working address family is enough for Wi-Fi to reach the internet.
+fn wifi_connectivity(ip4: u32, ip6: u32) -> u32 {
+    [
+        CONNECTIVITY_FULL,
+        CONNECTIVITY_PORTAL,
+        CONNECTIVITY_LIMITED,
+        CONNECTIVITY_NONE,
+    ]
+    .into_iter()
+    .find(|&state| state == ip4 || state == ip6)
+    .unwrap_or_default()
+}
+
+/// Resolve the redirect over Wi-Fi before handing it to the browser, whose
+/// default route may still be mobile data. Do not follow the redirect here.
+fn portal_redirect(interface: &str, family: &str, url: &str) -> Option<String> {
+    let output = std::process::Command::new("curl")
+        .args([
+            "-q",
+            family,
+            "--silent",
+            "--max-time",
+            "5",
+            "--noproxy",
+            "*",
+            "--interface",
+            &format!("if!{interface}"),
+            "--proto",
+            "=http,https",
+            "--output",
+            "/dev/null",
+            "--write-out",
+            "%{redirect_url}",
+            "--url",
+            url,
+        ])
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let redirect = url::Url::parse(std::str::from_utf8(&output.stdout).ok()?).ok()?;
+    (matches!(redirect.scheme(), "http" | "https")
+        && redirect.username().is_empty()
+        && redirect.password().is_none())
+    .then(|| redirect.into())
 }
 
 /// An SSID's bytes as text, without the NULs a hidden network pads it with:
@@ -1212,7 +1264,8 @@ enum Event {
         strength: u8,
     },
     Rescan,
-    Connectivity(u32),
+    ConnectivityChanged,
+    DeviceConnectivityChanged(OwnedObjectPath),
     DeviceState {
         path: OwnedObjectPath,
         state: u32,
@@ -1245,9 +1298,9 @@ struct Actor {
     links: Links,
     active_ap: Option<OwnedObjectPath>,
     pending: Option<Pending>,
-    connectivity: u32,
+    wifi_connectivity: u32,
     /// The "Sign in to <network>" notification while a portal stands in the way.
-    portal_notice: u32,
+    portal_notice: Option<(u32, OwnedObjectPath)>,
     hotspot: Option<OwnedObjectPath>,
     hotspot_active: bool,
     rescan: Sender<Event>,
@@ -1280,8 +1333,8 @@ async fn run(qt: Qt, commands: Receiver<Command>, taps: Receiver<u32>) {
         links: Links::default(),
         active_ap: None,
         pending: None,
-        connectivity: 0,
-        portal_notice: 0,
+        wifi_connectivity: 0,
+        portal_notice: None,
         hotspot: None,
         hotspot_active: false,
         rescan,
@@ -1339,7 +1392,12 @@ async fn run(qt: Qt, commands: Receiver<Command>, taps: Receiver<u32>) {
             }
             // Nobody sees the list with the screen off.
             Event::Rescan if crate::display::screen_on() => actor.scan().await,
-            Event::Connectivity(state) => actor.publish_connectivity(state).await,
+            Event::ConnectivityChanged => actor.refresh_connectivity().await,
+            Event::DeviceConnectivityChanged(path) => {
+                if actor.links.wifi_device.as_ref() == Some(&path) {
+                    actor.refresh_connectivity().await;
+                }
+            }
             Event::DeviceState {
                 path,
                 state,
@@ -1348,11 +1406,17 @@ async fn run(qt: Qt, commands: Receiver<Command>, taps: Receiver<u32>) {
             Event::ConnectTimeout(path) => actor.on_connect_timeout(&path).await,
             // Behind a portal, so its sign-in is noticed within seconds.
             Event::PortalRecheck
-                if actor.connectivity == CONNECTIVITY_PORTAL && crate::display::screen_on() =>
+                if actor.wifi_connectivity == CONNECTIVITY_PORTAL
+                    && crate::display::screen_on() =>
             {
                 actor.check_connectivity().await;
             }
-            Event::NoticeAction(id) if id != 0 && id == actor.portal_notice => {
+            Event::NoticeAction(id)
+                if actor
+                    .portal_notice
+                    .as_ref()
+                    .is_some_and(|notice| id == notice.0) =>
+            {
                 actor.open_portal().await;
             }
             Event::Rescan | Event::PortalRecheck | Event::NoticeAction(_) => {}
@@ -1701,9 +1765,6 @@ impl Actor {
         self.refresh_links().await;
         self.refresh_saved().await;
         self.scan().await;
-        if let Ok(state) = self.nm.connectivity().await {
-            self.publish_connectivity(state).await;
-        }
     }
 
     async fn links_now(&mut self) {
@@ -1727,6 +1788,7 @@ impl Actor {
             match text("Type").as_str() {
                 "802-11-wireless" => {
                     links.wifi = Some(text("Id"));
+                    links.wifi_connection = Some(path);
                     links.wifi_device = props
                         .get("Devices")
                         .and_then(|v| Vec::<OwnedObjectPath>::try_from(v.try_clone().ok()?).ok())
@@ -1750,6 +1812,7 @@ impl Actor {
             }
             self.publish_networks();
         }
+        self.refresh_connectivity().await;
         self.follow_access_point().await;
     }
 
@@ -2029,8 +2092,24 @@ impl Actor {
             .ok();
     }
 
-    async fn publish_connectivity(&mut self, state: u32) {
-        self.connectivity = state;
+    async fn refresh_connectivity(&mut self) {
+        self.wifi_connectivity = if let Some(device) = &self.links.wifi_device {
+            let props = self.get_all(device, DEVICE).await;
+            let state = |key| {
+                props
+                    .get(key)
+                    .and_then(|v| u32::try_from(v).ok())
+                    .unwrap_or(0)
+            };
+            wifi_connectivity(state("Ip4Connectivity"), state("Ip6Connectivity"))
+        } else {
+            0
+        };
+        let state = if self.links.wifi.is_some() {
+            self.wifi_connectivity
+        } else {
+            self.nm.connectivity().await.unwrap_or_default()
+        };
         let url = self.nm.connectivity_check_uri().await.unwrap_or_default();
         self.qt
             .queue(move |obj| obj.apply_connectivity(state, &url))
@@ -2041,55 +2120,92 @@ impl Actor {
     // Posted while a portal stands between the connected Wi-Fi and the
     // internet, withdrawn once it is gone; tapping it opens the sign-in.
     async fn update_portal_notice(&mut self) {
-        let wanted = (self.connectivity == CONNECTIVITY_PORTAL)
-            .then(|| self.links.wifi.clone())
-            .flatten();
+        let wanted = if self.wifi_connectivity == CONNECTIVITY_PORTAL {
+            self.links
+                .wifi_connection
+                .as_ref()
+                .zip(self.links.wifi.as_deref())
+        } else {
+            None
+        };
+        if self.portal_notice.as_ref().map(|(_, path)| path) == wanted.map(|(path, _)| path) {
+            return;
+        }
         let notices = async { NotificationsProxy::new(&io::session_bus().await?).await };
         let Ok(notices) = notices.await else {
             return;
         };
         match wanted {
-            Some(ssid) if self.portal_notice == 0 => {
+            Some((path, ssid)) => {
                 let sign_in = fl!("network-portal-sign-in");
                 let sent = notices
                     .notify(
                         &fl!("network-portal-app"),
-                        0,
+                        self.portal_notice.as_ref().map_or(0, |notice| notice.0),
                         "wifi-high",
                         &fl!("network-portal-title", ssid = ssid),
                         &fl!("network-portal-body"),
                         &["default", sign_in.as_str(), "sign-in", sign_in.as_str()],
-                        HashMap::new(),
+                        HashMap::from([("x-marathon-wifi-portal", Value::from(true))]),
                         0,
                     )
                     .await;
                 match sent {
-                    Ok(id) => self.portal_notice = id,
+                    Ok(id) => self.portal_notice = Some((id, path.clone())),
                     Err(e) => log::warn("network", format_args!("portal notice: {e}")),
                 }
             }
-            None if self.portal_notice != 0 => {
-                notices.close_notification(self.portal_notice).await.ok();
-                self.portal_notice = 0;
+            None => {
+                if let Some((id, _)) = self.portal_notice.take() {
+                    notices.close_notification(id).await.ok();
+                }
             }
-            _ => {}
         }
     }
 
     async fn check_connectivity(&mut self) {
         match self.nm.check_connectivity().await {
-            Ok(state) => self.publish_connectivity(state).await,
+            Ok(_) => self.refresh_connectivity().await,
             Err(e) => log::warn("network", format_args!("CheckConnectivity: {e}")),
         }
     }
 
-    // The check page over plain HTTP, which the portal intercepts with its
-    // sign-in: in Pacific (D-Bus starts it), else Marathon's browser.
-    async fn open_portal(&self) {
-        let url = self.nm.connectivity_check_uri().await.unwrap_or_default();
+    // Open the intercepted sign-in in Pacific (D-Bus starts it).
+    async fn open_portal(&mut self) {
+        self.refresh_connectivity().await;
+        let Some(device) = &self.links.wifi_device else {
+            return;
+        };
+        if self.wifi_connectivity != CONNECTIVITY_PORTAL {
+            return;
+        }
+        let props = self.get_all(device, DEVICE).await;
+        let interface = props
+            .get("IpInterface")
+            .and_then(|value| <&str>::try_from(value).ok())
+            .filter(|name| !name.is_empty());
+        let mut url = self.nm.connectivity_check_uri().await.unwrap_or_default();
         if url.is_empty() {
             log::warn("network", "no connectivity check URL to open a portal with");
             return;
+        }
+        if let Some(interface) = interface {
+            let interface = interface.to_owned();
+            let family = if props
+                .get("Ip4Connectivity")
+                .and_then(|v| u32::try_from(v).ok())
+                == Some(CONNECTIVITY_PORTAL)
+            {
+                "--ipv4"
+            } else {
+                "--ipv6"
+            };
+            let check_url = url.clone();
+            if let Some(redirect) =
+                blocking::unblock(move || portal_redirect(&interface, family, &check_url)).await
+            {
+                url = redirect;
+            }
         }
         let pacific = match io::session_bus().await {
             Ok(bus) => bus
@@ -2215,8 +2331,7 @@ impl Actor {
             .nm
             .receive_connectivity_changed()
             .await
-            .then(|change| async move { change.get().await.ok().map(Event::Connectivity) })
-            .filter_map(|event| event);
+            .map(|_| Event::ConnectivityChanged);
         enabled
             .or(wwan)
             .or(active)
@@ -2285,6 +2400,34 @@ impl Actor {
         if let Ok(rule) = rule(
             "org.freedesktop.DBus.Properties",
             "PropertiesChanged",
+            "/org/freedesktop/NetworkManager/Devices",
+        ) {
+            if let Ok(s) =
+                MessageStream::for_match_rule(rule, &self.bus, std::num::NonZeroUsize::new(64))
+                    .await
+            {
+                let connectivity = s.filter_map(|m| {
+                    let m = m.ok()?;
+                    let (interface, changed, invalidated): (
+                        String,
+                        HashMap<String, OwnedValue>,
+                        Vec<String>,
+                    ) = m.body().deserialize().ok()?;
+                    let relevant = ["Ip4Connectivity", "Ip6Connectivity"].iter().any(|key| {
+                        changed.contains_key(*key) || invalidated.iter().any(|name| name == key)
+                    });
+                    if interface != DEVICE || !relevant {
+                        return None;
+                    }
+                    let path = OwnedObjectPath::from(m.header().path()?.clone());
+                    Some(Event::DeviceConnectivityChanged(path))
+                });
+                merged = merged.or(connectivity).boxed();
+            }
+        }
+        if let Ok(rule) = rule(
+            "org.freedesktop.DBus.Properties",
+            "PropertiesChanged",
             "/org/freedesktop/NetworkManager/AccessPoint",
         ) {
             if let Ok(s) =
@@ -2340,7 +2483,7 @@ mod tests {
     use super::{
         activation_error, connectivity_name, deactivation_error, device_failure,
         device_state_failure, merge, retry_wait, security, ssid_text, visible_wifi_settings,
-        wifi_settings, AccessPoint, Value, DEVICE_FAILED, DEVICE_NEED_AUTH,
+        wifi_connectivity, wifi_settings, AccessPoint, Value, DEVICE_FAILED, DEVICE_NEED_AUTH,
     };
 
     #[test]
@@ -2381,6 +2524,15 @@ mod tests {
     fn a_failed_network_is_left_longer_each_time() {
         let waits: Vec<_> = [0, 1, 2, 6, 40].map(|n| retry_wait(n).as_secs()).to_vec();
         assert_eq!(waits, [30, 60, 120, 1800, 1800]);
+    }
+
+    #[test]
+    fn wifi_portal_takes_precedence_over_limited_and_unknown() {
+        assert_eq!(connectivity_name(wifi_connectivity(2, 3)), "portal");
+        assert_eq!(connectivity_name(wifi_connectivity(0, 2)), "portal");
+        assert_eq!(connectivity_name(wifi_connectivity(4, 2)), "full");
+        assert_eq!(connectivity_name(wifi_connectivity(0, 3)), "limited");
+        assert_eq!(connectivity_name(wifi_connectivity(0, 0)), "");
     }
 
     #[test]

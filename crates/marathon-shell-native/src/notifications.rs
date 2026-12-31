@@ -360,6 +360,13 @@ impl Row {
         !self.stays_on_clear() && !self.hint("suppress-sound").as_bool().unwrap_or(false)
     }
 
+    /// Recreated by the network actor from the active Wi-Fi on startup.
+    fn wifi_portal(&self) -> bool {
+        self.hint("x-marathon-wifi-portal")
+            .as_bool()
+            .unwrap_or(false)
+    }
+
     /// Clearing the Hub leaves it: progress, and a resident notification
     /// that stands for a state ("Connected to a computer" while the cable is
     /// in), which nothing posts again until that state changes.
@@ -1313,7 +1320,10 @@ impl Notifications {
         if let Some(call) = row.hint(&format!("x-nemo-remote-action-{action}")).as_str() {
             nemo_call(call.to_owned());
         }
-        if action != "default" && !row.hint("resident").as_bool().unwrap_or(false) {
+        if action != "default"
+            && !row.wifi_portal()
+            && !row.hint("resident").as_bool().unwrap_or(false)
+        {
             self.dismiss(row.id, Some(2));
         }
     }
@@ -1325,7 +1335,7 @@ impl Notifications {
         self.as_mut().mark_as_read(id);
         self.as_mut().activate(&row, "default");
         open(&row);
-        if !row.ongoing() {
+        if !row.ongoing() && !row.wifi_portal() {
             self.dismiss(row.id, Some(2));
         }
     }
@@ -1790,6 +1800,14 @@ impl Server {
         let mut metadata: serde_json::Map<String, Json> =
             hints.iter().map(|(k, v)| (k.clone(), to_json(v))).collect();
         metadata.remove(SOURCE_NAME);
+        let wifi_portal = pid == Some(std::process::id())
+            && metadata
+                .get("x-marathon-wifi-portal")
+                .and_then(Json::as_bool)
+                == Some(true);
+        if !wifi_portal {
+            metadata.remove("x-marathon-wifi-portal");
+        }
         if !app_name.trim().is_empty() {
             metadata.insert(SOURCE_NAME.into(), Json::String(app_name));
         }
@@ -1808,7 +1826,7 @@ impl Server {
             hints: metadata,
             expire_timeout,
             sender,
-            keep: true,
+            keep: !wifi_portal,
         };
         ipc::on_gui(&self.qt, move |n| n.receive(incoming)).await
     }
