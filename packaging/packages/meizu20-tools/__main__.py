@@ -190,6 +190,7 @@ def replace(root, tx, side, name, value):
 
 
 def apply(root, tx, side):
+    require(side in ('old', 'new'), '非法方向')
     prior = 'old' if side == 'new' else 'new'
     src, dst = desired(tx, prior), desired(tx, side)
     verify(root, src)
@@ -198,6 +199,7 @@ def apply(root, tx, side):
     # Install new library targets before changing links. Drop obsolete files last.
     order = sorted(FILES, key=lambda p: (4 if p == DB else 3 if dst[p] is None else
                                         2 if dst[p].startswith('link:') else 1, p))
+    previous_state = (tx/'state').read_bytes()
     boottrial.progress("apply")
     save(tx/'state', ('applying-' + side).encode())
     changed = []
@@ -213,7 +215,7 @@ def apply(root, tx, side):
             replace(root, tx, prior, name, src[name])
         verify(root, src)
         os.sync()
-        save(tx/'state', b'prepared' if prior == 'old' else b'installed')
+        save(tx/'state', previous_state)
         raise
     save(tx/'state', b'installed' if side == 'new' else b'restored')
 
@@ -242,6 +244,7 @@ def queue(tx, side):
     if not WANT.is_symlink():
         WANT.symlink_to(UNIT)
     boottrial.progress("schedule")
+    (STATE/'error').unlink(missing_ok=True)
     save(tx/'next', side.encode())
     os.sync()
     MARK.symlink_to(STATE)
@@ -581,8 +584,8 @@ def execute(args, root, tx):
         os.sync()
         try:
             side = (tx/'next').read_text()
+            require(side in ('old', 'new'), '非法方向')
             (tx/'next').unlink()
-            require(side in ('old','new'), '非法方向')
             allowed = ('prepared','restored') if side == 'new' else ('installed',)
             require((tx/'state').read_text() in allowed, '事务已变化')
             apply(root, tx, side)

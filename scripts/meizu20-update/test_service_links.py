@@ -128,6 +128,7 @@ blacklist venus_core
                 (base / name).parent.mkdir(parents=True)
             (root / units / service).write_text('native unit')
             (tx / 'new' / name).symlink_to(parse(target))
+            (tx / 'state').write_text('prepared')
             (tx / 'original').write_text(json.dumps({name: None}))
             (tx / 'updated').write_text(json.dumps({name: 'link:' + target}))
             update['apply'](root, tx, 'new')
@@ -136,6 +137,21 @@ blacklist venus_core
             update['apply'](root, tx, 'old')
             self.assertFalse((root / name).is_symlink())
             self.assertEqual((root / units / service).read_text(), 'native unit')
+
+            self.assertEqual((tx / 'state').read_text(), 'restored')
+            with self.assertRaisesRegex(ValueError, '非法方向'):
+                update['apply'](root, tx, 'unknown')
+            # Fail after publishing a link on a second install. Undo both the
+            # file and the transaction state, keeping the retry path intact.
+            def fail_after_replace(root, tx, side, name, value):
+                update['replace'](root, tx, side, name, value)
+                if side == 'new':
+                    raise OSError('interrupted')
+            with patch.dict(update['apply'].__globals__, replace=fail_after_replace), \
+                    self.assertRaisesRegex(OSError, 'interrupted'):
+                update['apply'](root, tx, 'new')
+            self.assertFalse((root / name).is_symlink())
+            self.assertEqual((tx / 'state').read_text(), 'restored')
 
 
 if __name__ == '__main__':

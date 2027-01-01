@@ -24,6 +24,51 @@ class Policy(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
 
+    def test_stripped_feeds_require_two_empty_directories(self):
+        directory = self.root/p.FEED_DIR
+        directory.mkdir(parents=True)
+        feeds = {p.FEED_DIR + '/' + name for name in (
+            '10-usr-verity.transfer', 'future.transfer', 'waydroid.feature')}
+        records = {name: ['postmarketos-duranium', 'Z:Q1BJO5eqrC18ZFstvGDmpW7m5uAeo=']
+                   for name in feeds}
+        other = p.FEED_DIR + '/marathon-10-system.transfer'
+        ordinary = {'usr/bin/missing', p.FEED_DIR + '/unrelated.conf',
+                    p.FEED_DIR + '/sub/file.transfer'}
+        def check():
+            return p.stripped_feeds(self.root, 'image', records, records, feeds | {other} | ordinary)
+        with patch.object(p.subprocess, 'run') as run:
+            empty = b'/12/040755/0/0/.//\n/2/040755/0/0/..//\n\n'
+            run.return_value.stdout = empty
+            self.assertEqual(check(), feeds)
+            with patch.object(p, 'NURA', True):
+                self.assertEqual(check(), set())
+            for bad in (b'', empty + b'/3/100644/0/0/test.transfer/1/\n'):
+                run.return_value.stdout = bad
+                with self.assertRaises(ValueError):
+                    check()
+            run.return_value.stdout = empty
+            link = self.root/other
+            link.symlink_to('missing')
+            with self.assertRaises(ValueError):
+                check()
+            link.unlink()
+            records[next(iter(feeds))][0] = 'other'
+            with self.assertRaises(ValueError):
+                check()
+
+    def test_apk_checksum_flag_is_per_package(self):
+        db = (b'P:meizu20-tools\n\nP:linux-meizu-meizu20\n\n'
+              b'P:device-meizu-meizu20-marathon\nf:S\nF:usr/bin\nR:one\nR:two\n\n'
+              b'P:legacy\nF:usr/bin\nR:three')
+        files = p.inventory(db)[1]
+        for name in ('one', 'two'):
+            self.assertIn('f:S', files['usr/bin/' + name])
+        self.assertNotIn('f:S', files['usr/bin/three'])
+
+    def test_unrelated_missing_file_is_an_error(self):
+        with self.assertRaisesRegex(ValueError, '文件缺失'):
+            p.verify_file(self.root/'missing', ['pkg', 'Z:Q1BJO5eqrC18ZFstvGDmpW7m5uAeo='])
+
     def test_profile_loader_and_desktops(self):
         archive = self.root/'metadata.zip'
         with zipfile.ZipFile(archive,'w') as z:

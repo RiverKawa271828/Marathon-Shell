@@ -40,6 +40,10 @@ Mu 压缩成员必须恰为 1,105,920 字节，核对仓库 `devices/meizu/meizu
 
 ## 保数据升级
 
+Marathon 工具箱 r76 修复了常规升级预检中找不到 `/usr/lib/sysupdate.d/10-usr-verity.transfer` 的问题。镜像构建会移除 postmarketOS 的更新源，APK 清单仍保留记录。更新器核实本机和目标镜像的更新源目录均为空后，才会忽略属于 `postmarketos-duranium` 且符合构建清理规则的普通文件记录。其他缺失文件仍会阻止升级。不要手动补空文件或删除 APK 记录。
+
+从 r75 遇到此错误时，选择含 r76 或更高版本工具箱的可信新版三件套，先按提示单独更新工具箱，再继续检查。仅重新选择原来的 r75 三件套不会修复本机程序。
+
 1. 先备份重要数据并接通电源。将以下三个 ZIP 保持原名放在同一目录，每次只放一套。存好后根分区至少留出 6 GiB，大镜像和历史备份可能需要更多。
    - `meizu20-duranium-日期-提交.mu.img.zip`
    - `meizu20-duranium-日期-提交.esp.img.zip`

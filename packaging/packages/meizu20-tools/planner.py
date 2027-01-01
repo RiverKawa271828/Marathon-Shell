@@ -303,6 +303,7 @@ def inventory(data):
         name, = [line[2:] for line in lines if line.startswith('P:')]
         require(name not in packages, 'APK 记录重复')
         packages[name] = record
+        flags = ['f:S'] if 'f:S' in lines else []
         for line in lines:
             value = line[2:]
             if line.startswith('F:'):
@@ -313,7 +314,7 @@ def inventory(data):
                     protected.add(path)
                     continue
                 require(path not in files, 'APK 文件归属重复 ' + path)
-                files[path] = [name]
+                files[path] = [name, *flags]
             elif name != TOOL and line.startswith(('a:', 'Z:')):
                 files[path].append(line)
     require({TOOL,'linux-meizu-meizu20',DEVICE_PACKAGE} <= packages.keys(), '机型包不匹配')
@@ -372,6 +373,7 @@ def verify_file(path, record):
         require(not os.path.lexists(path), '路径存在本地文件 ' + str(path))
         return
     mode, expected = metadata(record)
+    require(os.path.lexists(path), '软件包清单中的文件缺失 ' + str(path))
     st = path.lstat()
     require(st.st_uid == st.st_gid == 0 and stat.S_IMODE(st.st_mode) == mode, '文件权限变化 ' + str(path))
     if path.is_symlink():
@@ -397,6 +399,35 @@ def link_target(name, info, files):
     require(unit and target == '../' + unit[1] and
             'usr/lib/systemd/system/' + unit[1] in files, '不支持的系统链接 ' + name)
     return target
+
+
+# Match mkosi.finalize (pipeline patch 0036). APK records survive removal
+# of the pmOS feeds. Never use this exception for other missing files.
+FEED_DIR = 'usr/lib/sysupdate.d'
+
+
+def stripped_feeds(root, image, before, after, changes):
+    if NURA:
+        return set()
+    candidates = {name for name in changes if re.fullmatch(
+        r'usr/lib/sysupdate[.]d/(?!marathon-)[a-zA-Z0-9_+.-]+[.](transfer|feature)', name)}
+    if not candidates:
+        return set()
+    for name in candidates:
+        for files in (before, after):
+            if name in files:
+                require(files[name][0] == 'postmarketos-duranium' and metadata(files[name])[0] == 0o644,
+                        '更新源归属或权限异常 ' + name)
+    directory = root/FEED_DIR
+    require(directory.resolve() == directory and directory.is_dir() and not any(directory.iterdir()),
+            '本机更新源目录非空或路径异常 ' + str(directory))
+    listing = subprocess.run(['debugfs', '-R', 'ls -p /' + FEED_DIR, image],
+                             capture_output=True, check=True)
+    # debugfs may exit successfully for a missing path. Only accept an
+    # empty directory with both dot entries, never a failed lookup.
+    require(re.fullmatch(rb'/[1-9][0-9]*/040755/0/0/\.//\n/[1-9][0-9]*/040755/0/0/\.\.//\n+',
+                         listing.stdout), '目标更新源目录非空或无法核实 /' + FEED_DIR)
+    return candidates
 
 
 def plan(root, folder, work, new, hashes, stage=False):
@@ -437,6 +468,7 @@ def plan(root, folder, work, new, hashes, stage=False):
     changes -= {RELEASE,EXTENSION}
     require(not changes.intersection({DB, SCRIPTS, TRIGGERS}), '不支持覆盖包管理器元数据')
     require(not changes.intersection(keep | shipped), '路径与本机工具箱冲突')
+    changes -= stripped_feeds(root, image, before, after, changes)
     commands = []
     for name in sorted(changes):
         require(name.startswith('usr/') and not name.startswith(('usr/lib/modules/','usr/lib/firmware/','usr/lib/apk/'))
@@ -461,6 +493,7 @@ def plan(root, folder, work, new, hashes, stage=False):
                    stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, check=True)
     for name in changes:
         if name in after and not (new/name).is_symlink():
+            require((new/name).is_file(), '未能从目标镜像提取 ' + name)
             (new/name).chmod(metadata(after[name])[0])
         verify_file(new/name,after.get(name))
     if stage:
