@@ -7,6 +7,9 @@ ListModel {
     readonly property int taskCount: count
     property bool androidStarting: false
     property var secureApps: []
+    property string fullscreenApp: ""
+    property string overApp: ""
+    property string underApp: ""
     property string foregroundAppId: ""
     property int coverStrip: 0
     signal appUnregistered(string appId)

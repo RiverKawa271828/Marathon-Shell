@@ -69,6 +69,9 @@ Item {
     // How far the shade covers: the status bar's band gives way to it as the dim comes in.
     readonly property real quickSettingsCover: Math.min(1, quickSettings.drawnHeight / Math.max(1, quickSettingsThreshold))
     // Over the shade, which reaches under it.
+    // The app in front has the whole screen (a video, a game): the bars step
+    // aside until something of Marathon's, or a finger on the pill, needs them.
+    readonly property bool appFullscreen: UIStore.appWindowOpen && Tasks.fullscreenApp !== "" && Tasks.fullscreenApp === UIStore.currentAppId && !SessionStore.isLocked && !backExit.running && !navBar.touched && appWindowContainer.dock === 0 && !quickSettings.visible && !virtualKeyboard.active && !promptActive && !shareSheet.visible && !appChooser.visible && !filePicker.visible
     readonly property int statusBarZ: quickSettings.visible ? Constants.zIndexQuickSettings + 1 : Constants.zIndexStatusBarApp
     readonly property real quickSettingsThreshold: maxQuickSettingsHeight * Constants.quickSettingsDismissThreshold
     property var pendingLaunch: null
@@ -151,6 +154,9 @@ Item {
 
     // An app out of process answers itself; an in-shell one here.
     function systemBack() {
+        const window = appWindow.appContainer ? appWindow.appContainer["appInstance"] : null;
+        if (window && window.backGoing !== undefined)
+            window.backGoing();
         if (Tasks.handleSystemBack())
             return true;
         const instance = AppInstances.get(UIStore.currentAppId);
@@ -169,6 +175,16 @@ Item {
             PermissionManager.dismissAll();
         if (accessDialog.shown)
             accessDialog.dismiss();
+        dismissSheets();
+    }
+
+    // What an app asked for and nobody can come back to. (A file picker of a
+    // Marathon app waits with its window; one Android asked for has none.)
+    function dismissSheets() {
+        shareSheet.close(true);
+        appChooser.close(true);
+        if (filePicker.shown && filePicker.ownerAppId === "")
+            filePicker.cancel();
     }
 
     // Back on a permission prompt is Deny; on Android's, Android's back.
@@ -397,12 +413,73 @@ Item {
         }
     }
 
-    // Back on an app's root page: fade it to the home grid. During the
-    // gesture the app stays fixed; only app-owned predictive-back content
-    // follows the finger.
+    // The back gesture as it is drawn: the app's page gives way, or, where
+    // the back would leave the app, the window draws in towards home.
+    property bool backDragging: false
+    property bool backLeavesApp: false
+    function dragBack(progress) {
+        if (!UIStore.appWindowOpen || backExit.running || MMotion.reduceMotion || virtualKeyboard.active || promptActive || powerMenu.showing || shareSheet.shown || appChooser.shown || filePicker.visible || keelDialogs.front())
+            return;
+        if (!backDragging) {
+            backDragging = true;
+            backLeavesApp = false;
+            backReturn.stop();
+        }
+        // An Android app does not say what back will do: its window gives way
+        // either way, and comes back with the screen before.
+        if (UIStore.currentAppId.startsWith("deckard.")) {
+            if (!backLeavesApp)
+                revealHomeUnderApp();
+            backLeavesApp = true;
+        } else {
+            Tasks.dragBack(progress);
+        }
+        if (backLeavesApp)
+            appWindow.scale = 1 - (1 - MMotion.backExitScaleEnd) * 0.6 * progress;
+    }
+    // Let go of without going back.
+    function releaseBack() {
+        if (!backDragging)
+            return;
+        backDragging = false;
+        Tasks.dragBack(-1);
+        if (appWindow.scale !== 1 && !backExit.running)
+            backReturn.start();
+    }
+    Connections {
+        function onBackDragAnswered(outcome) {
+            if (!shell.backDragging || shell.backLeavesApp || outcome !== 0)
+                return;
+            shell.revealHomeUnderApp();
+            shell.backLeavesApp = true;
+        }
+
+        target: Tasks
+    }
+    // An app that said it would be left, and stayed after all.
+    Timer {
+        id: backSettle
+
+        interval: 400
+        onTriggered: if (appWindow.scale !== 1 && !backExit.running && !shell.backDragging)
+            backReturn.start()
+    }
+    NumberAnimation {
+        id: backReturn
+
+        target: appWindow
+        property: "scale"
+        to: 1
+        duration: MMotion.durationFor("predictiveBack")
+        easing.type: Easing.OutCubic
+    }
+
+    // Back on an app's root page: fade it to the home grid, from wherever
+    // the gesture left it.
     function backOutOfApp() {
         if (!UIStore.appWindowOpen || backExit.running)
             return;
+        backReturn.stop();
         // An app another one opened (its permission page, a link) goes back
         // to that app, as on Android; otherwise home.
         backExit.returnTo = Tasks.takeCaller(UIStore.currentAppId);
@@ -1009,7 +1086,8 @@ Item {
 
             PropertyChanges {
                 // Home and the switcher stay drawn while a window grows out of them or shrinks onto a card.
-                mainContent.visible: backExit.running || appWindow.zooming || appWindowContainer.dock > 0 || (navBar.backProgress > 0 && !MMotion.instant)
+                // They come up as the finger lands on the bar, before it moves the window.
+                mainContent.visible: backExit.running || appWindow.zooming || appWindowContainer.dock > 0 || ((navBar.touched || navBar.backProgress > 0) && !MMotion.instant)
                 mainContent.enabled: false
             }
 
@@ -1024,7 +1102,6 @@ Item {
 
             PropertyChanges {
                 navBar.visible: Constants.navBarShown
-                navBar.z: shell.promptActive ? permissionDialog.z + 1 : Constants.zIndexNavBarApp
                 navBar.pinScreenMode: false
             }
         }
@@ -1687,7 +1764,7 @@ Item {
             asynchronous: true
             retainWhileLoading: true
             fillMode: Image.PreserveAspectCrop
-            opacity: shell.wallpaperCovered ? 0 : 1
+            opacity: shell.wallpaperCovered || shell.appFullscreen ? 0 : 1
         }
     }
 
@@ -1863,6 +1940,19 @@ Item {
         anchors.right: parent.right
         z: shell.statusBarZ
         underlay: shell.quickSettingsCover
+        // Never without the mark of a microphone, camera or location in use.
+        opacity: shell.appFullscreen && statusBar.privacyColors.length === 0 ? 0 : 1
+
+        Behavior on opacity {
+            enabled: shell.state === "app"
+
+            BarFade {}
+        }
+    }
+
+    component BarFade: NumberAnimation {
+        duration: MMotion.durationFor("hover")
+        easing.type: MMotion.easingFor("hover")
     }
 
     // Who is using the microphone, camera or location: the privacy dot's tap.
@@ -1973,7 +2063,8 @@ Item {
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.bottom: parent.bottom
-        z: shell.promptActive ? permissionDialog.z + 1 : Constants.zIndexNavBarApp
+        z: shell.promptActive ? permissionDialog.z + 1 : filePicker.visible ? filePicker.z + 1 : shareSheet.visible || appChooser.visible ? shareSheet.z + 1 : Constants.zIndexNavBarApp
+        opacity: shell.appFullscreen ? 0 : 1
         isAppOpen: UIStore.appWindowOpen || UIStore.settingsOpen
         shadeOnly: SessionStore.isLocked && shell.state !== "pinEntry" && lockScreen.swipeProgress === 0
         keyboardVisible: virtualKeyboard.active
@@ -1982,6 +2073,13 @@ Item {
                          && UIStore.appWindowOpen && !UIStore.settingsOpen && !UIStore.quickSettingsOpen
                          && !UIStore.searchOpen && !virtualKeyboard.active && SettingsManagerCpp.firstRunComplete
         pilotEnabled: PilotClient.available && SettingsManagerCpp.firstRunComplete && !SessionStore.isLocked && !navBar.pinScreenMode && !virtualKeyboard.active && !UIStore.quickSettingsOpen && !UIStore.searchOpen
+
+        Behavior on opacity {
+            enabled: shell.state === "app"
+
+            BarFade {}
+        }
+
         onPilotRequested: {
             pilotGlow.light();
             // The Wayland client is the app itself, not its sandbox or Keel host.
@@ -1995,6 +2093,7 @@ Item {
         }
         onToggleSearch: {
             Logger.info("Shell", "Search button clicked from nav bar");
+            shell.dismissSheets();
             UIStore.toggleSearch();
             HapticManager.light();
         }
@@ -2036,11 +2135,13 @@ Item {
             const dialog = keelDialogs.front();
             if (shell.compositor)
                 shell.compositor.sendBackProgress(dialog ? dialog.surfaceId : appWindow.surfaceId, progress, position);
+            shell.dragBack(progress);
         }
         onBackGestureEnded: {
             const dialog = keelDialogs.front();
             if (shell.compositor)
                 shell.compositor.endBackGesture(dialog ? dialog.surfaceId : appWindow.surfaceId);
+            shell.releaseBack();
         }
         onSwipeBack: {
             Logger.info("NavBar", "Back gesture detected");
@@ -2059,6 +2160,14 @@ Item {
             }
             if (shell.closeOverlay())
                 return;
+            // The app goes on from where the gesture left it.
+            if (shell.backDragging) {
+                shell.backDragging = false;
+                if (UIStore.currentAppId.startsWith("deckard."))
+                    backReturn.start();
+                else
+                    backSettle.restart();
+            }
             var handled = shell.systemBack();
             if (!handled) {
                 Logger.info("NavBar", "App didn't handle back, closing");
@@ -2100,7 +2209,6 @@ Item {
                 var result = Tasks.minimizeForegroundApp();
                 Logger.info("NavBar", "   Tasks.minimizeForegroundApp() returned: " + result);
                 Logger.info("NavBar", "   Triggering snapIntoGridAnimation for smooth transition");
-                shell.isTransitioningToActiveFrames = true;
                 snapIntoGridAnimation.startWithVelocity(-1500);
             } else {
                 Logger.info("NavBar", "No app open - just navigating to task switcher");
@@ -2111,6 +2219,7 @@ Item {
         onStartPageTransition: {
             // The keyboard goes down as the app shrinks, as on iOS and Android.
             virtualKeyboard.active = false;
+            shell.dismissSheets();
             if ((UIStore.appWindowOpen || UIStore.settingsOpen) && pageView.currentIndex !== 1) {
                 pageView.currentIndex = 1;
             }
@@ -2119,7 +2228,6 @@ Item {
         onMinimizeApp: {
             Logger.info("Shell", "NavBar minimize gesture detected");
             Tasks.minimizeForegroundApp();
-            shell.isTransitioningToActiveFrames = true;
             var initialVelocity = -1000;
             snapIntoGridAnimation.startWithVelocity(initialVelocity);
         }
@@ -2338,15 +2446,31 @@ Item {
         Item {
             id: cardBorder
 
-            x: (parent.width - appWindowContainer.dockWidth) / 2 * appWindowContainer.dock
-            width: parent.width - 2 * x
-            y: Constants.safeAreaTop * appWindowContainer.dock
-            height: parent.height + (Constants.safeAreaTop + appWindowContainer.dockHeight - parent.height) * appWindowContainer.dock - y
+            // One value, so what is drawn through the crop is worked out once
+            // a frame and not again for each side that moves.
+            readonly property rect box: {
+                const side = (parent.width - appWindowContainer.dockWidth) / 2 * appWindowContainer.dock;
+                const top = Constants.safeAreaTop * appWindowContainer.dock;
+                return Qt.rect(side, top, parent.width - 2 * side, parent.height + (Constants.safeAreaTop + appWindowContainer.dockHeight - parent.height) * appWindowContainer.dock - top);
+            }
+
+            x: box.x
+            y: box.y
+            width: box.width
+            height: box.height
             clip: appWindowContainer.dock > 0
             MarathonAppWindow {
                 id: appWindow
 
                 onRetryRequested: id => Qt.callLater(() => Tasks.launchApp(id))
+                onLeftByBack: id => {
+                    if (!UIStore.appWindowOpen || UIStore.currentAppId !== id || backExit.running) {
+                        Tasks.closeApp(id, true);
+                        return;
+                    }
+                    backExit.gone = id;
+                    shell.backOutOfApp();
+                }
 
                 x: -cardBorder.x
                 y: Constants.safeAreaTop - cardBorder.y
@@ -2386,22 +2510,28 @@ Item {
                 // The cover's radius in the shrinking container's pixels.
                 readonly property real radius: WindowOrigins.cardRadius * appWindowContainer.dock / (1 + (appWindowContainer.dockScale - 1) * appWindowContainer.dock)
 
-                // The part of item inside the crop, in the crop's pixels.
-                function part(item) {
-                    if (!item || item.width <= 0 || item.height <= 0)
-                        return Qt.rect(0, 0, cardBorder.width, cardBorder.height);
-                    void (appWindow.x + appWindow.y); // mapToItem tracks no geometry
-                    var r = item.mapToItem(cardBorder, 0, 0, item.width, item.height);
-                    var x = Math.max(0, r.x), y = Math.max(0, r.y);
-                    return Qt.rect(x, y, Math.max(0, Math.min(cardBorder.width, r.x + r.width) - x), Math.max(0, Math.min(cardBorder.height, r.y + r.height) - y));
+                // item in the crop's pixels. The window is offset by the
+                // crop's own place, so it stands still in appWindow.
+                function placed(item, box) {
+                    const r = item.mapToItem(appWindow, 0, 0, item.width, item.height);
+                    return Qt.rect(r.x - box.x, r.y + Constants.safeAreaTop - box.y, r.width, r.height);
                 }
 
-                // That part, normalized to item.
-                function crop(item, p) {
+                // The part of item inside the crop, and that part normalized to item.
+                function cut(item, box) {
                     if (!item || item.width <= 0 || item.height <= 0)
-                        return Qt.rect(0, 0, 1, 1);
-                    var r = item.mapToItem(cardBorder, 0, 0, item.width, item.height);
-                    return Qt.rect((p.x - r.x) / r.width, (p.y - r.y) / r.height, p.width / r.width, p.height / r.height);
+                        return {
+                            "part": Qt.rect(0, 0, box.width, box.height),
+                            "crop": Qt.rect(0, 0, 1, 1)
+                        };
+                    const r = placed(item, box);
+                    const x = Math.max(0, r.x), y = Math.max(0, r.y);
+                    const w = Math.max(0, Math.min(box.width, r.x + r.width) - x);
+                    const h = Math.max(0, Math.min(box.height, r.y + r.height) - y);
+                    return {
+                        "part": Qt.rect(x, y, w, h),
+                        "crop": Qt.rect((x - r.x) / r.width, (y - r.y) / r.height, w / r.width, h / r.height)
+                    };
                 }
 
                 anchors.fill: parent
@@ -2410,29 +2540,29 @@ Item {
                 WindowTextureItem {
                     id: backdropCorners
 
-                    readonly property rect part: dockCorners.part(source)
+                    readonly property var cut: dockCorners.cut(source, cardBorder.box)
 
-                    x: part.x
-                    y: part.y
-                    width: part.width
-                    height: part.height
+                    x: cut.part.x
+                    y: cut.part.y
+                    width: cut.part.width
+                    height: cut.part.height
                     source: dockCorners.active && dockCorners.app.backdropItem ? dockCorners.app.backdropItem : null
                     radius: dockCorners.radius
-                    sourceRect: dockCorners.crop(source, part)
+                    sourceRect: cut.crop
                 }
 
                 WindowTextureItem {
                     id: surfaceCorners
 
-                    readonly property rect part: dockCorners.part(source)
+                    readonly property var cut: dockCorners.cut(source, cardBorder.box)
 
-                    x: part.x
-                    y: part.y
-                    width: part.width
-                    height: part.height
+                    x: cut.part.x
+                    y: cut.part.y
+                    width: cut.part.width
+                    height: cut.part.height
                     source: dockCorners.active ? dockCorners.surface : null
                     radius: dockCorners.radius
-                    sourceRect: dockCorners.crop(source, part)
+                    sourceRect: cut.crop
                 }
 
                 // A pill gesture takes the app's fingers (a second finger
@@ -2496,8 +2626,12 @@ Item {
 
         // velocity: px/s, negative upward.
         function startWithVelocity(velocity) {
+            // From where the finger left it, and only then does the animation
+            // take over: the other way round the window was undocked for an
+            // instant, and home and every card were hidden and shown again.
             appWindowContainer.dockAnimated = appWindowContainer.gestureDock;
             appWindowContainer.landed = false;
+            shell.isTransitioningToActiveFrames = true;
             pageView.currentIndex = 1;
             var remaining = (1 - appWindowContainer.dockAnimated) * shell.height * 0.6;
             dockStep.duration = MMotion.reduceMotion ? MMotion.micro : Math.max(MMotion.quick, Math.min(MMotion.slow, 1000 * remaining / Math.max(1, Math.abs(velocity))));
@@ -2558,11 +2692,14 @@ Item {
         anchors.left: parent.left
         anchors.right: parent.right
         y: Constants.statusBarHeight
-        height: drawnHeight
+        height: warming ? maxHeight : drawnHeight
         maxHeight: shell.maxQuickSettingsHeight
         availableHeight: shell.quickSettingsSpace
         surfaceTop: Constants.statusBarHeight
-        visible: drawnHeight > 0
+        visible: drawnHeight > 0 || warming
+        transform: Translate {
+            x: quickSettings.warming ? shell.width : 0
+        }
         z: Constants.zIndexQuickSettings
         // Over the lock screen it frosts the lock screen, not the home behind it.
         backdrops: SessionStore.isLocked ? [lockScreen] : UIStore.appWindowOpen ? [appWindowContainer] : [wallpaperImage, mainContent]
@@ -2579,6 +2716,18 @@ Item {
         // The screen changed size while open (rotation).
         onMaxHeightChanged: if (UIStore.quickSettingsOpen && !UIStore.quickSettingsDragging)
             UIStore.quickSettingsHeight = maxHeight
+    }
+
+    Timer {
+        property bool warmed: false
+
+        interval: quickSettings.warming ? 200 : 2000
+        repeat: true
+        running: !warmed && Display.screenOn && !MMotion.instant
+        onTriggered: {
+            warmed = quickSettings.warming || quickSettings.drawnHeight > 0;
+            quickSettings.warming = !warmed;
+        }
     }
 
     Connections {
@@ -2779,8 +2928,7 @@ Item {
     // SecurityManager emits authenticationSuccess regardless of which
     // surface initiated auth (PinScreen tap OR DBus AuthenticateQuickPIN).
     // PinScreen.qml has its own Connections, but its handler chains
-    // through a 350 ms unlockDelayTimer → pinCorrect → SessionStore.unlock
-    // — fine when the user is actively entering a PIN, but a finger or a
+    // through pinCorrect → SessionStore.unlock, but a finger or a
     // scripted unlock via the DBus dismisses the lock surface here, with
     // the dissolve a swipe ends in. The pad's handler only runs while the
     // pad is up.
@@ -2831,7 +2979,6 @@ Item {
             // Unlocked first: the pad goes straight to home, not back through the lock screen.
             SessionStore.unlock();
             shell.showPinScreen = false;
-            pinScreen.reset();
             if (shell.pendingLaunch) {
                 Logger.info("Shell", "Executing pending launch: " + shell.pendingLaunch.appName);
                 UIStore.openApp(shell.pendingLaunch.appId, shell.pendingLaunch.appName, "");
@@ -3077,6 +3224,8 @@ Item {
     ShareSheet {
         id: shareSheet
 
+        onShownChanged: if (shown)
+            virtualKeyboard.active = false
         onChosen: id => ShareService.choose(id)
         onDismissed: ShareService.cancel()
         onPairRequested: Tasks.launchAppWithRoute("settings", "bluetooth", "{}")
@@ -3737,6 +3886,8 @@ Item {
         id: backExit
 
         property string returnTo: ""
+        // The app whose window is gone already: its task goes too.
+        property string gone: ""
 
         NumberAnimation {
             target: appWindow
@@ -3753,8 +3904,12 @@ Item {
             easing.type: Easing.OutCubic
         }
         onFinished: {
-            Tasks.minimizeForegroundApp();
+            if (!gone)
+                Tasks.minimizeForegroundApp();
             UIStore.closeApp();
+            if (gone)
+                Tasks.closeApp(gone, true);
+            gone = "";
             appWindow.opacity = 1;
             appWindow.scale = 1;
             if (returnTo)

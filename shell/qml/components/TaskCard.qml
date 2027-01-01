@@ -28,10 +28,17 @@ Item {
     property bool selected: false
     property Item nativeSurfaceItem: null
     property bool nativeSurfaceActive: false
+    // Built the first time the card is seen, then kept: building every card's
+    // view as the page came in held the gesture up.
+    property bool nativeViewBuilt: false
+    // On screen and at rest: apps wake to redraw their covers only then.
+    property bool settled: false
     property Item registeredSurfaceItem: null
     // The grab of a window drawn in subsurfaces (Android, Pacific) as it
     // docks; its url lives as long as it.
     property var lastFrameGrab: null
+    // Docked as a pop-up over another app: mostly clear, so its icon stands in.
+    property bool seeThrough: false
     // Back in front, the app moves on from that picture.
     readonly property bool inFront: Tasks.foregroundAppId === appId
     // Which preview path this card takes. Not `type === "native"`: a task
@@ -69,18 +76,28 @@ Item {
     // its source: this is called from onTaskSwitcherVisibleChanged, and Qt
     // does not guarantee a binding has been re-evaluated by the time a change
     // handler for one of its dependencies runs.
+    // A card's view stays on an app in the background once it has it: taking
+    // every card's away and back at each gesture held the gesture up. The app
+    // in front keeps its buffers to itself while the switcher is off screen.
     function wantsNativeSurface() {
-        return taskCard.taskSwitcherVisible && taskCard.haveWayland && taskCard.surfaceId > 0 && typeof taskCard.waylandSurface !== 'undefined' && taskCard.waylandSurface !== null;
+        return (taskCard.taskSwitcherVisible || (taskCard.nativeSurfaceActive && !taskCard.inFront)) && taskCard.haveWayland && taskCard.surfaceId > 0 && typeof taskCard.waylandSurface !== 'undefined' && taskCard.waylandSurface !== null;
     }
+
+    property var _attachedSurface: null
 
     function refreshNativeSurface() {
         if (!wantsNativeSurface()) {
             nativeSurfaceActive = false;
             return;
         }
+        if (nativeSurfaceActive && _attachedSurface === waylandSurface)
+            return;
         nativeSurfaceActive = false;
+        _attachedSurface = waylandSurface;
         Qt.callLater(function () {
             nativeSurfaceActive = taskCard.wantsNativeSurface();
+            if (nativeSurfaceActive)
+                nativeViewBuilt = true;
         });
     }
 
@@ -149,6 +166,8 @@ Item {
     onWaylandSurfaceChanged: refreshNativeSurface()
     onSurfaceIdChanged: updateRegisteredSurface()
     onTaskSwitcherVisibleChanged: {
+        settled = false;
+        settleTimer.running = taskSwitcherVisible;
         refreshNativeSurface();
         updateRegisteredSurface();
     }
@@ -159,6 +178,8 @@ Item {
     // At the card's size: a full-size grab is a whole-window render and
     // read-back on the render thread, a long frame mid-animation.
     onDockingChanged: {
+        if (docking)
+            seeThrough = Tasks.overApp === appId;
         updateRegisteredSurface();
         const window = taskCard.registeredSurfaceItem;
         if (!docking || !window || window.width <= 0 || !window.children.some(child => child.surface)) // qmllint disable missing-property
@@ -166,8 +187,13 @@ Item {
         const scale = Math.max(coverSize.width / window.width, coverSize.height / window.height);
         window.grabToImage(result => taskCard.lastFrameGrab = result, Qt.size(Math.ceil(window.width * scale), Math.ceil(window.height * scale)));
     }
-    onInFrontChanged: if (inFront)
-        lastFrameGrab = null
+    onInFrontChanged: {
+        if (inFront) {
+            lastFrameGrab = null;
+            seeThrough = false;
+        }
+        refreshNativeSurface();
+    }
     // The app can exit before its card has animated out; the card keeps its last face.
     // Gone with its task, it stays closed.
     GridView.onRemove: {
@@ -176,8 +202,16 @@ Item {
     }
     GridView.onReused: reset()
     Component.onCompleted: {
+        settleTimer.running = taskSwitcherVisible;
         refreshNativeSurface();
         updateRegisteredSurface();
+    }
+
+    Timer {
+        id: settleTimer
+
+        interval: 2 * MMotion.durationFor("panel")
+        onTriggered: taskCard.settled = true
     }
 
     Timer {
@@ -187,6 +221,30 @@ Item {
         onTriggered: taskCard.reset()
     }
 
+    // Outside the card's layer, which ends at the card's edge.
+    Rectangle {
+        objectName: "selection"
+
+        anchors.fill: cardRoot
+        anchors.margins: -Theme.paddingSmall
+        z: 1
+        scale: cardRoot.scale
+        radius: Theme.paddingMedium + Theme.paddingSmall
+        color: "transparent"
+        border.width: 2
+        border.color: Theme.highlightColor
+        opacity: taskCard.selected ? 1 : 0
+
+        Behavior on opacity {
+            enabled: Constants.enableAnimations
+
+            NumberAnimation {
+                duration: MMotion.durationFor("microPress")
+                easing.type: Easing.OutCubic
+            }
+        }
+    }
+
     Item {
         id: cardRoot
 
@@ -194,35 +252,17 @@ Item {
 
         anchors.centerIn: parent
         width: glass.width
-        height: glass.height + bannerRect.height
+        height: Math.ceil(glass.height + bannerRect.height)
+        // One picture, redrawn when something in it changes: a card is a dozen
+        // draws, and a page of them took longer than a frame while it moved.
+        layer.enabled: !MColors.eink && GraphicsInfo.api !== GraphicsInfo.Software
+        layer.smooth: true
         readonly property bool pressed: (previewTapArea.pressed || handleTapArea.pressed) && !taskCard.suppressTapOpen
 
         property real closeFade: closing ? 0 : 1
 
         scale: closing ? 0.7 : (pressed ? 0.97 : 1)
         opacity: closeFade
-
-        Rectangle {
-            objectName: "selection"
-
-            anchors.fill: parent
-            anchors.margins: -Theme.paddingSmall
-            z: 10
-            radius: Theme.paddingMedium + Theme.paddingSmall
-            color: "transparent"
-            border.width: 2
-            border.color: Theme.highlightColor
-            opacity: taskCard.selected ? 1 : 0
-
-            Behavior on opacity {
-                enabled: Constants.enableAnimations
-
-                NumberAnimation {
-                    duration: MMotion.durationFor("microPress")
-                    easing.type: Easing.OutCubic
-                }
-            }
-        }
 
         SequentialAnimation {
             id: closeAnimation
@@ -312,14 +352,14 @@ Item {
                     z: 2
                     appId: taskCard.appId
                     compositor: taskCard.compositor
-                    shown: taskCard.taskSwitcherVisible
+                    shown: taskCard.taskSwitcherVisible && taskCard.settled
+                    order: taskCard.index
                     radius: glass.radius
                 }
 
-                // The QS shade's frost, made the same way: the preview reduced
-                // to a 64th (keelambience's blur, 7.5% of the width) and
-                // smoothly scaled back, under the ambience's tone. The steps
-                // redraw only when the preview does.
+                // The paused app, frosted: the preview reduced to a 64th and
+                // smoothly scaled back, so no line of it is left to run into
+                // the cover's text. The steps redraw only when it does.
                 Item {
                     id: frost
 
@@ -382,36 +422,20 @@ Item {
                         sourceItem: frostUp16
                     }
 
-                    WindowTextureItem {
+                    ShaderEffect {
+                        readonly property Item source: frostUp8
+                        readonly property vector2d size: Qt.vector2d(width, height)
+                        readonly property real radius: glass.radius
+                        readonly property real light: AmbienceService.light ? 1 : 0
+                        readonly property real saturation: 1.35
+                        // Secondary text keeps 4.5:1 over a white page.
+                        readonly property real ceiling: 0.25
+                        readonly property real halfway: 0.1
+                        readonly property color tint: Theme.highlightDimmerColor
+                        readonly property vector2d texel: Qt.vector2d(1 / Math.max(1, frostUp8.textureSize.width), 1 / Math.max(1, frostUp8.textureSize.height))
+
                         anchors.fill: parent
-                        source: frostUp8
-                        radius: glass.radius
-                    }
-
-                    // Its tone for any wallpaper, deeper: an app's frame can be a
-                    // white page, which this brings down to the glass's own level.
-                    KeelAmbienceBackground {
-                        id: frostTone
-
-                        visible: false
-                        light: AmbienceService.light
-                        toneOpacity: 0.85
-                    }
-
-                    Rectangle {
-                        anchors.fill: parent
-                        radius: glass.radius
-                        color: frostTone.light ? "white" : "black"
-                        opacity: frostTone.tone
-                    }
-
-                    // The dimmer keelambience lays over a dark ambience.
-                    Rectangle {
-                        anchors.fill: parent
-                        radius: glass.radius
-                        visible: !frostTone.light
-                        color: Theme.highlightDimmerColor
-                        opacity: 0.12
+                        fragmentShader: "qrc:/marathon/shaders/cardfrost.frag.qsb"
                     }
                 }
 
@@ -529,7 +553,7 @@ Item {
                                     anchors.top: parent.top
                                     width: parentAspect >= appAspect ? parent.height / appAspect : parent.width
                                     height: parentAspect >= appAspect ? parent.height : parent.width * appAspect
-                                    sourceItem: previewContainer.liveApp
+                                    sourceItem: previewContainer.liveApp || null
                                     live: false
                                     recursive: true
                                     visible: previewContainer.liveApp !== null
@@ -568,7 +592,7 @@ Item {
                                     height: parentAspect >= appAspect ? parent.height : parent.width * appAspect
                                     visible: taskCard.hasWaylandSurface
                                     opacity: liveTexture.ready ? 0 : 1
-                                    active: taskCard.nativeSurfaceActive
+                                    active: taskCard.nativeViewBuilt && taskCard.hasWaylandSurface
                                     source: taskCard.haveWayland ? "qrc:/qt/qml/MarathonOS/Shell/qml/components/WaylandShellSurfaceItem.qml" : ""
                                     onItemChanged: {
                                         if (item) {
@@ -590,7 +614,7 @@ Item {
                                     Binding {
                                         target: taskCard.nativeSurfaceItem
                                         property: "surfaceObj"
-                                        value: taskCard.waylandSurface
+                                        value: taskCard.nativeSurfaceActive ? taskCard.waylandSurface : null
                                         when: taskCard.nativeSurfaceItem !== null
                                     }
 
@@ -666,7 +690,7 @@ Item {
                                 // Android leaves a letterboxed window's bars undrawn: black, as there.
                                 Rectangle {
                                     anchors.fill: parent
-                                    visible: surfaceTree.drawsInSubsurfaces
+                                    visible: surfaceTree.drawsInSubsurfaces && !taskCard.seeThrough
                                     color: "black"
                                     radius: glass.radius
                                 }
@@ -681,6 +705,7 @@ Item {
                                     readonly property real cardAspect: liveSnapshot.parentAspect
 
                                     anchors.fill: parent
+                                    visible: !taskCard.seeThrough
                                     source: surfaceTree.drawsInSubsurfaces ? (lastFrame.status === Image.Ready ? lastFrame : surfaceTree) : taskCard.nativeSurfaceActive ? taskCard.nativeSurfaceItem : taskCard.taskSwitcherVisible && taskCard.useRegisteredSurface ? taskCard.registeredSurfaceItem : previewContainer.liveApp !== null ? liveSnapshot : null
                                     radius: glass.radius
                                     sourceRect: cardAspect >= appAspect ? Qt.rect((1 - appAspect / cardAspect) / 2, 0, appAspect / cardAspect, 1) : Qt.rect(0, 0, 1, cardAspect / appAspect)
@@ -688,7 +713,7 @@ Item {
 
                                 Rectangle {
                                     anchors.fill: parent
-                                    visible: previewContainer.liveApp === null && !taskCard.hasWaylandSurface && !coverView.available
+                                    visible: taskCard.seeThrough || previewContainer.liveApp === null && !taskCard.hasWaylandSurface && !coverView.available
                                     color: "transparent"
 
                                     Column {
@@ -711,6 +736,7 @@ Item {
 
                                         Label {
                                             text: qsTr("Preview unavailable")
+                                            visible: !taskCard.seeThrough
                                             color: MColors.eink ? Theme.secondaryColor : Theme.lightSecondaryColor
                                             font.pixelSize: Theme.fontSizeExtraSmall
                                             anchors.horizontalCenter: parent.horizontalCenter

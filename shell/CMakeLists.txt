@@ -204,7 +204,6 @@ set(QML_FILES
     qml/keyboard/Layouts/EmojiLayout.qml
     qml/keyboard/Layouts/EmailLayout.qml
     qml/keyboard/Layouts/UrlLayout.qml
-    qml/keyboard/Layouts/NumberLayout.qml
     qml/keyboard/Layouts/PhoneLayout.qml
     qml/keyboard/Layouts/TerminalLayout.qml
     qml/components/PowerMenu.qml
@@ -387,6 +386,7 @@ qt_add_resources(marathon-shell "shell_shaders"
         shaders/frostup.frag.qsb
         shaders/frost.vert.qsb
         shaders/frost.frag.qsb
+        shaders/cardfrost.frag.qsb
 )
 qt_add_resources(marathon-shell "shell_wallpapers"
     PREFIX "/wallpapers"
@@ -402,6 +402,7 @@ qt_add_resources(marathon-shell "shell_wallpapers"
         resources/wallpapers/contour.svg
         resources/wallpapers/dawn.svg
         resources/wallpapers/halftone.svg
+        resources/wallpapers/inari-blue.png
         resources/wallpapers/indigo-dusk.svg
         resources/wallpapers/long-run.svg
         resources/wallpapers/mesh.svg
