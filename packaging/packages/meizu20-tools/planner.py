@@ -430,6 +430,29 @@ def stripped_feeds(root, image, before, after, changes):
     return candidates
 
 
+def missing_dirs(root, name, before, after, packages):
+    parent = (root/name).parent
+    require(parent.resolve() == parent, '系统目录路径异常 ' + name)
+    if parent.is_dir():
+        return set()
+    # Only create ordinary package data directories. Never synthesize a
+    # missing system prefix or repair a damaged existing installation.
+    share = root/'usr/share'
+    require(name.startswith('usr/share/') and share.is_dir() and name not in before
+            and name in after and metadata(after[name])[0] == 0o644, '系统目录不兼容 ' + name)
+    record = packages[after[name][0]]
+    missing = set()
+    while not parent.is_dir():
+        directory = parent.relative_to(root).as_posix()
+        require(not os.path.lexists(parent) and directory not in before and directory not in after,
+                '系统目录冲突 ' + directory)
+        entry = re.search(r'^F:' + re.escape(directory) + r'$(?:\nM:([^\n]*))?', record, re.M)
+        require(entry and entry[1] in (None, '0:0:755'), '软件包目录缺失或权限异常 ' + directory)
+        missing.add(directory)
+        parent = parent.parent
+    return missing
+
+
 def plan(root, folder, work, new, hashes, stage=False):
     esp = unpack(folder, hashes, work)
     image = work/'root.ext4'
@@ -469,13 +492,14 @@ def plan(root, folder, work, new, hashes, stage=False):
     require(not changes.intersection({DB, SCRIPTS, TRIGGERS}), '不支持覆盖包管理器元数据')
     require(not changes.intersection(keep | shipped), '路径与本机工具箱冲突')
     changes -= stripped_feeds(root, image, before, after, changes)
+    directories = set()
     commands = []
     for name in sorted(changes):
         require(name.startswith('usr/') and not name.startswith(('usr/lib/modules/','usr/lib/firmware/','usr/lib/apk/'))
                 and re.fullmatch('[a-zA-Z0-9._+/@-]+',name) and not {'','.','..'}.intersection(name.split('/')),
                 '需要特殊迁移的文件 ' + name)
         path = root/name
-        require(path.parent.resolve() == path.parent and path.parent.is_dir(), '系统目录不兼容 ' + name)
+        directories.update(missing_dirs(root, name, before, after, packages))
         verify_file(path,before.get(name))
         if name in before and name in after:
             require(metadata(before[name])[0] == metadata(after[name])[0], '文件权限迁移未支持 ' + name)
@@ -500,4 +524,4 @@ def plan(root, folder, work, new, hashes, stage=False):
         image.unlink()
     paths = sorted(changes | {DB,SCRIPTS,TRIGGERS,RELEASE,EXTENSION,UNITS})
     print(f'{current} → {target} · {len(paths)} 个系统文件，保留本机工具箱和用户数据',flush=True)
-    return dict(source=current,target=target,paths=paths,archives=hashes)
+    return dict(source=current,target=target,paths=paths,archives=hashes,directories=sorted(directories))

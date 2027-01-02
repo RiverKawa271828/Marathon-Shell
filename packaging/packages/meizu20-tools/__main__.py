@@ -1,5 +1,6 @@
 """Local Meizu 20 userspace updates from original image archives."""
 import argparse
+import errno
 import re
 from contextlib import contextmanager
 import time
@@ -189,6 +190,15 @@ def replace(root, tx, side, name, value):
             os.replace(copy, dst)
 
 
+def remove_empty(paths):
+    for path in reversed(paths):
+        try:
+            path.rmdir()
+        except OSError as exc:
+            if exc.errno not in (errno.ENOTEMPTY, errno.EEXIST, errno.ENOENT):
+                raise
+
+
 def apply(root, tx, side):
     require(side in ('old', 'new'), '非法方向')
     prior = 'old' if side == 'new' else 'new'
@@ -199,11 +209,33 @@ def apply(root, tx, side):
     # Install new library targets before changing links. Drop obsolete files last.
     order = sorted(FILES, key=lambda p: (4 if p == DB else 3 if dst[p] is None else
                                         2 if dst[p].startswith('link:') else 1, p))
+    dirs = json.loads((tx/'plan').read_text()).get('directories', [])
+    if dirs:
+        old, new = (src, dst) if side == 'new' else (dst, src)
+        parents = {str(p) for f in FILES if old[f] is None and new[f] is not None
+                   for p in Path(f).parents}
+        require(dirs == sorted(set(dirs)) and all(
+            d.startswith('usr/share/') and d in parents and '..' not in Path(d).parts
+            and (root/d).resolve() == root/d for d in dirs), '升级目录清单异常')
+    if side == 'old' and dirs:
+        owned = json.loads((tx/'created').read_text())
+        require(set(owned) <= set(dirs), '升级目录记录异常')
     previous_state = (tx/'state').read_bytes()
     boottrial.progress("apply")
     save(tx/'state', ('applying-' + side).encode())
     changed = []
+    created = []
     try:
+        if side == 'new':
+            for name in dirs:
+                path = root/name
+                if path.is_dir() and path.resolve() == path:
+                    continue
+                path.mkdir()
+                created.append(path)
+                path.chmod(0o755)  # The updater runs with umask 077.
+            if dirs:
+                save(tx/'created', json.dumps([str(p.relative_to(root)) for p in created]).encode())
         for name in order:
             if src[name] != dst[name]:
                 changed.append(name)
@@ -213,10 +245,13 @@ def apply(root, tx, side):
     except Exception:
         for name in reversed(changed):
             replace(root, tx, prior, name, src[name])
+        remove_empty(created)
         verify(root, src)
         os.sync()
         save(tx/'state', previous_state)
         raise
+    if side == 'old' and dirs:
+        remove_empty([root/d for d in dirs if d in owned])
     save(tx/'state', b'installed' if side == 'new' else b'restored')
 
 

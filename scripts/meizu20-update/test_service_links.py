@@ -117,6 +117,59 @@ blacklist venus_core
         with self.assertRaises(ValueError):
             planner.link_target(name, b'not a fast link', ())
 
+    def test_package_directories(self):
+        update = runpy.run_path(str(packages / 'meizu20-tools/__main__.py'))
+        item = 'usr/share/vulkan/icd.d/freedreno_icd.aarch64.json'
+        dirs = ['usr/share/vulkan', 'usr/share/vulkan/icd.d']
+        record = 'F:' + dirs[0] + '\nF:' + dirs[1] + '\nM:0:0:755'
+        update['FILES'].append(item)
+        with tempfile.TemporaryDirectory() as td, patch.object(boottrial, 'progress'), \
+                patch.object(update['os'], 'sync'):
+            root = Path(td).resolve() / 'root'
+            tx = root.parent / 'transaction'
+            (root/'usr/share').mkdir(parents=True)
+            def inspect(data=record):
+                return planner.missing_dirs(root, item, {}, {item: ['pkg', 'Z:Q1']}, {'pkg': data})
+
+            for invalid in ('', 'F:' + dirs[1], record.replace('755', '700')):
+                with self.assertRaises(ValueError):
+                    inspect(invalid)
+            self.assertEqual(sorted(inspect()), dirs)
+            self.assertFalse((root/dirs[0]).exists())
+            (root/dirs[0]).symlink_to(root)
+            with self.assertRaises(ValueError):
+                inspect()
+            (root/dirs[0]).unlink()
+            (tx/'old').mkdir(parents=True)
+            staged = tx/'new'/item
+            staged.parent.mkdir(parents=True)
+            staged.write_text('{}')
+            (tx/'plan').write_text(json.dumps(dict(paths=[item], directories=dirs)))
+            (tx/'state').write_text('prepared')
+            (tx/'original').write_text(json.dumps({item: None}))
+            (tx/'updated').write_text(json.dumps({item: update['identity'](staged)}))
+            with patch.dict(update['apply'].__globals__, clone_file=unittest.mock.Mock(side_effect=OSError)), \
+                    self.assertRaises(OSError):
+                update['apply'](root, tx, 'new')
+            self.assertFalse((root/dirs[0]).exists())
+            self.assertEqual((tx/'state').read_text(), 'prepared')
+            update['apply'](root, tx, 'new')
+            self.assertEqual((root/item).read_text(), '{}')
+            self.assertEqual((root/dirs[1]).stat().st_mode & 0o777, 0o755)
+            update['apply'](root, tx, 'old')
+            self.assertFalse((root/dirs[0]).exists())
+            (root/dirs[0]).mkdir()
+            update['apply'](root, tx, 'new')
+            other = root/dirs[1]/'other.json'
+            other.write_text('keep')
+            update['apply'](root, tx, 'old')
+            self.assertEqual(other.read_text(), 'keep')
+            self.assertFalse((root/item).exists())
+            other.unlink()
+            update['apply'](root, tx, 'new')
+            update['apply'](root, tx, 'old')
+            self.assertTrue((root/dirs[1]).is_dir())
+
     def test_install_then_restore(self):
         update = runpy.run_path(str(packages / 'meizu20-tools/__main__.py'))
         update['FILES'].append(name)
@@ -128,6 +181,7 @@ blacklist venus_core
                 (base / name).parent.mkdir(parents=True)
             (root / units / service).write_text('native unit')
             (tx / 'new' / name).symlink_to(parse(target))
+            (tx / 'plan').write_text(json.dumps({'paths': [name]}))
             (tx / 'state').write_text('prepared')
             (tx / 'original').write_text(json.dumps({name: None}))
             (tx / 'updated').write_text(json.dumps({name: 'link:' + target}))
