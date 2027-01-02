@@ -914,6 +914,9 @@ differently:
     -ETIMEDOUT at that timeout; the panel supplies were cut at 31.7 s.
     r77 marks MMSYS a post-init provider of the power controller (0416,
     0418), so mmsys waits for it again.
+    r86 (0429) marks the driverless syscons the same way: the power
+    controller, and with it the display, touch and USB, no longer waits
+    those 10 s at every start.
 - **What the decoder needed on hardware (r32, 2026-12-01):**
   - The firmware runs the MM DVFS (mmdvfs v3) itself and lowers every MM
     mux it owns, display included, when nothing votes for them: the first
@@ -953,9 +956,14 @@ differently:
     Frame sizes: H.264 16-2560 x 16-1440 (steps 16/32), HEVC and VP9 16-2560
     x 16-1440 (64/64). 0381 offers what the firmware lists and the backend
     can name: H.264 and HEVC.
-  - VP9 stays off: it is listed, but the firmware never asks for its codec
-    number and flags every VP9 frame NOT_SUPPORTED (0x4); ids 5, 6 and 13
-    made no difference. Next: find VP9 in the VCP image's vdec codec table.
+  - VP9 (r85, 0427): the firmware's codec numbers are its own (H.266 is 4,
+    so VP8 5, VP9 6, AV1 13). A packet with a hidden and a shown frame comes
+    back with "need more output" (0x10) and is sent again with the next
+    frame buffer. 300 frames of 1080p are bit-exact against libvpx. AV1 has
+    a number but no decoder in this chip.
+  - The clock (r85, 0428): the firmware stays at 218 MHz until
+    SET_PARAM_MMDVFS (21) names a stream, then takes 546 MHz for 1080p.
+    1080p in fps, before and after: VP9 46/70, H.264 105/171, HEVC 131/198.
   - Checked: H.264 (640x480, 1080p) and HEVC (640x480 coded 640x512,
     720x1280) decode bit-exact against ffmpeg through FFmpeg's v4l2m2m and
     the MM21 copy; 720x1280 at about 300 fps; the encoder still encodes.
