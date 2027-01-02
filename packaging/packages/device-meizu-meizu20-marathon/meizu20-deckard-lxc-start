@@ -1,0 +1,30 @@
+#!/usr/bin/python3 -I
+"""Label the SM8550 DRM uevent after policy load, before LXC mounts sysfs."""
+import os
+import sys
+
+DRM = "/sys/class/drm/renderD128/device/uevent"
+DPU = "/sys/devices/platform/soc@0/ae00000.display-subsystem/ae01000.display-controller/uevent"
+ATTR = "security.selinux"
+GPU = b"u:object_r:sysfs_gpu:s0"
+
+
+def label_dpu():
+    # A new network namespace gets a separate sysfs superblock. Label the
+    # kernfs node before that mount caches the generic sysfs context.
+    if not os.path.exists("/sys/fs/selinux/enforce") or os.path.realpath(DRM) != DPU:
+        return
+    with open(DPU, "rb") as node:
+        fd = node.fileno()
+        if os.getxattr(fd, ATTR).rstrip(b"\0") != b"u:object_r:sysfs:s0":
+            return  # Respect a future upstream genfscon.
+        os.setxattr(fd, ATTR, GPU + b"\0")
+        print("meizu20: labeled DRM uevent as sysfs_gpu", file=sys.stderr)
+
+
+if __name__ == "__main__":
+    try:
+        label_dpu()
+    except OSError as error:
+        print(f"meizu20: DRM uevent label failed: {error}", file=sys.stderr)
+    os.execv("/usr/bin/lxc-start", ["lxc-start", *sys.argv[1:]])

@@ -115,6 +115,12 @@ for aport in "$@"; do
         for path in /usr/libexec/marathon/meizu20-deckard-display /usr/lib/systemd/system/deckard-container.service.d/50-meizu20-deckard-display.conf; do
             exists "$path" || bad "meizu20: missing Deckard density migration $path"
         done
+        for path in /usr/bin/lxc-start /usr/bin/python3 /usr/libexec/marathon/meizu20-deckard/lxc-start; do
+            exists "$path" || bad "meizu20: missing Deckard launch dependency $path"
+        done
+        cat_img /usr/lib/systemd/system/deckard-container.service.d/51-meizu20-deckard-gpu.conf |
+            grep -Fx 'Environment=PATH=/usr/libexec/marathon/meizu20-deckard:/usr/local/bin:/usr/bin' >/dev/null ||
+            bad "meizu20: missing Deckard GPU launch path"
         # Verify the stock loader can discover Turnip without VK_DRIVER_FILES.
         for pkg in mesa-vulkan-freedreno vulkan-loader libdisplay-info; do
             grep -Fxq "P:$pkg" <<< "$db" || bad "meizu20: missing Vulkan package $pkg"

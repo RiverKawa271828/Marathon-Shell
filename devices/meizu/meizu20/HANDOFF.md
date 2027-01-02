@@ -1,5 +1,11 @@
 # Meizu 20 (m2381) Marathon port — handoff (2026-12-07)
 
+## 2027-01-02 · 27010201 冷启动复现与设备包 r67
+
+- 用户冷重启到 8be7e831，原有 450 DPI 保留，Deckard 自启后仍报 uevent AVC、softpipe、SurfaceFlinger 纹理创建失败。手动修正容器标签后用户确认启动和缩放正常。无需修改更新器或降低 SELinux 强制模式。
+- r67 仅给魅族 20 的 deckard-container.service 增加私有 PATH。在 Deckard 已加载上游策略、LXC 尚未挂载 sysfs 时，启动脚本核对 renderD128 的实际路径，只将 SM8550 显示控制器 uevent 的通用 sysfs 标签改为现有 sysfs_gpu，再原样执行 /usr/bin/lxc-start。上游为该节点提供专用标签时跳过。后续上游 genfscon 覆盖后可去掉该脚本与 51-meizu20-deckard-gpu.conf。
+- 实机仍是 r65 + Deckard r83，手动补入 r67 的两个 GPU 文件到 sysa 的 /usr，密度保存在 /var。恢复通用标签并确认独立 sysfs 为 sysfs 后重启容器服务，21:45:19 首次渲染 FD740，Android 启动完成、450 DPI、Enforcing，未见新的 SurfaceFlinger uevent AVC，崩溃缓冲为空。此测试未使用新构建镜像。切槽后要重新确认设备包版本与修复文件。
+
 ## 2027-01-02 · 27010201 实机验收，Deckard 密度已恢复，冷启动待验
 
 - [Image 53299684935](https://github.com/RiverKawa271828/Marathon-Shell/actions/runs/53299684935) 成功，gate PASS，三个原始 ZIP 及其内容的 SHA-256 均匹配。更新器升级后实机 entry=2、sysa、内核 r228、工具箱 r77、Deckard r83、Android 23.2.20270102。宿主未指定 ICD 时枚举到 Turnip Adreno 740。
