@@ -1,5 +1,11 @@
 # Meizu 20 (m2381) Marathon port — handoff (2026-12-07)
 
+## 2027-01-02 · 27010201 实机验收，Deckard 密度已恢复，冷启动待验
+
+- [Image 53299684935](https://github.com/RiverKawa271828/Marathon-Shell/actions/runs/53299684935) 成功，gate PASS，三个原始 ZIP 及其内容的 SHA-256 均匹配。更新器升级后实机 entry=2、sysa、内核 r228、工具箱 r77、Deckard r83、Android 23.2.20270102。宿主未指定 ICD 时枚举到 Turnip Adreno 740。
+- 容器 RUNNING 时仍可能每约 5 秒重启 SurfaceFlinger。实机 AVC 指向 renderD128/device/uevent，实际 sysfs 路径为 `/devices/platform/soc@0/ae00000.display-subsystem/ae01000.display-controller/uevent`。Mesa 打不开 DRM，回落 softpipe，随后 32×32 format 5 纹理创建失败。宿主和容器的 sysfs 挂载不同，仅改宿主未恢复。实机在容器网络命名空间对应的 sysfs 将该节点临时标为 `u:object_r:sysfs_gpu:s0` 后恢复 FD740、sys.boot_completed=1、Enforcing。仍有其他 AVC，本轮内核日志未见 audit_lost。容器重启通过，未重启手机。整机冷启动可能丢标签，需上游 genfscon 覆盖该路径。按用户要求跟随上游，未修改策略。候选分支已合入上游 r84（共享目录修复），实机仍为 r83。
+- 合成器写 ro.sf.lcd_density=450 被 SELinux 拒绝，容器重启后仍为 213 DPI。实机在 /var/lib/deckard 下的 deckard.cfg 的 [properties] 和 deckard_base.prop 补入 450，重启会话后 1080×2210、450 DPI、display_scale=2.5，文件管理器进入前台，用户确认正常。设备包 r66 为首次初始化及保留 /var 的升级补默认密度。下次整机冷启动应先核对 GPU 标签、boot_completed、wm density 和文件管理器，未验证前不算冷启动通过。
+
 ## 2027-01-01 · 内核 r226、Shell r621 清理候选
 
 已从正式内核分离 PCIe 手动断电和 CX_AO 实验，去掉 GPIO41 诊断 IRQ、蓝牙和 Wi-Fi 调参开关，保留 GPIO40、无线节电及 PCIe 正常恢复。魅族 20 短触感只使用完整的原厂 RAM 效果集，不再兼容旧内核的部分效果。缺失、超时长限制或播放失败时静默，定时提醒独立。详见 [清理记录](PORT-DEBT.md#内核与-shell-清理待办) 和 [触感说明](HAPTICS.md)。已静态核验，未编译、未推送、未上机。当前手机仍以本页下一节为准。后续在同批镜像验证无线、指纹、触感和升级回退。

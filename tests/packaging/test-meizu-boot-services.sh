@@ -4,6 +4,30 @@ set -eu
 cd "$(dirname "$0")/../../packaging/packages/device-meizu-meizu20-marathon"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
+# Existing installations keep both configuration files across slot changes.
+grep -Fxq 'ro.sf.lcd_density = 450' deckard.cfg
+grep -Fxq 'ExecStartPre=/usr/libexec/marathon/meizu20-deckard-display' 50-meizu20-deckard-display.conf
+(
+    migrate="$PWD/meizu20-deckard-display"
+    cd "$work"
+    "$migrate" "$PWD"
+    test ! -e deckard.cfg
+    printf '[properties]\nkeep = yes\n[deckard]\n' > deckard.cfg
+    printf 'keep=yes\n' > deckard_base.prop
+    "$migrate" "$PWD"
+    "$migrate" "$PWD"
+    printf '[properties]\nro.sf.lcd_density = 450\nkeep = yes\n[deckard]\n' | cmp - deckard.cfg
+    printf 'ro.sf.lcd_density=450\nkeep=yes\n' | cmp - deckard_base.prop
+    printf '[properties]\nro.sf.lcd_density = 420\n' > deckard.cfg
+    printf 'keep=yes\n' > deckard_base.prop
+    "$migrate" "$PWD"
+    printf 'keep=yes\n' | cmp - deckard_base.prop
+    printf '[properties]\n' > deckard.cfg
+    printf 'ro.sf.lcd_density=420\n' > deckard_base.prop
+    "$migrate" "$PWD"
+    printf '[properties]\n' | cmp - deckard.cfg
+    printf 'ro.sf.lcd_density=420\n' | cmp - deckard_base.prop
+)
 preset=50-device-meizu-meizu20-marathon.preset
 grep -Fxq 'enable qbootctl.service' "$preset"
 grep -qw qbootctl-systemd APKBUILD

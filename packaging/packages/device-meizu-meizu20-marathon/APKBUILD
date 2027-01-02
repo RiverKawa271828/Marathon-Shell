@@ -30,7 +30,7 @@
 # modprobe config to allow both the PAS remoteprocs and IPA to probe.
 pkgname=device-meizu-meizu20-marathon
 pkgver=1.0.0
-pkgrel=65
+pkgrel=66
 pkgdesc="Meizu 20 Marathon session, UI profile and hardware services"
 url="https://github.com/RiverKawa271828/Marathon-Shell"
 arch="aarch64"
@@ -78,7 +78,7 @@ install="$pkgname.post-install $pkgname.post-upgrade"
 source="device-profile.conf meizu20-shell-session meizu20-eglfs-kms.json
  greetd-meizu20.toml 50-meizu20-session.conf 60-meizu20-watchdog.conf
  50-device-meizu-meizu20-marathon.preset
- deckard.cfg
+ deckard.cfg 50-meizu20-deckard-display.conf meizu20-deckard-display
  60-meizu20-console.conf meizu20-power.conf 85-meizu20-power.rules meizu-wowlan@.service
  10-meizu-no-watchdog.conf 10-meizu-watchdog-relax.conf 10-meizu-journald-sync.conf
  meizu-dsp-mount.service meizu-dsp-mount.sh
@@ -159,6 +159,8 @@ package() {
 	install -Dm644 "$srcdir/libcamera-configuration.yaml" "$pkgdir/etc/libcamera/configuration.yaml"
 
 	install -Dm644 "$srcdir/deckard.cfg" "$pkgdir/usr/share/marathon/deckard.cfg"
+	install -Dm644 "$srcdir/50-meizu20-deckard-display.conf" "$pkgdir/usr/lib/systemd/system/deckard-container.service.d/50-meizu20-deckard-display.conf"
+	install -Dm755 "$srcdir/meizu20-deckard-display" "$pkgdir/usr/libexec/marathon/meizu20-deckard-display"
 	# No hardware watchdog feed until the qcom_wdt interaction is proven
 	# on the Marathon stack (overrides base-config's 15 s; sleep here is
 	# s2idle only and skips syscore).
@@ -384,7 +386,9 @@ aa42f11814a3110af42e535c8f32c0f972a7a8b166e27f6a817332c4273bfcee6ea755eb0e515683
 eb67142506ac19a38f6578fbda84126fe4d0bacf9df3c796f9d5cccf44eee4d6e936c8ec6333cded2e52ac27ee9cd1bce2daea19a9e0394a42790597d4b85255  50-meizu20-session.conf
 ef5c1273c56ab1bd18cf183ed41efd948da8ecef6688f45d5c31cb23ca6e17e82da386a14499c6bf0a2f83833c7bbb52b92d3515ef9fdb3be0306279eeff7c93  60-meizu20-watchdog.conf
 1815d92caa51eb7336f218a9ba38fe824a0ef493259f4aa549cb4bfb61731f3cbc8dc2843ccbcdec3746d89ce229ed217911683e5c3831aebdd8a8a3b95bcf1d  50-device-meizu-meizu20-marathon.preset
-efc26aed138aad77b16de657c74395ba92aef8c5855554de88069f7e3956b7705a427c366b0d0f79113fdf26d779babe52da8d6befdb81370b01f42323917362  deckard.cfg
+ff53557f45802ce34c08ef4ecf64f1b8da66e9cbcb6ccd9feaa3ce41ed86d5a525be77c16ef48d164ba97564b6cd835ffef279db667fbb6adfe7e4c78de3edbc  deckard.cfg
+78ad276d98c69448e11e8b093571b86992a138c939be0c35fa630c3fa50652089752fc6b5e8ffc716ae8f081db66ad4712fb1e35138cef2ca5ab7d641924aaf7  50-meizu20-deckard-display.conf
+725719e62f21ffd770ea2cb17ba5ad6d162b51cd8b3e7370965c2f2c901c0e3a719aee91c5fccf0424ddffa5831d7a7c34df40ef67620aa24c95237874f55572  meizu20-deckard-display
 986b1b07c250403a596c2db78e8fb11addc0cda2c105d74e960b89f527a5b261798505d07e2ea87d5fe5273800386540dca7ae8a2a5ecb7953111f613af4ef9b  60-meizu20-console.conf
 aef03c236f25dd9fe445bd7ad0f17e3ef08ce5a2ae1d8e96e60c54c645c23e7ca7ab4850f19db667cfaa448f520434ba60efe15205a1aeaf984698a6d033bbb0  10-meizu-no-watchdog.conf
 590870cf1a1a649e1a8172d2b2b96cf174863ab176c488256c972c7669d189447b16b17f6405ab018442022305860296d960b199903cfea9922d45453676ecce  10-meizu-watchdog-relax.conf

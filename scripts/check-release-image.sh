@@ -110,6 +110,11 @@ for aport in "$@"; do
         for file in sepolicy file_contexts images/system.img images/vendor.img; do
             exists "/usr/share/deckard/$file" || bad "meizu20: missing Deckard $file"
         done
+        cat_img /usr/share/marathon/deckard.cfg | grep -Fx 'ro.sf.lcd_density = 450' >/dev/null ||
+            bad "meizu20: missing Deckard display density"
+        for path in /usr/libexec/marathon/meizu20-deckard-display /usr/lib/systemd/system/deckard-container.service.d/50-meizu20-deckard-display.conf; do
+            exists "$path" || bad "meizu20: missing Deckard density migration $path"
+        done
         # Verify the stock loader can discover Turnip without VK_DRIVER_FILES.
         for pkg in mesa-vulkan-freedreno vulkan-loader libdisplay-info; do
             grep -Fxq "P:$pkg" <<< "$db" || bad "meizu20: missing Vulkan package $pkg"

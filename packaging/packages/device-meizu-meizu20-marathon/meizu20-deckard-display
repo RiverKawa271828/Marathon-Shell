@@ -1,0 +1,19 @@
+#!/bin/sh
+# The updater retains /var. Init reads the seed once, then each session
+# renders deckard.prop from the cached base. Keep explicit overrides.
+set -eu
+cd "${1:-/var/lib/deckard}" || exit 0
+cfg=deckard.cfg
+base=deckard_base.prop
+key='^[[:space:]]*ro\.sf\.lcd_density[[:space:]]*='
+[ -f "$cfg" ] && [ ! -L "$cfg" ] || exit 0
+if [ -f "$base" ]; then
+    [ ! -L "$base" ] && ! grep -q "$key" "$base" || exit 0
+fi
+if ! grep -q "$key" "$cfg"; then
+    grep -qx '\[properties\]' "$cfg" || exit 0
+    sed -i '/^\[properties\]$/a ro.sf.lcd_density = 450' "$cfg"
+fi
+if [ -f "$base" ] && grep -qx 'ro\.sf\.lcd_density = 450' "$cfg"; then
+    sed -i '1i ro.sf.lcd_density=450' "$base"
+fi
