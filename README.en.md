@@ -76,11 +76,12 @@ fastboot flash userdata root.sparse.img
 fastboot reboot
 ```
 
-## Development and feedback
+## About this project and development resources
+
+This experimental project explores running Linux on the Meizu 20. The porting notes, test results, and flashing instructions are for reference only. Results may vary by device, base firmware, and OS version. We recommend using a spare phone.
 
 - [Porting notes](devices/meizu/meizu20/HANDOFF.md) · [Camera](devices/meizu/meizu20/CAMERA-ISP.md) · [Haptics](devices/meizu/meizu20/HAPTICS.md) · [Standby power](devices/meizu/meizu20/IDLE-INVESTIGATION.md)
 - Build images with [GitHub Actions · Image](https://github.com/RiverKawa271828/Marathon-Shell/actions/workflows/image.yml). Select branch `meizu20-port` and device `meizu-meizu20`.
-- Include the OS version, installation method, steps to reproduce, and redacted Toolbox diagnostics in bug reports. Keep phone numbers, IMEIs, credentials, and raw calibration data private.
 
 Thanks to [Marathon Shell](https://github.com/patrickjquinn/Marathon-Shell), [Nura m2381](https://github.com/RiverKawa271828/nura-meizu-m2381), and the postmarketOS community.
 

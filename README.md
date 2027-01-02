@@ -74,11 +74,12 @@ fastboot flash userdata root.sparse.img
 fastboot reboot
 ```
 
-## 开发与反馈
+## 项目说明与开发资料
+
+这是一个探索在魅族 20 上运行 Linux 的实验性项目。仓库中的适配记录、测试数据和刷机方法仅供参考。实际表现可能因设备、底包和系统版本而异，不建议在主力机上使用。
 
 - [设备适配记录](devices/meizu/meizu20/HANDOFF.md) · [相机](devices/meizu/meizu20/CAMERA-ISP.md) · [触感](devices/meizu/meizu20/HAPTICS.md) · [待机功耗](devices/meizu/meizu20/IDLE-INVESTIGATION.md)
 - 镜像通过 [GitHub Actions · Image](https://github.com/RiverKawa271828/Marathon-Shell/actions/workflows/image.yml) 构建。选择分支 `meizu20-port` 和设备 `meizu-meizu20`。
-- 反馈时请注明系统版本、安装方式、复现步骤和脱敏后的工具箱自检结果。请勿公开手机号、IMEI、登录凭据或原始校准数据。
 
 感谢 [Marathon Shell](https://github.com/patrickjquinn/Marathon-Shell)、[Nura m2381](https://github.com/RiverKawa271828/nura-meizu-m2381) 和 postmarketOS 社区。
 
