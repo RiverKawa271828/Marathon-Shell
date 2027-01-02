@@ -1,6 +1,7 @@
 #!/usr/bin/python3 -I
-"""Label the SM8550 DRM uevent after policy load, before LXC mounts sysfs."""
+"""Apply Deckard labels after policy load and before Android starts."""
 import os
+import stat
 import sys
 
 DRM = "/sys/class/drm/renderD128/device/uevent"
@@ -12,7 +13,7 @@ GPU = b"u:object_r:sysfs_gpu:s0"
 def label_dpu():
     # A new network namespace gets a separate sysfs superblock. Label the
     # kernfs node before that mount caches the generic sysfs context.
-    if not os.path.exists("/sys/fs/selinux/enforce") or os.path.realpath(DRM) != DPU:
+    if os.path.realpath(DRM) != DPU:
         return
     with open(DPU, "rb") as node:
         fd = node.fileno()
@@ -22,9 +23,45 @@ def label_dpu():
         print("meizu20: labeled DRM uevent as sysfs_gpu", file=sys.stderr)
 
 
-if __name__ == "__main__":
+DATA = b"u:object_r:deckard_data_file:s0"
+SOCKETS = ("bridge", "system", "ime", "camera", "sensors", "vibrator")
+
+
+def label_sockets(directory="/run/deckard-lxc/session/data/deckard"):
+    # Host services can bind before the first policy load. The parent gets
+    # labeled later, but sockets already bound retain the unlabeled context.
+    parent = os.open(directory, os.O_DIRECTORY | os.O_NOFOLLOW | os.O_RDONLY)
     try:
-        label_dpu()
-    except OSError as error:
-        print(f"meizu20: DRM uevent label failed: {error}", file=sys.stderr)
+        if os.getxattr(parent, ATTR).rstrip(b"\0") != DATA:
+            return
+        owner = os.fstat(parent).st_uid
+        for name in SOCKETS:
+            try:
+                fd = os.open(name + ".sock", os.O_PATH | os.O_NOFOLLOW, dir_fd=parent)
+            except FileNotFoundError:
+                continue
+            try:
+                node = os.fstat(fd)
+                if not stat.S_ISSOCK(node.st_mode) or node.st_uid != owner:
+                    continue
+                # Pin the inode across the label check and update. O_PATH
+                # supports sockets but not fsetxattr, so use the fd link.
+                path = f"/proc/self/fd/{fd}"
+                if os.getxattr(path, ATTR).rstrip(b"\0") == b"u:object_r:unlabeled:s0":
+                    os.setxattr(path, ATTR, DATA + b"\0")
+            except OSError as error:
+                print(f"meizu20: {name}.sock label failed: {error}", file=sys.stderr)
+            finally:
+                os.close(fd)
+    finally:
+        os.close(parent)
+
+
+if __name__ == "__main__":
+    if os.path.exists("/sys/fs/selinux/enforce"):
+        for action in (label_dpu, label_sockets):
+            try:
+                action()
+            except OSError as error:
+                print(f"meizu20: {action.__name__} failed: {error}", file=sys.stderr)
     os.execv("/usr/bin/lxc-start", ["lxc-start", *sys.argv[1:]])

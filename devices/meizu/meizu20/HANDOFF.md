@@ -1,5 +1,11 @@
 # Meizu 20 (m2381) Marathon port — handoff (2026-12-07)
 
+## 2027-01-02 · Deckard r83 冷启动后通信异常与跟手感
+
+- fd0f7c8e 启动时宿主桥接、相机、传感器约 8.46 秒启动，策略约 12.03 秒加载。/data/deckard 下的 bridge、system、ime、camera、sensors、vibrator 六个套接字均为 unlabeled，内核反复拒绝写入。触摸 FIFO 标签正常，酷安与面板均为 120 Hz，应用持有 renderD128。
+- 21:50:34 只对六个套接字应用上游 file_contexts 指定的 deckard_data_file，3 秒内 IME、bridge、system 重连，用户反馈跟手恢复。后续未见 sock_file AVC。没有触控端到端延迟对照，不能据此确定具体延迟环节。另见 mediaserver 在 MediaBuffer::set_range 崩溃和 deckard_snapshots/*.raw 读取被拒，未处理，尚未确认与滑动有关。
+- 候选分支跟随 [Deckard #83](https://github.com/patrickjquinn/Marathon-Deckard/pull/83)（r84）提前标注目录。设备包 r68 和当前 sysa 启动脚本仅对已标注目录中仍为 unlabeled 的上述套接字补标。已在手机隔离临时套接字验证重复执行，未对 r68 重新冷启动。升级 r84 后先验证原生行为，再判断是否可撤掉兼容处理。未修改上游 SELinux 权限或刷新率。
+
 ## 2027-01-02 · 修复后整机冷启动通过
 
 用户手动冷重启至 fd0f7c8e，仍为 27010201、Deckard r83 和下述两项现场修复。全程只读观察，未手动启动会话、补标签或重启容器。开机 11.8 秒启动容器，12.0 秒加载策略，首个 SurfaceFlinger（PID 268）即为 FD740，约 31 秒 Android enable_screen，随后 sys.boot_completed=1。容器内 uevent 为 sysfs_gpu，Enforcing，1080×2210、450 DPI、display_scale=2.5。未见 SurfaceFlinger 访问 uevent 被拒、密度写入失败或 audit_lost，Android crash 缓冲为空。仍有其他 AVC。候选源码含 r84 和设备包 r67，未构建或刷入该组合。

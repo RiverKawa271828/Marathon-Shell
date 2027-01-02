@@ -1,4 +1,8 @@
 """Check device-specific pre-launch labeling without touching the host's sysfs."""
+import os
+import runpy
+import socket
+import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import MagicMock, patch
@@ -9,6 +13,35 @@ DPU = "/sys/devices/platform/soc@0/ae00000.display-subsystem/ae01000.display-con
 
 
 class DeckardLaunch(unittest.TestCase):
+    def test_socket_labels(self):
+        launch = runpy.run_path(str(LAUNCH))
+        with tempfile.TemporaryDirectory() as directory, socket.socket(socket.AF_UNIX) as bridge, \
+                socket.socket(socket.AF_UNIX) as system:
+            root = Path(directory)
+            bridge.bind(str(root / "bridge.sock"))
+            system.bind(str(root / "system.sock"))
+            (root / "ime.sock").symlink_to("bridge.sock")
+            (root / "camera.sock").touch()
+            eligible = (root / "bridge.sock").stat().st_ino
+            updates = []
+
+            def context(path, attr):
+                if isinstance(path, int):
+                    return launch["DATA"]
+                if os.stat(path).st_ino == eligible:
+                    return b"u:object_r:unlabeled:s0"
+                return b"u:object_r:other:s0"
+
+            def update(path, attr, value):
+                updates.append((os.stat(path).st_ino, attr, value))
+
+            with patch("os.getxattr", side_effect=context), patch("os.setxattr", side_effect=update):
+                launch["label_sockets"](directory)
+            self.assertEqual(updates, [(eligible, "security.selinux", launch["DATA"] + b"\0")])
+            with patch("os.getxattr", return_value=b"other"), patch("os.setxattr") as write:
+                launch["label_sockets"](directory)
+                write.assert_not_called()
+
     def test_start(self):
         for enabled, path, context, change in [
             (True, DPU, "sysfs", True),
