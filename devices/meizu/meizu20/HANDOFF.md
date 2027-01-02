@@ -1,5 +1,9 @@
 # Meizu 20 (m2381) Marathon port — handoff (2026-12-07)
 
+## 2027-01-02 · 修复后整机冷启动通过
+
+用户手动冷重启至 fd0f7c8e，仍为 27010201、Deckard r83 和下述两项现场修复。全程只读观察，未手动启动会话、补标签或重启容器。开机 11.8 秒启动容器，12.0 秒加载策略，首个 SurfaceFlinger（PID 268）即为 FD740，约 31 秒 Android enable_screen，随后 sys.boot_completed=1。容器内 uevent 为 sysfs_gpu，Enforcing，1080×2210、450 DPI、display_scale=2.5。未见 SurfaceFlinger 访问 uevent 被拒、密度写入失败或 audit_lost，Android crash 缓冲为空。仍有其他 AVC。候选源码含 r84 和设备包 r67，未构建或刷入该组合。
+
 ## 2027-01-02 · 27010201 冷启动复现与设备包 r67
 
 - 用户冷重启到 8be7e831，原有 450 DPI 保留，Deckard 自启后仍报 uevent AVC、softpipe、SurfaceFlinger 纹理创建失败。手动修正容器标签后用户确认启动和缩放正常。无需修改更新器或降低 SELinux 强制模式。
