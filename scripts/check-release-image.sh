@@ -106,6 +106,10 @@ for aport in "$@"; do
     have=$(printf '%s\n' "$db" | awk -v p="$aport" '/^P:/ { n = substr($0, 3) } /^V:/ && n == p { print substr($0, 3) }')
     if [ "$have" = "$want" ]; then echo "ok   package: $aport $have"; else bad "package: $aport is '${have:-not installed}', its aport is $want"; fi
     if [ "$aport" = device-meizu-meizu20-marathon ]; then
+        # The Android user image and its combined policy must ship together.
+        for file in sepolicy file_contexts images/system.img images/vendor.img; do
+            exists "/usr/share/deckard/$file" || bad "meizu20: missing Deckard $file"
+        done
         # Verify the stock loader can discover Turnip without VK_DRIVER_FILES.
         for pkg in mesa-vulkan-freedreno vulkan-loader libdisplay-info; do
             grep -Fxq "P:$pkg" <<< "$db" || bad "meizu20: missing Vulkan package $pkg"
