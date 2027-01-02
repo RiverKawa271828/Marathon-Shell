@@ -7,6 +7,8 @@
 
 # Marathon OS for 魅族 20
 
+**简体中文** · [English](README.en.md)
+
 [下载首个社区预览版 · 27010103](https://github.com/RiverKawa271828/Marathon-Shell/releases/tag/meizu-meizu20-27010103) · [全部版本](https://github.com/RiverKawa271828/Marathon-Shell/releases) · [安装与救援](docs/install/MEIZU20.md) · [保数据升级与回退](scripts/meizu20-update/README.md)
 
 这是 [Marathon OS](https://github.com/patrickjquinn/Marathon-Shell) 在**魅族 20 标准版（m2381，骁龙 8 Gen 2）**上的社区移植。系统基于 postmarketOS，使用 Mu-UEFI 引导 Linux，桌面采用 Qt 6 和 Wayland，可通过 Deckard 运行 Android 应用。
@@ -41,7 +43,7 @@
 
 ## 安装与升级
 
-**版本差异**　首个社区预览版 `27010103` 自带工具箱 r76，未内置 Turnip。上表的 Vulkan 成绩来自实机临时加载驱动。当前源码已将 Turnip 和工具箱 r77 加入镜像，默认加载仍待实机复测。
+**版本差异**　首个社区预览版 `27010103` 自带工具箱 r76，未内置 Turnip。上表的 Vulkan 成绩来自实机临时加载驱动。下一版将预装 Turnip 和工具箱 r77，驱动自动加载待实机验证。
 
 **实测 Flyme 基线为 12.6.0.0A**，Bootloader 已解锁，OTA 安装在 b 槽且 b 槽处于活动状态。其他底包和分区布局未经验证，请勿强行切槽。
 
@@ -49,7 +51,7 @@
 
 ### 已安装 Marathon OS
 
-将三个原始 ZIP 放入手机同一目录，不要解压。备份后接通电源，电量至少 60%，下载完成后建议再预留 12 GiB。打开 **工具箱 → 系统升级与自检 → 选择升级包并检查**。如提示更新工具箱，先单独更新，再继续检查。核对目标版本和摘要后确认安装。[升级与回退指南](scripts/meizu20-update/README.md)
+将三个原始 ZIP 放入手机同一目录，不要解压。备份后接通电源，电量至少 60%，下载完成后建议再预留 12 GiB。打开 **工具箱 → 系统升级与自检 → 选择升级包并检查**。如提示更新工具箱，先更新工具箱，重新打开后再检查同一组三个 ZIP。核对目标版本和摘要后确认安装。[升级与回退指南](scripts/meizu20-update/README.md)
 
 ### 首次安装或全量重刷
 
