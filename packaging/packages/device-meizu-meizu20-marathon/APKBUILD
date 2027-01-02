@@ -30,7 +30,7 @@
 # modprobe config to allow both the PAS remoteprocs and IPA to probe.
 pkgname=device-meizu-meizu20-marathon
 pkgver=1.0.0
-pkgrel=64
+pkgrel=65
 pkgdesc="Meizu 20 Marathon session, UI profile and hardware services"
 url="https://github.com/RiverKawa271828/Marathon-Shell"
 arch="aarch64"
@@ -46,6 +46,8 @@ depends="
 	marathon-phone
 	neard neard-systemd
 	marathon-android
+	mesa-vulkan-freedreno
+	vulkan-loader
 	firmware-meizu-meizu20
 	modemmanager-meizu20
 	81voltd

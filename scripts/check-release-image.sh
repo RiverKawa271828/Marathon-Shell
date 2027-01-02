@@ -106,6 +106,21 @@ for aport in "$@"; do
     have=$(printf '%s\n' "$db" | awk -v p="$aport" '/^P:/ { n = substr($0, 3) } /^V:/ && n == p { print substr($0, 3) }')
     if [ "$have" = "$want" ]; then echo "ok   package: $aport $have"; else bad "package: $aport is '${have:-not installed}', its aport is $want"; fi
     if [ "$aport" = device-meizu-meizu20-marathon ]; then
+        # Verify the stock loader can discover Turnip without VK_DRIVER_FILES.
+        for pkg in mesa-vulkan-freedreno vulkan-loader libdisplay-info; do
+            grep -Fxq "P:$pkg" <<< "$db" || bad "meizu20: missing Vulkan package $pkg"
+        done
+        for path in /usr/lib/libvulkan.so.1 /usr/lib/libvulkan_freedreno.so; do
+            exists "$path" || bad "meizu20: missing Vulkan library $path"
+        done
+        if cat_img /usr/share/vulkan/icd.d/freedreno_icd.aarch64.json |
+            python3 -c 'import json, sys
+icd = json.load(sys.stdin)["ICD"]
+sys.exit(icd["library_path"] != "/usr/lib/libvulkan_freedreno.so")'; then
+            echo "ok   meizu20: Turnip ICD points to libvulkan_freedreno.so"
+        else
+            bad "meizu20: missing or invalid Turnip ICD manifest"
+        fi
         for unit in devshell.service qbootctl-meizu.service cell-mm-rescue.service meizu-{quiet,grow-rootfs,touch,amps,retimer,bind-nfc-haptics,sndcard-bind,noswr,sensors-ready,sensors-barrier,power-config,memsleep,wowlan}.service; do
             for base in /usr/lib/systemd/system /etc/systemd/system "$CONFEXT/etc/systemd/system"; do
                 if exists "$base/$unit" || exists "$base/multi-user.target.wants/$unit" ||
