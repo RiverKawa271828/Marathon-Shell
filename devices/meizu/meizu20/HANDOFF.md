@@ -1,5 +1,12 @@
 # Meizu 20 (m2381) Marathon port — handoff (2026-12-07)
 
+## 2027-01-02 · 27010202 更新后 Deckard 三项验收通过
+
+[Image 53306715289](https://github.com/RiverKawa271828/Marathon-Shell/actions/runs/53306715289) 成功，提交 8b6192de6。用户自行更新后实机启动 7fd19076，entry=2、sysb，内核 r228、设备包 r68、Deckard r84、Android 镜像 23.2.20270102。全程只读，没有补标签或重启服务。
+
+- 开机约 11.6 秒会话自启，11.9 秒容器启动，17.6 秒 Android enable_screen，18.6 秒前 system、bridge、IME 均连接。sys.boot_completed=1，会话和桥接重启次数为 0。SELinux Enforcing，DRM uevent 为 sysfs_gpu，七个套接字均为 deckard_data_file。未见此前的 uevent、密度或套接字拒绝，采样时 Android crash 缓冲为空。
+- Android 1080×2210、450 DPI、display_scale=2.5，FD740，面板和 Android 均为 120 Hz。用户反馈滑动正常。酷安两次采样之间新增 243 帧、2 帧超时，未直接测量触摸到显示的端到端延迟。此次验证的是 r84 与 r68 组合，未单独验证去掉设备兼容处理的行为。
+
 ## 2027-01-02 · Deckard r83 冷启动后通信异常与跟手感
 
 - fd0f7c8e 启动时宿主桥接、相机、传感器约 8.46 秒启动，策略约 12.03 秒加载。/data/deckard 下的 bridge、system、ime、camera、sensors、vibrator 六个套接字均为 unlabeled，内核反复拒绝写入。触摸 FIFO 标签正常，酷安与面板均为 120 Hz，应用持有 renderD128。
